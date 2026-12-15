@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 import osbng
@@ -106,3 +107,72 @@ def test_mechanical_guardrails_no_gdal_and_required_pragmas():
                 assert "shortcut:" in line, (
                     f"{script.name}:{lineno}: '# noqa' suppression must include a 'shortcut:' explanation"
                 )
+
+
+def _is_subprocess_run(node: ast.Call) -> bool:
+    return (
+        isinstance(node.func, ast.Attribute)
+        and node.func.attr == "run"
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "subprocess"
+    )
+
+
+def _has_auth_header_literal(node: ast.AST) -> bool:
+    return any(
+        isinstance(child, ast.Constant)
+        and isinstance(child.value, str)
+        and "authorization:" in child.value.lower()
+        for child in ast.walk(node)
+    )
+
+
+def _catches_called_process_error(handler: ast.ExceptHandler) -> bool:
+    if handler.type is None:
+        return True
+    candidates = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+    for item in candidates:
+        if isinstance(item, ast.Name) and item.id in ("CalledProcessError", "Exception"):
+            return True
+        if isinstance(item, ast.Attribute) and item.attr == "CalledProcessError":
+            return True
+    return False
+
+
+def _unguarded_auth_subprocess_lines(source: str) -> list[int]:
+    tree = ast.parse(source)
+    unguarded: list[int] = []
+
+    def _visit(node: ast.AST, in_guarded_try: bool) -> None:
+        if isinstance(node, ast.Try):
+            body_guarded = in_guarded_try or any(
+                _catches_called_process_error(h) for h in node.handlers
+            )
+            for stmt in node.body:
+                _visit(stmt, body_guarded)
+            for child in (*node.handlers, *node.orelse, *node.finalbody):
+                _visit(child, in_guarded_try)
+            return
+        if (
+            isinstance(node, ast.Call)
+            and _is_subprocess_run(node)
+            and _has_auth_header_literal(node)
+        ):
+            if not in_guarded_try:
+                unguarded.append(node.lineno)
+        for child in ast.iter_child_nodes(node):
+            _visit(child, in_guarded_try)
+
+    _visit(tree, False)
+    return unguarded
+
+
+def test_mechanical_guardrail_auth_subprocess_calls_catch_called_process_error():
+    bad_sample = 'import subprocess\nsubprocess.run(["curl", "-H", f"Authorization: Bearer {t}"], check=True)\n'
+    assert _unguarded_auth_subprocess_lines(bad_sample) == [2]
+
+    for script in CLI_SCRIPTS:
+        unguarded = _unguarded_auth_subprocess_lines(script.read_text())
+        assert not unguarded, (
+            f"{script.name}:{unguarded}: subprocess.run with Authorization header must catch CalledProcessError to avoid leaking credentials"
+        )

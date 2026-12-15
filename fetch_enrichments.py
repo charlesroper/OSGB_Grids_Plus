@@ -297,11 +297,18 @@ def _write_parquet(con: duckdb.DuckDBPyConnection, select_sql: str, output_path:
     tmp_path.replace(output_path)
 
 
-def _union_parquets(parquets: list[Path], output_path: Path) -> None:
+def _union_parquets(
+    parquets: list[Path],
+    output_path: Path,
+    con: duckdb.DuckDBPyConnection | None = None,
+) -> None:
     paths_sql = ", ".join(f"'{p}'" for p in parquets)
-    with contextlib.closing(open_duckdb()) as con:
+    with contextlib.ExitStack() as stack:
+        active_con = (
+            con if con is not None else stack.enter_context(contextlib.closing(open_duckdb()))
+        )
         _write_parquet(
-            con,
+            active_con,
             f"""
             SELECT * REPLACE (ST_SetCRS(geometry, 'EPSG:27700') AS geometry)
             FROM read_parquet([{paths_sql}], union_by_name=true)
@@ -358,7 +365,11 @@ def _fetch_featureserver_chunks(
     return chunk_pqs
 
 
-def ensure_raw_parquet(enrichment: Enrichment, force: bool = False) -> Path:
+def ensure_raw_parquet(
+    enrichment: Enrichment,
+    force: bool = False,
+    con: duckdb.DuckDBPyConnection | None = None,
+) -> Path:
     if enrichment.source_type == "parquet":
         src_path = Path(enrichment.source)
         if not src_path.exists():
@@ -383,7 +394,7 @@ def ensure_raw_parquet(enrichment: Enrichment, force: bool = False) -> Path:
                         layer_pq = Path(tmpdir) / f"{layer}.parquet"
                         _convert_gpkg_layer(src_path, layer, layer_pq)
                         layer_pqs.append(layer_pq)
-                    _union_parquets(layer_pqs, enrichment.raw_parquet)
+                    _union_parquets(layer_pqs, enrichment.raw_parquet, con=con)
         return enrichment.raw_parquet
 
     if enrichment.source_type == "composite":
@@ -396,7 +407,12 @@ def ensure_raw_parquet(enrichment: Enrichment, force: bool = False) -> Path:
                     else enrichment.raw_parquet.parent / f"{enrichment.domain}_chunks"
                 )
                 norm_pqs: list[Path] = []
-                with contextlib.closing(open_duckdb()) as con:
+                with contextlib.ExitStack() as stack:
+                    active_con = (
+                        con
+                        if con is not None
+                        else stack.enter_context(contextlib.closing(open_duckdb()))
+                    )
                     for src_idx, sub in enumerate(enrichment.sources):
                         chunk_pqs = _fetch_featureserver_chunks(
                             f"{enrichment.domain}_src{src_idx}",
@@ -409,7 +425,7 @@ def ensure_raw_parquet(enrichment: Enrichment, force: bool = False) -> Path:
                         )
                         paths_sql = ", ".join(f"'{p}'" for p in chunk_pqs)
                         norm_pq = tmp_path / f"norm_{src_idx}.parquet"
-                        con.execute(
+                        active_con.execute(
                             f"""
                             COPY (
                                 SELECT
@@ -424,7 +440,7 @@ def ensure_raw_parquet(enrichment: Enrichment, force: bool = False) -> Path:
                             [sub.code_prefix],
                         )
                         norm_pqs.append(norm_pq)
-                _union_parquets(norm_pqs, enrichment.raw_parquet)
+                    _union_parquets(norm_pqs, enrichment.raw_parquet, con=active_con)
         return enrichment.raw_parquet
 
     if force or not enrichment.raw_parquet.exists():
@@ -443,7 +459,7 @@ def ensure_raw_parquet(enrichment: Enrichment, force: bool = False) -> Path:
                 chunk_dir,
                 force=force,
             )
-            _union_parquets(chunk_pqs, enrichment.raw_parquet)
+            _union_parquets(chunk_pqs, enrichment.raw_parquet, con=con)
     return enrichment.raw_parquet
 
 
@@ -480,7 +496,7 @@ def build_domain_snapshots(
     intact_path: Path | None = None,
     existing_fetched_at: str | None = None,
 ) -> dict[str, Any]:
-    raw_pq = ensure_raw_parquet(enrichment, force=force)
+    raw_pq = ensure_raw_parquet(enrichment, force=force, con=con)
     intact_pq = intact_path if intact_path is not None else enrichment.intact_parquet
     cache_pq = enrichment.cache_parquet
     cache_pq.parent.mkdir(parents=True, exist_ok=True)
