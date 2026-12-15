@@ -430,6 +430,16 @@ def test_benchmark_subdivide_verifies_parity_and_computes_speedup(tmp_path: Path
         con.close()
 
 
+def _assert_epsg_27700_crs(con: build_bridge.duckdb.DuckDBPyConnection, path: Path) -> None:
+    geo_row = con.execute(
+        f"SELECT decode(value) FROM parquet_kv_metadata('{path}') WHERE decode(key) = 'geo'"
+    ).fetchone()
+    assert geo_row is not None
+    geo_meta = json.loads(geo_row[0])
+    crs = geo_meta["columns"][geo_meta["primary_column"]]["crs"]
+    assert crs["id"] == {"authority": "EPSG", "code": 27700}
+
+
 def test_ensure_raw_parquet_multilayer_gpkg(tmp_path: Path):
     con = build_bridge.open_duckdb()
     try:
@@ -477,14 +487,7 @@ def test_ensure_raw_parquet_multilayer_gpkg(tmp_path: Path):
             f"SELECT Census_Code, Name FROM read_parquet('{raw_pq}') ORDER BY Census_Code"
         ).fetchall()
         assert rows == [("E09000001", "City of London"), ("E10000003", "Cambridgeshire")]
-
-        geo_row = con.execute(
-            f"SELECT decode(value) FROM parquet_kv_metadata('{raw_pq}') WHERE decode(key) = 'geo'"
-        ).fetchone()
-        assert geo_row is not None
-        geo_meta = json.loads(geo_row[0])
-        crs = geo_meta["columns"][geo_meta["primary_column"]]["crs"]
-        assert crs["id"] == {"authority": "EPSG", "code": 27700}
+        _assert_epsg_27700_crs(con, raw_pq)
     finally:
         con.close()
 
@@ -585,12 +588,6 @@ def test_ensure_raw_parquet_featureserver_chunked(tmp_path: Path, monkeypatch):
             f"SELECT ITL121CD, ITL121NM FROM read_parquet('{raw_pq}') ORDER BY ITL121CD"
         ).fetchall()
         assert rows == [("TLC", "North East (England)"), ("TLI", "London")]
-        geo_row = con.execute(
-            f"SELECT decode(value) FROM parquet_kv_metadata('{raw_pq}') WHERE decode(key) = 'geo'"
-        ).fetchone()
-        assert geo_row is not None
-        geo_meta = json.loads(geo_row[0])
-        crs = geo_meta["columns"][geo_meta["primary_column"]]["crs"]
-        assert crs["id"] == {"authority": "EPSG", "code": 27700}
+        _assert_epsg_27700_crs(con, raw_pq)
     finally:
         con.close()

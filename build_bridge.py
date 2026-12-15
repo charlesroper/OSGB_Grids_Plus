@@ -98,6 +98,11 @@ def load_enrichments(path: Path) -> list[Enrichment]:
                 f"{path}: enrichment[{idx}] unsupported source_type={source_type!r} "
                 f"(expected one of {sorted(VALID_SOURCE_TYPES)})"
             )
+        if source_type in ("gpkg", "featureserver") and not item.get("raw_parquet"):
+            raise ValueError(
+                f"{path}: enrichment[{idx}] source_type={source_type!r} requires 'raw_parquet'"
+            )
+
         if source_type == "gpkg":
             has_layer = bool(item.get("layer"))
             raw_layers = item.get("layers")
@@ -106,16 +111,8 @@ def load_enrichments(path: Path) -> list[Enrichment]:
                 raise ValueError(
                     f"{path}: enrichment[{idx}] source_type='gpkg' requires exactly one of 'layer' or 'layers'"
                 )
-            if not item.get("raw_parquet"):
-                raise ValueError(
-                    f"{path}: enrichment[{idx}] source_type='gpkg' requires 'raw_parquet'"
-                )
             layers = tuple(raw_layers) if has_layers else ()
         elif source_type == "featureserver":
-            if not item.get("raw_parquet"):
-                raise ValueError(
-                    f"{path}: enrichment[{idx}] source_type='featureserver' requires 'raw_parquet'"
-                )
             if not str(item["source"]).startswith(("http://", "https://")):
                 raise ValueError(
                     f"{path}: enrichment[{idx}] source_type='featureserver' requires an http(s):// URL"
@@ -263,7 +260,11 @@ def ensure_subdivided_cache(
     t0 = time.perf_counter()
     if force or not cache_pq.exists():
         cache_pq.parent.mkdir(parents=True, exist_ok=True)
-        where_sql = f"WHERE {enrichment.where}" if enrichment.where else ""
+        where_sql = (
+            f"WHERE {enrichment.where}"
+            if enrichment.where and enrichment.source_type != "featureserver"
+            else ""
+        )
         con.execute(f"""
             COPY (
                 WITH src AS (
