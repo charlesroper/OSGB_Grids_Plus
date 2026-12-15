@@ -98,6 +98,21 @@ def fetch_os_boundary_line(force: bool) -> dict:
     }
 
 
+def _fetch_and_convert(
+    query_url: str, params: dict[str, str], gj_path: Path, pq_path: Path, label: str, force: bool
+) -> str:
+    if force or not gj_path.exists():
+        print(f"  Fetching {label}...")
+        with urllib.request.urlopen(f"{query_url}?{urllib.parse.urlencode(params)}", timeout=120) as r:
+            gj_path.write_bytes(r.read())
+    if force or not pq_path.exists():
+        subprocess.run(
+            ["terrio", "convert", str(gj_path), str(pq_path), "--a-srs", "EPSG:27700"],
+            check=True,
+        )
+    return sha256_file(pq_path)
+
+
 def fetch_marine_sources(force: bool) -> tuple[list[tuple[str, Path]], dict]:
     MARINE_DIR.mkdir(parents=True, exist_ok=True)
     parquet_inputs: list[tuple[str, Path]] = []
@@ -107,24 +122,20 @@ def fetch_marine_sources(force: bool) -> tuple[list[tuple[str, Path]], dict]:
         if not cfg["chunked"]:
             gj_path = MARINE_DIR / f"{country}_12nm.geojson"
             pq_path = MARINE_DIR / f"{country}_12nm.parquet"
-            if force or not gj_path.exists():
-                params = urllib.parse.urlencode(
-                    {"where": cfg["where"], "outFields": "*", "outSR": "27700", "f": "geojson"}
-                )
-                print(f"Fetching {cfg['name']}...")
-                with urllib.request.urlopen(f"{cfg['query_url']}?{params}", timeout=120) as r:
-                    gj_path.write_bytes(r.read())
-            if force or not pq_path.exists():
-                subprocess.run(
-                    ["terrio", "convert", str(gj_path), str(pq_path), "--a-srs", "EPSG:27700"],
-                    check=True,
-                )
+            pq_hash = _fetch_and_convert(
+                cfg["query_url"],
+                {"where": cfg["where"], "outFields": "*", "outSR": "27700", "f": "geojson"},
+                gj_path,
+                pq_path,
+                cfg["name"],
+                force,
+            )
             parquet_inputs.append((country, pq_path))
             meta_out[country] = {
                 "name": cfg["name"],
                 "query_url": cfg["query_url"],
                 "where": cfg["where"],
-                "parquet_sha256": sha256_file(pq_path),
+                "parquet_sha256": pq_hash,
             }
         else:
             chunk_dir = MARINE_DIR / f"{country}_chunks"
@@ -139,20 +150,15 @@ def fetch_marine_sources(force: bool) -> tuple[list[tuple[str, Path]], dict]:
             for oid in oids:
                 gj_path = chunk_dir / f"{country}_{oid}.geojson"
                 pq_path = chunk_dir / f"{country}_{oid}.parquet"
-                if force or not gj_path.exists():
-                    params = urllib.parse.urlencode(
-                        {"objectIds": str(oid), "outFields": "FID,name,instancecd", "outSR": "27700", "f": "geojson"}
-                    )
-                    print(f"  Fetching {country} ObjectID {oid}...")
-                    with urllib.request.urlopen(f"{cfg['query_url']}?{params}", timeout=120) as r:
-                        gj_path.write_bytes(r.read())
-                if force or not pq_path.exists():
-                    subprocess.run(
-                        ["terrio", "convert", str(gj_path), str(pq_path), "--a-srs", "EPSG:27700"],
-                        check=True,
-                    )
+                chunk_hashes[str(oid)] = _fetch_and_convert(
+                    cfg["query_url"],
+                    {"objectIds": str(oid), "outFields": "FID,name,instancecd", "outSR": "27700", "f": "geojson"},
+                    gj_path,
+                    pq_path,
+                    f"{country} ObjectID {oid}",
+                    force,
+                )
                 parquet_inputs.append((country, pq_path))
-                chunk_hashes[str(oid)] = sha256_file(pq_path)
 
             meta_out[country] = {
                 "name": cfg["name"],
@@ -177,13 +183,13 @@ def build_subdivided_cache(marine_parquets: list[tuple[str, Path]]) -> dict:
     # Load onshore GB countries (OS Boundary-Line) + 0-12NM devolved inshore polygons
     unions = [
         f"""
-        SELECT lower(Name) AS country, 'onshore' AS zone, geometry AS geom
+        SELECT lower(Name) AS country, geometry AS geom
         FROM read_parquet('{RAW_DIR / "country_region.parquet"}')
         WHERE lower(Name) IN ('england', 'wales', 'scotland')
         """
     ]
     for country, pq in marine_parquets:
-        unions.append(f"SELECT '{country}' AS country, '12nm' AS zone, geometry AS geom FROM read_parquet('{pq}')")
+        unions.append(f"SELECT '{country}' AS country, geometry AS geom FROM read_parquet('{pq}')")
 
     con.execute("CREATE TABLE raw_boundaries AS " + "\nUNION ALL\n".join(unions))
 

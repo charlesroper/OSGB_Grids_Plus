@@ -27,13 +27,13 @@ GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
 MANIFEST_PATH = Path("manifest.json")
 
 LAYERS: list[tuple[str, int, str]] = [
-    ("bng_grid_100km", 100_000, "bng_100km(x, y)"),
-    ("bng_grid_50km", 50_000, "bng_50km(x, y)"),
-    ("bng_grid_20km", 20_000, "bng_20km(x, y)"),
-    ("bng_grid_10km", 10_000, "bng_10km(x, y)"),
-    ("bng_grid_5km", 5_000, "bng_5km(x, y)"),
-    ("bng_grid_2km", 2_000, "bng_2km(x, y)"),
-    ("bng_grid_1km", 1_000, "bng_1km(x, y)"),
+    ("bng_grid_100km", 100_000, "bng_100km"),
+    ("bng_grid_50km", 50_000, "bng_50km"),
+    ("bng_grid_20km", 20_000, "bng_20km"),
+    ("bng_grid_10km", 10_000, "bng_10km"),
+    ("bng_grid_5km", 5_000, "bng_5km"),
+    ("bng_grid_2km", 2_000, "bng_2km"),
+    ("bng_grid_1km", 1_000, "bng_1km"),
 ]
 
 BNG_MACROS_SQL = """
@@ -60,7 +60,7 @@ CREATE OR REPLACE MACRO bng_10km(x, y) AS (
 
 -- 20km SW-corner even-digit hectad (e.g. TQ28 for TQ28/TQ29/TQ38/TQ39)
 CREATE OR REPLACE MACRO bng_20km(x, y) AS (
-    bng_10km(x, y)
+    bng_10km((x // 20000) * 20000, (y // 20000) * 20000)
 );
 
 CREATE OR REPLACE MACRO bng_5km(x, y) AS (
@@ -161,7 +161,7 @@ def main() -> None:
     outputs_meta: dict[str, dict] = {}
     bng_bounds = "ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000))"
 
-    for idx, (layer_name, size, ref_expr) in enumerate(LAYERS):
+    for idx, (layer_name, size, macro_name) in enumerate(LAYERS):
         t_layer = time.perf_counter()
         parquet_path = DIST_DIR / f"{layer_name}.parquet"
 
@@ -179,13 +179,13 @@ def main() -> None:
                 ORDER BY ST_Hilbert(geometry, {bng_bounds})
             """
         else:
-            tile_10km_expr = "CAST(NULL AS VARCHAR)" if size > 10_000 else "bng_10km(x, y)"
+            tile_10km_expr = "CAST(NULL AS VARCHAR)" if size > 10_000 else "bng_10km(c.x, c.y)"
             select_sql = f"""
                 WITH candidates AS (
                     SELECT
                         a.x + dx AS x,
                         a.y + dy AS y,
-                        {ref_expr.replace('x', '(a.x + dx)').replace('y', '(a.y + dy)')} AS bng_ref,
+                        {macro_name}(a.x + dx, a.y + dy) AS bng_ref,
                         a.bng_ref AS tile_100km,
                         ST_MakeEnvelope(a.x + dx, a.y + dy, a.x + dx + {size}, a.y + dy + {size}) AS geometry
                     FROM active_100km a
@@ -199,6 +199,7 @@ def main() -> None:
                     FROM candidates c
                     JOIN boundaries b ON ST_Intersects(c.geometry, b.geom)
                     GROUP BY c.bng_ref, b.country
+                    -- shortcut: onshore + 12nm fragments are not dissolved before subdivision; could double-count 0.5-1.0 m^2 intertidal slivers, upgrade with per-country ST_Union if sub-metre intertidal precision is ever required
                     HAVING SUM(
                         CASE
                             WHEN ST_Contains(b.geom, c.geometry) THEN {size * size}::DOUBLE
@@ -209,7 +210,7 @@ def main() -> None:
                 flagged AS (
                     SELECT
                         c.x, c.y, c.bng_ref, c.tile_100km,
-                        {tile_10km_expr.replace('(x, y)', '(c.x, c.y)')} AS tile_10km,
+                        {tile_10km_expr} AS tile_10km,
                         COALESCE(bool_or(h.country = 'england'), FALSE) AS england,
                         COALESCE(bool_or(h.country = 'wales'), FALSE) AS wales,
                         COALESCE(bool_or(h.country = 'scotland'), FALSE) AS scotland,

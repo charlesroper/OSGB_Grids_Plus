@@ -3,7 +3,6 @@
 # requires-python = ">=3.11"
 # dependencies = [
 #     "duckdb>=2.0.0",
-#     "terrio",
 #     "osbng",
 # ]
 # ///
@@ -20,6 +19,7 @@ from pathlib import Path
 import duckdb
 import osbng
 
+BOUNDARY_CACHE = Path("data/cache/gb_12nm_subdivided.parquet")
 DIST_DIR = Path("dist")
 GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
 
@@ -61,9 +61,10 @@ def check_geoparquet_crs(con: duckdb.DuckDBPyConnection, path: Path) -> None:
     geo = json.loads(rows[0][0])
     geom_col = geo["columns"][geo["primary_column"]]
     crs = geom_col.get("crs")
-    assert crs is not None, f"{path}: GeoParquet 'geo' metadata has no CRS (defaulted to OGC:CRS84)"
-    crs_json = json.dumps(crs)
-    assert "27700" in crs_json, f"{path}: GeoParquet CRS does not reference EPSG:27700: {crs_json[:200]}"
+    assert isinstance(crs, dict), f"{path}: GeoParquet 'geo' metadata has no PROJJSON CRS (defaulted to OGC:CRS84)"
+    assert crs.get("id") == {"authority": "EPSG", "code": 27700}, (
+        f"{path}: expected EPSG:27700 PROJJSON id, got {crs.get('id')}"
+    )
 
 
 def check_dinty_and_20km_unit_tests(con: duckdb.DuckDBPyConnection) -> None:
@@ -121,6 +122,15 @@ def check_osbng_parity(con: duckdb.DuckDBPyConnection, layer_name: str, size: in
 
 def main() -> None:
     con = open_duckdb()
+
+    # 0. Subdivided boundary cache checks (CRS + ST_Subdivide(256) cap)
+    if BOUNDARY_CACHE.exists():
+        check_geoparquet_crs(con, BOUNDARY_CACHE)
+        max_pts = con.execute(
+            f"SELECT MAX(ST_NPoints(geom)) FROM read_parquet('{BOUNDARY_CACHE}')"
+        ).fetchone()[0]
+        assert max_pts <= 256, f"{BOUNDARY_CACHE}: fragment exceeds 256 vertices ({max_pts})"
+        print(f"  [PASS] {BOUNDARY_CACHE}: EPSG:27700 | max {max_pts} vertices/fragment")
 
     for layer_name, size, osbng_res in LAYERS:
         path = DIST_DIR / f"{layer_name}.parquet"
