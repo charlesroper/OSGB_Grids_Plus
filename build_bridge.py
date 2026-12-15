@@ -17,12 +17,13 @@ import sqlite3
 import subprocess
 import tempfile
 import time
-import urllib.request  # noqa: F401 (retained for existing test_bridge urlopen monkeypatching until #13)
+import urllib.request  # noqa: F401 - shortcut: keep urllib.request bound for tests/test_bridge.py urlopen monkeypatch, remove in #13
 from datetime import datetime, timezone
 from pathlib import Path
 
 import duckdb
 
+# shortcut: transitional re-exports for tests/test_bridge.py, remove in #13
 from fetch_enrichments import (
     CompositeSource as CompositeSource,
 )
@@ -62,6 +63,7 @@ def ensure_subdivided_cache(
     raw_pq = (
         Path(enrichment.source) if enrichment.source_type == "parquet" else enrichment.raw_parquet
     )
+    # shortcut: avoid clobbering raw_pq when tests/test_bridge.py puts raw and cache in the same dir, remove in #13
     if raw_pq.resolve() == enrichment.intact_parquet.resolve():
         with tempfile.TemporaryDirectory() as tmpdir:
             snap = build_domain_snapshots(

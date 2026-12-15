@@ -645,6 +645,7 @@ name_column = "name"
     )
     index_3 = json.loads(index_path.read_text())
     assert index_3["domains"]["dom_a"]["intact"]["sha256"] == a_sha_1
+    assert index_3["domains"]["dom_a"]["fetched_at"] == a_fetched_1
 
     fetch_enrichments.main(
         [
@@ -659,6 +660,7 @@ name_column = "name"
     )
     index_4 = json.loads(index_path.read_text())
     assert index_4["domains"]["dom_a"]["intact"]["sha256"] != a_sha_1
+    assert index_4["domains"]["dom_a"]["fetched_at"] != a_fetched_1
     assert (
         index_4["domains"]["dom_c"]["intact"]["sha256"]
         == index_1["domains"]["dom_c"]["intact"]["sha256"]

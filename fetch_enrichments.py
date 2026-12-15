@@ -45,6 +45,7 @@ ALLOWED_KEYS_BY_SOURCE_TYPE: dict[str, frozenset[str]] = {
     | {"source", "raw_parquet", "code_column", "name_column", "layer", "layers", "where"},
     "featureserver": BASE_ALLOWED_KEYS
     | {"source", "raw_parquet", "code_column", "name_column", "where"},
+    # shortcut: 'raw_parquet' allowed on 'parquet' for legacy tests/test_bridge.py fixtures; remove in #13
     "parquet": BASE_ALLOWED_KEYS | {"source", "raw_parquet", "code_column", "name_column", "where"},
     "composite": BASE_ALLOWED_KEYS | {"raw_parquet", "sources"},
 }
@@ -231,20 +232,31 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _union_parquets(parquets: list[Path], output_path: Path) -> None:
-    paths_sql = ", ".join(f"'{p}'" for p in parquets)
+def _write_parquet(con: duckdb.DuckDBPyConnection, select_sql: str, output_path: Path) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = output_path.with_suffix(".tmp.parquet")
-    with contextlib.closing(open_duckdb()) as con:
-        con.execute(f"""
-            COPY (
-                SELECT * REPLACE (ST_SetCRS(geometry, 'EPSG:27700') AS geometry)
-                FROM read_parquet([{paths_sql}], union_by_name=true)
-            )
-            TO '{tmp_path}'
-            (FORMAT PARQUET, COMPRESSION ZSTD)
-        """)
+    con.execute(f"COPY ({select_sql}) TO '{tmp_path}' (FORMAT PARQUET, COMPRESSION ZSTD)")
     tmp_path.replace(output_path)
+
+
+def _union_parquets(parquets: list[Path], output_path: Path) -> None:
+    paths_sql = ", ".join(f"'{p}'" for p in parquets)
+    with contextlib.closing(open_duckdb()) as con:
+        _write_parquet(
+            con,
+            f"""
+            SELECT * REPLACE (ST_SetCRS(geometry, 'EPSG:27700') AS geometry)
+            FROM read_parquet([{paths_sql}], union_by_name=true)
+            """,
+            output_path,
+        )
+
+
+def _convert_gpkg_layer(src_path: Path, layer: str, output_path: Path) -> None:
+    subprocess.run(
+        ["terrio", "convert", str(src_path), str(output_path), "-l", layer],
+        check=True,
+    )
 
 
 def _fetch_featureserver_chunks(
@@ -310,27 +322,14 @@ def ensure_raw_parquet(enrichment: Enrichment, force: bool = False) -> Path:
             layers = enrichment.gpkg_layers
             if len(layers) == 1:
                 tmp_raw = enrichment.raw_parquet.with_suffix(".tmp.parquet")
-                subprocess.run(
-                    [
-                        "terrio",
-                        "convert",
-                        str(src_path),
-                        str(tmp_raw),
-                        "-l",
-                        layers[0],
-                    ],
-                    check=True,
-                )
+                _convert_gpkg_layer(src_path, layers[0], tmp_raw)
                 tmp_raw.replace(enrichment.raw_parquet)
             else:
                 with tempfile.TemporaryDirectory() as tmpdir:
                     layer_pqs: list[Path] = []
                     for layer in layers:
                         layer_pq = Path(tmpdir) / f"{layer}.parquet"
-                        subprocess.run(
-                            ["terrio", "convert", str(src_path), str(layer_pq), "-l", layer],
-                            check=True,
-                        )
+                        _convert_gpkg_layer(src_path, layer, layer_pq)
                         layer_pqs.append(layer_pq)
                     _union_parquets(layer_pqs, enrichment.raw_parquet)
         return enrichment.raw_parquet
@@ -417,6 +416,7 @@ def build_domain_snapshots(
     force: bool = False,
     *,
     intact_path: Path | None = None,
+    existing_fetched_at: str | None = None,
 ) -> dict[str, Any]:
     raw_pq = ensure_raw_parquet(enrichment, force=force)
     intact_pq = intact_path if intact_path is not None else enrichment.intact_parquet
@@ -425,81 +425,77 @@ def build_domain_snapshots(
     rebuilt_intact = False
     if force or not intact_pq.exists():
         print(f"  Normalising and repairing {enrichment.domain}...", flush=True)
-        intact_pq.parent.mkdir(parents=True, exist_ok=True)
-        tmp_intact = intact_pq.with_suffix(".tmp.parquet")
         where_sql = (
             f"WHERE {enrichment.where}"
             if enrichment.where and enrichment.source_type not in ("featureserver", "composite")
             else ""
         )
-        con.execute(f"""
-            COPY (
-                WITH src AS (
-                    SELECT
-                        TRIM(CAST("{enrichment.code_column}" AS VARCHAR)) AS entity_code,
-                        TRIM(CAST("{enrichment.name_column}" AS VARCHAR)) AS entity_name,
-                        geometry AS geom
-                    FROM read_parquet('{raw_pq}')
-                    {where_sql}
-                ),
-                repaired AS (
-                    SELECT
-                        entity_code,
-                        entity_name,
-                        -- Repair invalid MultiPolygons before ST_Dump so overlapping enclave rings become holes instead of double-counted parts
-                        CASE WHEN ST_IsValid(geom) THEN geom ELSE ST_MakeValid(geom) END AS geom
-                    FROM src
-                )
+        _write_parquet(
+            con,
+            f"""
+            WITH src AS (
+                SELECT
+                    TRIM(CAST("{enrichment.code_column}" AS VARCHAR)) AS entity_code,
+                    TRIM(CAST("{enrichment.name_column}" AS VARCHAR)) AS entity_name,
+                    geometry AS geom
+                FROM read_parquet('{raw_pq}')
+                {where_sql}
+            ),
+            repaired AS (
                 SELECT
                     entity_code,
                     entity_name,
-                    ST_SetCRS(geom, 'EPSG:27700') AS geometry
-                FROM repaired
-                WHERE ST_Area(geom) > 0
-                ORDER BY entity_code, entity_name
+                    -- Repair invalid MultiPolygons before ST_Dump so overlapping enclave rings become holes instead of double-counted parts
+                    CASE WHEN ST_IsValid(geom) THEN geom ELSE ST_MakeValid(geom) END AS geom
+                FROM src
             )
-            TO '{tmp_intact}'
-            (FORMAT PARQUET, COMPRESSION ZSTD)
-        """)
-        tmp_intact.replace(intact_pq)
+            SELECT
+                entity_code,
+                entity_name,
+                ST_SetCRS(geom, 'EPSG:27700') AS geometry
+            FROM repaired
+            WHERE ST_Area(geom) > 0
+            ORDER BY entity_code, entity_name
+            """,
+            intact_pq,
+        )
         rebuilt_intact = True
 
+    rebuilt_sub = False
     if force or rebuilt_intact or not cache_pq.exists():
         print(f"  Subdividing {enrichment.domain}...", flush=True)
-        cache_pq.parent.mkdir(parents=True, exist_ok=True)
-        tmp_sub = cache_pq.with_suffix(".tmp.parquet")
-        con.execute(f"""
-            COPY (
-                WITH dumped AS (
-                    SELECT
-                        entity_code,
-                        entity_name,
-                        (unnest(ST_Dump(geometry))).geom AS geom
-                    FROM read_parquet('{intact_pq}')
-                ),
-                subdivided AS (
-                    SELECT
-                        entity_code,
-                        entity_name,
-                        (unnest(ST_Dump(ST_Subdivide(geom, 256)))).geom AS geom
-                    FROM dumped
-                ),
-                areal AS (
-                    SELECT entity_code, entity_name, geom
-                    FROM subdivided
-                    WHERE ST_Area(geom) > 0
-                )
+        _write_parquet(
+            con,
+            f"""
+            WITH dumped AS (
                 SELECT
                     entity_code,
                     entity_name,
-                    ST_SetCRS(geom, 'EPSG:27700') AS geom
-                FROM areal
-                ORDER BY ST_Hilbert(geom, {BNG_BOUNDS_SQL})
+                    (unnest(ST_Dump(geometry))).geom AS geom
+                FROM read_parquet('{intact_pq}')
+            ),
+            subdivided AS (
+                SELECT
+                    entity_code,
+                    entity_name,
+                    (unnest(ST_Dump(ST_Subdivide(geom, 256)))).geom AS geom
+                FROM dumped
+            ),
+            areal AS (
+                SELECT entity_code, entity_name, geom
+                FROM subdivided
+                WHERE ST_Area(geom) > 0
             )
-            TO '{tmp_sub}'
-            (FORMAT PARQUET, COMPRESSION ZSTD)
-        """)
-        tmp_sub.replace(cache_pq)
+            SELECT
+                entity_code,
+                entity_name,
+                ST_SetCRS(geom, 'EPSG:27700') AS geom
+            FROM areal
+            ORDER BY ST_Hilbert(geom, {BNG_BOUNDS_SQL})
+            """,
+            cache_pq,
+        )
+        rebuilt_sub = True
 
     entity_row = con.execute(
         f"SELECT COUNT(DISTINCT entity_code) FROM read_parquet('{intact_pq}')"
@@ -513,10 +509,15 @@ def build_domain_snapshots(
     assert stats_row is not None
     fragments, max_verts = stats_row
 
+    fetched_at = (
+        datetime.now(timezone.utc).isoformat()
+        if (rebuilt_intact or rebuilt_sub or existing_fetched_at is None)
+        else existing_fetched_at
+    )
     return {
         "name": enrichment.name,
         "source_type": enrichment.source_type,
-        "fetched_at": datetime.now(timezone.utc).isoformat(),
+        "fetched_at": fetched_at,
         "sources": _describe_sources(enrichment),
         "licence": enrichment.licence,
         "attribution": enrichment.attribution,
@@ -577,7 +578,10 @@ def ingest_enrichments(
 
     with contextlib.closing(open_duckdb()) as con:
         for enrichment in selected:
-            domains_map[enrichment.domain] = build_domain_snapshots(con, enrichment, force=force)
+            existing_fetched_at = domains_map.get(enrichment.domain, {}).get("fetched_at")
+            domains_map[enrichment.domain] = build_domain_snapshots(
+                con, enrichment, force=force, existing_fetched_at=existing_fetched_at
+            )
 
     index["updated_at"] = datetime.now(timezone.utc).isoformat()
     save_snapshot_index(snapshots_index_path, index)
