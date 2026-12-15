@@ -16,8 +16,11 @@ import hashlib
 import json
 import sqlite3
 import subprocess
+import tempfile
 import time
 import tomllib
+import urllib.parse
+import urllib.request
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -42,7 +45,7 @@ RESOLUTIONS: list[tuple[str, int]] = [
 
 BNG_BOUNDS_SQL = "ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000))"
 
-VALID_SOURCE_TYPES = frozenset({"gpkg", "parquet"})
+VALID_SOURCE_TYPES = frozenset({"gpkg", "parquet", "featureserver"})
 REQUIRED_FIELDS = (
     "domain",
     "name",
@@ -59,14 +62,21 @@ class Enrichment:
     domain: str
     name: str
     source_type: str
-    source: Path
+    source: str
     raw_parquet: Path
     cache_parquet: Path
     code_column: str
     name_column: str
     layer: str | None = None
+    layers: tuple[str, ...] = ()
     where: str | None = None
     licence: str = "OGL v3.0"
+
+    @property
+    def gpkg_layers(self) -> tuple[str, ...]:
+        if self.layers:
+            return self.layers
+        return (self.layer,) if self.layer else ()
 
 
 def load_enrichments(path: Path) -> list[Enrichment]:
@@ -88,28 +98,52 @@ def load_enrichments(path: Path) -> list[Enrichment]:
                 f"{path}: enrichment[{idx}] unsupported source_type={source_type!r} "
                 f"(expected one of {sorted(VALID_SOURCE_TYPES)})"
             )
-        if source_type == "gpkg" and (not item.get("layer") or not item.get("raw_parquet")):
-            raise ValueError(
-                f"{path}: enrichment[{idx}] source_type='gpkg' requires 'layer' and 'raw_parquet'"
-            )
+        if source_type == "gpkg":
+            has_layer = bool(item.get("layer"))
+            raw_layers = item.get("layers")
+            has_layers = isinstance(raw_layers, list) and len(raw_layers) > 0 and all(raw_layers)
+            if has_layer == has_layers:
+                raise ValueError(
+                    f"{path}: enrichment[{idx}] source_type='gpkg' requires exactly one of 'layer' or 'layers'"
+                )
+            if not item.get("raw_parquet"):
+                raise ValueError(
+                    f"{path}: enrichment[{idx}] source_type='gpkg' requires 'raw_parquet'"
+                )
+            layers = tuple(raw_layers) if has_layers else ()
+        elif source_type == "featureserver":
+            if not item.get("raw_parquet"):
+                raise ValueError(
+                    f"{path}: enrichment[{idx}] source_type='featureserver' requires 'raw_parquet'"
+                )
+            if not str(item["source"]).startswith(("http://", "https://")):
+                raise ValueError(
+                    f"{path}: enrichment[{idx}] source_type='featureserver' requires an http(s):// URL"
+                )
+            layers = ()
+        else:
+            layers = ()
 
         domain = item["domain"]
         if domain in seen_domains:
             raise ValueError(f"{path}: duplicate domain {domain!r}")
         seen_domains.add(domain)
 
-        source_path = Path(item["source"])
+        source_str = str(item["source"])
         entries.append(
             Enrichment(
                 domain=domain,
                 name=item["name"],
                 source_type=source_type,
-                source=source_path,
-                raw_parquet=Path(item["raw_parquet"]) if "raw_parquet" in item else source_path,
+                source=source_str,
+                raw_parquet=Path(item["raw_parquet"])
+                if "raw_parquet" in item
+                else Path(source_str),
                 cache_parquet=Path(item["cache_parquet"]),
                 code_column=item["code_column"],
                 name_column=item["name_column"],
                 layer=item.get("layer"),
+                layers=layers,
                 where=item.get("where"),
                 licence=item.get("licence", "OGL v3.0"),
             )
@@ -125,27 +159,98 @@ def open_duckdb() -> duckdb.DuckDBPyConnection:
     return con
 
 
+def _union_parquets(parquets: list[Path], output_path: Path) -> None:
+    paths_sql = ", ".join(f"'{p}'" for p in parquets)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with contextlib.closing(open_duckdb()) as con:
+        con.execute(f"""
+            COPY (
+                SELECT * REPLACE (ST_SetCRS(geometry, 'EPSG:27700') AS geometry)
+                FROM read_parquet([{paths_sql}], union_by_name=true)
+            )
+            TO '{output_path}'
+            (FORMAT PARQUET, COMPRESSION ZSTD)
+        """)
+
+
 def ensure_raw_parquet(enrichment: Enrichment, force: bool = False) -> Path:
     if enrichment.source_type == "parquet":
-        if not enrichment.source.exists():
-            raise FileNotFoundError(f"Missing raw Parquet: {enrichment.source}")
-        return enrichment.source
+        src_path = Path(enrichment.source)
+        if not src_path.exists():
+            raise FileNotFoundError(f"Missing raw Parquet: {src_path}")
+        return src_path
+
+    if enrichment.source_type == "gpkg":
+        if force or not enrichment.raw_parquet.exists():
+            src_path = Path(enrichment.source)
+            if not src_path.exists():
+                raise FileNotFoundError(f"Missing source GeoPackage: {src_path}")
+            enrichment.raw_parquet.parent.mkdir(parents=True, exist_ok=True)
+            layers = enrichment.gpkg_layers
+            if len(layers) == 1:
+                subprocess.run(
+                    [
+                        "terrio",
+                        "convert",
+                        str(src_path),
+                        str(enrichment.raw_parquet),
+                        "-l",
+                        layers[0],
+                    ],
+                    check=True,
+                )
+            else:
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    layer_pqs: list[Path] = []
+                    for layer in layers:
+                        layer_pq = Path(tmpdir) / f"{layer}.parquet"
+                        subprocess.run(
+                            ["terrio", "convert", str(src_path), str(layer_pq), "-l", layer],
+                            check=True,
+                        )
+                        layer_pqs.append(layer_pq)
+                    _union_parquets(layer_pqs, enrichment.raw_parquet)
+        return enrichment.raw_parquet
 
     if force or not enrichment.raw_parquet.exists():
-        if not enrichment.source.exists():
-            raise FileNotFoundError(f"Missing source GeoPackage: {enrichment.source}")
-        enrichment.raw_parquet.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            [
-                "terrio",
-                "convert",
-                str(enrichment.source),
-                str(enrichment.raw_parquet),
-                "-l",
-                enrichment.layer or "",
-            ],
-            check=True,
-        )
+        chunk_dir = enrichment.raw_parquet.parent / f"{enrichment.domain}_chunks"
+        chunk_dir.mkdir(parents=True, exist_ok=True)
+        where = enrichment.where or "1=1"
+        ids_params = urllib.parse.urlencode({"where": where, "returnIdsOnly": "true", "f": "json"})
+        with urllib.request.urlopen(f"{enrichment.source}?{ids_params}", timeout=30) as r:
+            oids = sorted(json.loads(r.read()).get("objectIds") or [])
+        if not oids:
+            raise RuntimeError(
+                f"{enrichment.domain}: FeatureServer returned no objectIds for where={where!r}"
+            )
+
+        out_fields = f"{enrichment.code_column},{enrichment.name_column}"
+        chunk_pqs: list[Path] = []
+        for idx, oid in enumerate(oids, start=1):
+            gj_path = chunk_dir / f"{enrichment.domain}_{oid}.geojson"
+            pq_path = chunk_dir / f"{enrichment.domain}_{oid}.parquet"
+            if force or not gj_path.exists():
+                print(
+                    f"  Fetching {enrichment.domain} ObjectID {oid} ({idx}/{len(oids)})...",
+                    flush=True,
+                )
+                params = urllib.parse.urlencode(
+                    {
+                        "objectIds": str(oid),
+                        "outFields": out_fields,
+                        "outSR": "27700",
+                        "f": "geojson",
+                    }
+                )
+                with urllib.request.urlopen(f"{enrichment.source}?{params}", timeout=120) as r:
+                    gj_path.write_bytes(r.read())
+            if force or not pq_path.exists():
+                subprocess.run(
+                    ["terrio", "convert", str(gj_path), str(pq_path), "--a-srs", "EPSG:27700"],
+                    check=True,
+                )
+            chunk_pqs.append(pq_path)
+        _union_parquets(chunk_pqs, enrichment.raw_parquet)
     return enrichment.raw_parquet
 
 

@@ -14,3 +14,28 @@ code_column = "Census_Code"
 name_column = "Name"
 where = "lower(Name) IN ('england', 'wales', 'scotland')"
 licence = "OGL v3.0"
+
+[[enrichments]]
+domain = "county_unitary"
+name = "Counties & Unitary Authorities (OS Boundary-Line)"
+source_type = "gpkg"
+source = "data/raw/bdline_gb.gpkg"
+layers = ["county", "district_borough_unitary"]
+raw_parquet = "data/raw/county_unitary.parquet"
+cache_parquet = "data/cache/enrichments/county_unitary_subdivided.parquet"
+code_column = "Census_Code"
+name_column = "Name"
+where = "Area_Code IN ('CTY', 'UTA', 'MTD', 'LBO')"
+licence = "OGL v3.0"
+
+[[enrichments]]
+domain = "itl1"
+name = "ITL1 Regions (ONS January 2021 UK BFC)"
+source_type = "featureserver"
+source = "https://services1.arcgis.com/ESMARspQHYMw9BZ9/ArcGIS/rest/services/International_Territorial_Level_1_January_2021_UK_BFC_2022/FeatureServer/0/query"
+raw_parquet = "data/raw/itl1.parquet"
+cache_parquet = "data/cache/enrichments/itl1_subdivided.parquet"
+code_column = "ITL121CD"
+name_column = "ITL121NM"
+where = "ITL121CD <> 'TLN'"
+licence = "OGL v3.0"

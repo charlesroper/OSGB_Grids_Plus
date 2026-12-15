@@ -117,3 +117,45 @@ Subdivision keeps join latency nearly flat across a **6,462× increase in tile c
 1. **Unsubdivided Polygons OOM at 204 Tiles:** Joining `bng_grid_50km` (only 204 tiles) against raw `country_region.parquet` triggered `duckdb.OutOfMemoryException` at 2.6 GiB because the 1.66M-vertex England polygon is replicated across intersecting candidate tiles during spatial join probing. `ST_Subdivide(geom, 256)` eliminates both the memory blow-up and the latency cliff.
 2. **DuckDB `DECIMAL` Literals vs. `sqlite3` Binding:** In the `sqlite3` fallback path, Parquet columns written from SQL numeric literals (e.g. `100.0`) come back as `decimal.Decimal` in Python, which `sqlite3.executemany` rejects (`ProgrammingError`). Explicitly casting `CAST(intersection_area_m2 AS DOUBLE)` and `CAST(coverage_pct AS DOUBLE)` in the DuckDB reader guarantees native `float` binding.
 3. **Terrio `--nlt NONE --overwrite` Preserves Feature Layers:** Verified that `terrio convert ... --nln bng_admin_bridge --nlt NONE --overwrite` cleanly replaces only the `bng_admin_bridge` attributes table while leaving all 7 spatial `features` layers in `osgb_grids.gpkg` intact.
+
+---
+
+## Issue #3 — Enrichment: ITL1 Regions & Counties/Unitary Authorities
+
+### 1. The Engineering Problem & Why It Matters
+
+Extending `bng_admin_bridge` with upper-tier local authorities (`county_unitary`) and ONS International Territorial Level 1 regions (`itl1`) introduces two distinct ingestion challenges that must plug cleanly into `enrichments.toml` and `build_bridge.py`:
+
+1. **Multi-Layer Wall-to-Wall Authority Partition (`county_unitary`):** OS Boundary-Line splits upper-tier Great Britain local government across two separate GeoPackage layers: `county` (21 English Shire Counties `CTY` + 1 overlapping `Greater London Authority` `GLA` polygon) and `district_borough_unitary` (117 Unitary Authorities `UTA` across England/Wales/Scotland, 36 Metropolitan Districts `MTD`, 33 London Boroughs `LBO`, and 164 lower-tier Shire Districts `DIS`). Selecting all rows from both layers would double-count London (`GLA` vs. 33 `LBO`s) and all 21 Shire Counties (`CTY` vs. 164 `DIS`s).
+2. **Remote ONS FeatureServer Pagination (`itl1`):** ONS statistical boundaries are hosted on ArcGIS FeatureServer (`services1.arcgis.com`), where bulk GeoJSON queries over multi-million-vertex national regions can stall or truncate. Fetching via a 2-step ObjectID chunker (`returnIdsOnly=true`, then per-OID `objectIds=...&outSR=27700&f=geojson`) makes ingestion deterministic and resumable.
+
+### 2. Concept Primer
+
+- **Upper-Tier CTYUA Partition:** Filtering `county` + `district_borough_unitary` to `Area_Code IN ('CTY', 'UTA', 'MTD', 'LBO')` yields an exact 207-entity wall-to-wall partition of Great Britain with zero overlaps and zero `NULL` `Census_Code` values.
+- **2-Step ObjectID Chunking:** Instead of issuing a single unbounded FeatureServer export, Step 1 requests only matching `objectIds` (`returnIdsOnly=true&f=json`), and Step 2 fetches each feature individually with `outSR=27700&f=geojson`, converts each chunk to GeoParquet via `terrio convert --a-srs EPSG:27700`, and unions them in DuckDB with `union_by_name=true` and `ST_SetCRS(geometry, 'EPSG:27700')`.
+
+### 3. Implementation & Tradeoffs
+
+- **Multi-Layer `gpkg` Support (`build_bridge.py`):** Extended `Enrichment` with `layers: tuple[str, ...]` (validated as mutually exclusive with `layer`) and updated `ensure_raw_parquet()` to convert each layer via `terrio convert` into a temporary directory and union them with `_union_parquets()`. Because both `county` and `district_borough_unitary` share the identical 17-column OS Boundary-Line schema, `where = "Area_Code IN ('CTY', 'UTA', 'MTD', 'LBO')"` applies uniformly after unioning.
+- **Resumable `featureserver` Chunker (`build_bridge.py`):** Added `source_type = "featureserver"` (keeping `Enrichment.source` as `str` so URLs are never mangled by `Path`). Per-ObjectID GeoJSON and Parquet chunks are cached in `data/raw/<domain>_chunks/` so interrupted downloads resume cleanly without re-fetching completed regions.
+- **GB Scope Filtering:** `itl1` queries `International_Territorial_Level_1_January_2021_UK_BFC_2022` with `where = "ITL121CD <> 'TLN'"` to exclude Northern Ireland (`TLN`), leaving the 11 Great Britain ITL1 regions (`TLC`–`TLM`).
+
+### 4. Empirical Telemetry
+
+Measured on DuckDB `2.0.1` (2.6 GiB container memory cap) and Terrio `0.14.0`:
+
+| Domain | Source | Entities | Fragments (max 256 verts) | Subdivide (s) | Bridge Join (s) | Bridge Rows |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `country` | OS Boundary-Line (`country_region`) | 3 | 48,068 | 0.00 s (cached) | 33.18 s | 320,845 |
+| `county_unitary` | OS Boundary-Line (`county` + `district_borough_unitary`) | 207 | 67,103 | 66.52 s | 55.22 s | 349,898 |
+| `itl1` | ONS FeatureServer (11 ObjectID chunks) | 11 | 37,208 | 39.32 s | 29.93 s | 322,016 |
+
+- **Total `build_bridge.py` runtime (with `itl1` download + subdivision + 3-domain join + GPKG registration):** **347.67 s**
+- **`dist/bng_admin_bridge.parquet` (ZSTD):** **992,759 rows**, **4.02 MB** (`4,214,008` bytes)
+- **GPKG `attributes` registration (`terrio --nlt NONE --overwrite`):** **6.09 s** (`dist/osgb_grids.gpkg` = **163.08 MB** / `171,003,904` bytes)
+- **`verify_pipeline.py`:** Exited `0` in **13 s** — all 3 domains present across all 7 resolutions, `itl1` = 11 entities (0 `TLN`, `TQ38` → `TLI` London), `county_unitary` = 207 entities (0 `GLA`/`DIS`, `TQ38` includes `E09000001` City of London), and all `manifest.json` SHA-256 hashes verified.
+
+### 5. Gotchas & Edge Cases Encountered
+
+1. **String vs. `Path` for `Enrichment.source`:** Storing `source` as `pathlib.Path` collapses `https://` into `https:/` on POSIX, breaking `featureserver` URLs. Keeping `Enrichment.source: str` and converting to `Path` only for local `parquet`/`gpkg` branches avoids URL corruption.
+2. **GLA & Lower-Tier Shire Districts in OS Boundary-Line:** `county` includes `Greater London Authority` (`E61000001`, `GLA`) which overlaps the 33 London Boroughs (`LBO`), and `district_borough_unitary` includes 164 lower-tier Shire Districts (`DIS`) which overlap the 21 Shire Counties (`CTY`). Filtering `Area_Code IN ('CTY', 'UTA', 'MTD', 'LBO')` is verified in `verify_pipeline.py` to yield the exact 207 upper-tier authorities.

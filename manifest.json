@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "built_at": "2026-12-15T03:18:51.487369+00:00",
+  "built_at": "2026-12-15T16:16:50.309070+00:00",
   "versions": {
     "duckdb": "2.0.1",
     "terrio": "0.14.0"
@@ -137,21 +137,21 @@
     },
     "osgb_grids_gpkg": {
       "path": "dist/osgb_grids.gpkg",
-      "size_bytes": 123535360,
-      "sha256": "52fc9d5488435e3fa13f69d9d8c798df34c45a9c56b1d30e11cb9e4521154d51"
+      "size_bytes": 171003904,
+      "sha256": "22df29747686b907d5c96138b09ed64de5626d3baa37e1adc9c408ef0aff3d52"
     },
     "bng_admin_bridge": {
       "path": "dist/bng_admin_bridge.parquet",
-      "rows": 320845,
-      "size_bytes": 948415,
-      "sha256": "7738de9dc0d2d035669caa247ee3d073d37bca1c51d8029012e9dba55c16bfba",
+      "rows": 992759,
+      "size_bytes": 4214008,
+      "sha256": "7dc05755789afa88a63ba800ee84acfbe66c41b51731c2eaf7270b0007daf457",
       "gpkg_registration_method": "terrio",
-      "gpkg_registration_seconds": 3.629
+      "gpkg_registration_seconds": 6.091
     }
   },
   "enrichments": {
     "registry": "enrichments.toml",
-    "registry_sha256": "50565e1b0554b9c2f266204b3acf273e6269eeed0e84c08f2b13bebdef6dc639",
+    "registry_sha256": "6381503737d8611b8ed8d282c37887a0368a8e0fe1fedb89042657ad3c15e24b",
     "domains": {
       "country": {
         "domain": "country",
@@ -161,9 +161,33 @@
         "cache_sha256": "920b32e4b34183485586baaf81dc251575e4a5dc7d3056a5052a656bdf8ab25d",
         "fragments": 48068,
         "max_vertices": 256,
-        "subdivide_seconds": 0.0,
+        "subdivide_seconds": 0.002,
         "bridge_rows": 320845,
-        "join_seconds": 38.319
+        "join_seconds": 33.178
+      },
+      "county_unitary": {
+        "domain": "county_unitary",
+        "raw_parquet": "data/raw/county_unitary.parquet",
+        "raw_sha256": "11b0d3a748bd745bf555636e6e175b92df88bf6bf8369e49d66fa3aefb854486",
+        "cache_parquet": "data/cache/enrichments/county_unitary_subdivided.parquet",
+        "cache_sha256": "48b5fb4b8cb54623f428c122920406a6f54275e5bad703dcda3bc8bb178c8419",
+        "fragments": 67103,
+        "max_vertices": 256,
+        "subdivide_seconds": 66.523,
+        "bridge_rows": 349898,
+        "join_seconds": 55.22
+      },
+      "itl1": {
+        "domain": "itl1",
+        "raw_parquet": "data/raw/itl1.parquet",
+        "raw_sha256": "ab4c5a4116719cca8108ba3c96307b69e2fea9e8026c318d7c0b9c6af4c72915",
+        "cache_parquet": "data/cache/enrichments/itl1_subdivided.parquet",
+        "cache_sha256": "0d11d9e49cdf9e563eb5c2e8004ab96e01a3a60cc5bc5490860778dd5fd39f3d",
+        "fragments": 37208,
+        "max_vertices": 256,
+        "subdivide_seconds": 39.316,
+        "bridge_rows": 322016,
+        "join_seconds": 29.933
       }
     }
   }

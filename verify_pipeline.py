@@ -376,6 +376,67 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     )[0]
     assert offshore_1km > 0, "Expected offshore 1km tiles with zero onshore country bridge rows"
 
+    # Domain coverage & spot-check invariants
+    for domain_name in ("country", "county_unitary", "itl1"):
+        res_cnt = _one(
+            con,
+            f"""
+            SELECT COUNT(DISTINCT resolution) FROM read_parquet('{BRIDGE_PARQUET}')
+            WHERE domain = ?
+            """,
+            [domain_name],
+        )[0]
+        assert res_cnt == len(RESOLUTION_AREAS), (
+            f"{BRIDGE_PARQUET}: domain={domain_name} present in {res_cnt}/{len(RESOLUTION_AREAS)} resolutions"
+        )
+
+    itl1_stats = _one(
+        con,
+        f"""
+        SELECT
+            COUNT(DISTINCT entity_code),
+            COUNT(*) FILTER (WHERE entity_code = 'TLN')
+        FROM read_parquet('{BRIDGE_PARQUET}')
+        WHERE domain = 'itl1'
+        """,
+    )
+    assert itl1_stats == (11, 0), f"{BRIDGE_PARQUET}: itl1 stats {itl1_stats} != (11, 0)"
+    tq38_itl1 = con.execute(
+        f"""
+        SELECT entity_code, entity_name FROM read_parquet('{BRIDGE_PARQUET}')
+        WHERE domain = 'itl1' AND resolution = '10km' AND bng_ref = 'TQ38'
+        """
+    ).fetchall()
+    assert ("TLI", "London") in tq38_itl1, (
+        f"{BRIDGE_PARQUET}: TQ38 10km missing TLI London ({tq38_itl1})"
+    )
+
+    ctyua_stats = _one(
+        con,
+        f"""
+        SELECT
+            COUNT(DISTINCT entity_code),
+            COUNT(*) FILTER (WHERE entity_code = 'E61000001' OR entity_code LIKE 'E07%')
+        FROM read_parquet('{BRIDGE_PARQUET}')
+        WHERE domain = 'county_unitary'
+        """,
+    )
+    assert ctyua_stats == (207, 0), (
+        f"{BRIDGE_PARQUET}: county_unitary stats {ctyua_stats} != (207, 0)"
+    )
+    tq38_ctyua = {
+        r[0]
+        for r in con.execute(
+            f"""
+            SELECT entity_code FROM read_parquet('{BRIDGE_PARQUET}')
+            WHERE domain = 'county_unitary' AND resolution = '10km' AND bng_ref = 'TQ38'
+            """
+        ).fetchall()
+    }
+    assert "E09000001" in tq38_ctyua, (
+        f"{BRIDGE_PARQUET}: TQ38 10km missing E09000001 City of London ({tq38_ctyua})"
+    )
+
     with contextlib.closing(sqlite3.connect(GPKG_PATH)) as gcon:
         row = gcon.execute(
             "SELECT data_type FROM gpkg_contents WHERE table_name = 'bng_admin_bridge'"

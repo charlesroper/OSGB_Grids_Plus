@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import sqlite3
 import subprocess
+import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -16,7 +18,7 @@ import build_bridge
 def test_real_enrichments_toml_is_valid():
     repo_toml = Path(__file__).resolve().parent.parent / "enrichments.toml"
     entries = build_bridge.load_enrichments(repo_toml)
-    assert any(e.domain == "country" for e in entries)
+    assert {"country", "county_unitary", "itl1"} <= {e.domain for e in entries}
 
 
 def test_load_enrichments_parses_valid_registry(tmp_path: Path):
@@ -48,6 +50,48 @@ licence = "OGL v3.0"
     assert entry.code_column == "Census_Code"
     assert entry.name_column == "Name"
     assert entry.where == "lower(Name) IN ('england', 'wales', 'scotland')"
+
+
+def test_load_enrichments_parses_multilayer_gpkg_and_featureserver(tmp_path: Path):
+    toml_path = tmp_path / "enrichments.toml"
+    toml_path.write_text(
+        """
+[[enrichments]]
+domain = "county_unitary"
+name = "Counties and Unitary Authorities"
+source_type = "gpkg"
+source = "data/raw/bdline_gb.gpkg"
+layers = ["county", "district_borough_unitary"]
+raw_parquet = "data/raw/county_unitary.parquet"
+cache_parquet = "data/cache/enrichments/county_unitary_subdivided.parquet"
+code_column = "Census_Code"
+name_column = "Name"
+where = "Area_Code IN ('CTY', 'UTA', 'MTD', 'LBO')"
+
+[[enrichments]]
+domain = "itl1"
+name = "ITL1 Regions"
+source_type = "featureserver"
+source = "https://services1.arcgis.com/example/FeatureServer/0/query"
+raw_parquet = "data/raw/itl1.parquet"
+cache_parquet = "data/cache/enrichments/itl1_subdivided.parquet"
+code_column = "ITL121CD"
+name_column = "ITL121NM"
+where = "ITL121CD <> 'TLN'"
+""".strip()
+        + "\n"
+    )
+
+    entries = build_bridge.load_enrichments(toml_path)
+    assert len(entries) == 2
+
+    ctyua, itl1 = entries
+    assert ctyua.gpkg_layers == ("county", "district_borough_unitary")
+    assert ctyua.source == "data/raw/bdline_gb.gpkg"
+
+    assert itl1.source_type == "featureserver"
+    assert itl1.source == "https://services1.arcgis.com/example/FeatureServer/0/query"
+    assert itl1.raw_parquet == Path("data/raw/itl1.parquet")
 
 
 @pytest.mark.parametrize(
@@ -94,6 +138,63 @@ code_column = "code"
 name_column = "name"
 """,
             "duplicate domain",
+        ),
+        (
+            """
+[[enrichments]]
+domain = "gpkg_no_layer"
+name = "Missing layer"
+source_type = "gpkg"
+source = "a.gpkg"
+raw_parquet = "a.parquet"
+cache_parquet = "c.parquet"
+code_column = "code"
+name_column = "name"
+""",
+            "requires exactly one of 'layer' or 'layers'",
+        ),
+        (
+            """
+[[enrichments]]
+domain = "gpkg_both_layers"
+name = "Both layer and layers"
+source_type = "gpkg"
+source = "a.gpkg"
+layer = "l1"
+layers = ["l1", "l2"]
+raw_parquet = "a.parquet"
+cache_parquet = "c.parquet"
+code_column = "code"
+name_column = "name"
+""",
+            "requires exactly one of 'layer' or 'layers'",
+        ),
+        (
+            """
+[[enrichments]]
+domain = "fs_no_raw"
+name = "Missing raw_parquet"
+source_type = "featureserver"
+source = "https://services1.arcgis.com/example/FeatureServer/0/query"
+cache_parquet = "c.parquet"
+code_column = "code"
+name_column = "name"
+""",
+            "requires 'raw_parquet'",
+        ),
+        (
+            """
+[[enrichments]]
+domain = "fs_bad_url"
+name = "Bad URL"
+source_type = "featureserver"
+source = "data/raw/local.json"
+raw_parquet = "a.parquet"
+cache_parquet = "c.parquet"
+code_column = "code"
+name_column = "name"
+""",
+            r"http\(s\)://",
         ),
     ],
 )
@@ -161,7 +262,7 @@ def test_build_domain_bridge_sliver_filter_coverage_and_offshore(tmp_path: Path)
             domain="test_admin",
             name="Test Admin",
             source_type="parquet",
-            source=raw_pq,
+            source=str(raw_pq),
             raw_parquet=raw_pq,
             cache_parquet=cache_pq,
             code_column="code",
@@ -325,5 +426,171 @@ def test_benchmark_subdivide_verifies_parity_and_computes_speedup(tmp_path: Path
         assert result.raw_seconds is not None and result.raw_seconds > 0
         assert result.subdivided_seconds > 0
         assert result.speedup is not None and result.speedup > 0
+    finally:
+        con.close()
+
+
+def test_ensure_raw_parquet_multilayer_gpkg(tmp_path: Path):
+    con = build_bridge.open_duckdb()
+    try:
+        gpkg_path = tmp_path / "multi.gpkg"
+        pq_a = tmp_path / "a.parquet"
+        pq_b = tmp_path / "b.parquet"
+        raw_pq = tmp_path / "combined.parquet"
+
+        con.execute(f"""
+            COPY (
+                SELECT 'E10000003' AS Census_Code, 'Cambridgeshire' AS Name,
+                       ST_SetCRS(ST_MakeEnvelope(530000, 250000, 540000, 260000), 'EPSG:27700') AS geometry
+            ) TO '{pq_a}' (FORMAT PARQUET)
+        """)
+        con.execute(f"""
+            COPY (
+                SELECT 'E09000001' AS Census_Code, 'City of London' AS Name,
+                       ST_SetCRS(ST_MakeEnvelope(531000, 180000, 533000, 182000), 'EPSG:27700') AS geometry
+            ) TO '{pq_b}' (FORMAT PARQUET)
+        """)
+        subprocess.run(
+            ["terrio", "convert", str(pq_a), str(gpkg_path), "--nln", "layer_a"], check=True
+        )
+        subprocess.run(
+            ["terrio", "convert", str(pq_b), str(gpkg_path), "--append", "--nln", "layer_b"],
+            check=True,
+        )
+
+        enrichment = build_bridge.Enrichment(
+            domain="multi_test",
+            name="Multi Test",
+            source_type="gpkg",
+            source=str(gpkg_path),
+            layers=("layer_a", "layer_b"),
+            raw_parquet=raw_pq,
+            cache_parquet=tmp_path / "cache.parquet",
+            code_column="Census_Code",
+            name_column="Name",
+        )
+        out = build_bridge.ensure_raw_parquet(enrichment)
+        assert out == raw_pq
+        assert raw_pq.exists()
+
+        rows = con.execute(
+            f"SELECT Census_Code, Name FROM read_parquet('{raw_pq}') ORDER BY Census_Code"
+        ).fetchall()
+        assert rows == [("E09000001", "City of London"), ("E10000003", "Cambridgeshire")]
+
+        geo_row = con.execute(
+            f"SELECT decode(value) FROM parquet_kv_metadata('{raw_pq}') WHERE decode(key) = 'geo'"
+        ).fetchone()
+        assert geo_row is not None
+        geo_meta = json.loads(geo_row[0])
+        crs = geo_meta["columns"][geo_meta["primary_column"]]["crs"]
+        assert crs["id"] == {"authority": "EPSG", "code": 27700}
+    finally:
+        con.close()
+
+
+def test_ensure_raw_parquet_featureserver_chunked(tmp_path: Path, monkeypatch):
+    seen_urls: list[str] = []
+
+    class _FakeResponse:
+        def __init__(self, payload: bytes):
+            self._payload = payload
+
+        def read(self) -> bytes:
+            return self._payload
+
+        def __enter__(self) -> _FakeResponse:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    geojson_by_oid = {
+        "1": {
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": {"ITL121CD": "TLC", "ITL121NM": "North East (England)"},
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [
+                            [
+                                [400000, 550000],
+                                [410000, 550000],
+                                [410000, 560000],
+                                [400000, 560000],
+                                [400000, 550000],
+                            ]
+                        ],
+                    },
+                }
+            ],
+        },
+        "2": {
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": {"ITL121CD": "TLI", "ITL121NM": "London"},
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [
+                            [
+                                [520000, 175000],
+                                [540000, 175000],
+                                [540000, 190000],
+                                [520000, 190000],
+                                [520000, 175000],
+                            ]
+                        ],
+                    },
+                }
+            ],
+        },
+    }
+
+    def _fake_urlopen(url: str, timeout: int = 30):
+        seen_urls.append(url)
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+        if qs.get("returnIdsOnly") == ["true"]:
+            return _FakeResponse(json.dumps({"objectIds": [2, 1]}).encode())
+        assert qs.get("outSR") == ["27700"]
+        assert qs.get("outFields") == ["ITL121CD,ITL121NM"]
+        oid = qs["objectIds"][0]
+        return _FakeResponse(json.dumps(geojson_by_oid[oid]).encode())
+
+    monkeypatch.setattr(build_bridge.urllib.request, "urlopen", _fake_urlopen)
+
+    raw_pq = tmp_path / "itl1.parquet"
+    enrichment = build_bridge.Enrichment(
+        domain="itl1",
+        name="ITL1 Regions",
+        source_type="featureserver",
+        source="https://services1.arcgis.com/example/FeatureServer/0/query",
+        raw_parquet=raw_pq,
+        cache_parquet=tmp_path / "itl1_subdivided.parquet",
+        code_column="ITL121CD",
+        name_column="ITL121NM",
+        where="ITL121CD <> 'TLN'",
+    )
+    out = build_bridge.ensure_raw_parquet(enrichment)
+    assert out == raw_pq
+    assert raw_pq.exists()
+    assert len(seen_urls) == 3
+
+    con = build_bridge.open_duckdb()
+    try:
+        rows = con.execute(
+            f"SELECT ITL121CD, ITL121NM FROM read_parquet('{raw_pq}') ORDER BY ITL121CD"
+        ).fetchall()
+        assert rows == [("TLC", "North East (England)"), ("TLI", "London")]
+        geo_row = con.execute(
+            f"SELECT decode(value) FROM parquet_kv_metadata('{raw_pq}') WHERE decode(key) = 'geo'"
+        ).fetchone()
+        assert geo_row is not None
+        geo_meta = json.loads(geo_row[0])
+        crs = geo_meta["columns"][geo_meta["primary_column"]]["crs"]
+        assert crs["id"] == {"authority": "EPSG", "code": 27700}
     finally:
         con.close()
