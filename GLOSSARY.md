@@ -65,3 +65,7 @@ _Avoid_: edge touch, noise, micro-overlap
 **Coverage Percentage**:
 The share of a **Grid Tile**'s total area (`intersection_area_m2 / tile_area_m2 * 100`) covered by an **Entity**, which may sum to less than `100%` on coastal tiles.
 _Avoid_: land share, overlap ratio, area share
+
+**Boundary Snapshot**:
+An immutable, geometry-repaired `EPSG:27700` boundary dataset for a **Domain** or the **Great Britain 12NM Extent**, decoupled from live upstream servers so builds remain reproducible during upstream outages.
+_Avoid_: raw dump, boundary backup, cached layer
