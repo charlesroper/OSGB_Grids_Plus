@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-15T20:27:38.198922+00:00",
+  "domains": {
+    "country": {
+      "name": "GB Countries (Onshore \u2014 OS Boundary-Line)",
+      "source_type": "gpkg",
+      "fetched_at": "2026-12-15T20:08:48.257206+00:00",
+      "sources": [
+        {
+          "source": "data/raw/bdline_gb.gpkg",
+          "layers": [
+            "country_region"
+          ],
+          "where": "lower(Name) IN ('england', 'wales', 'scotland')"
+        }
+      ],
+      "licence": "OGL v3.0",
+      "attribution": "Contains public sector information licensed under the Open Government Licence v3.0.",
+      "entity_count": 3,
+      "fragments": 48068,
+      "max_vertices": 256,
+      "intact": {
+        "filename": "country.parquet",
+        "path": "data/cache/enrichments/country.parquet",
+        "size_bytes": 31600798,
+        "sha256": "8ed3af3575296a332a99367f28676c458b547169ad1828dc743534a5a76f66f4"
+      },
+      "subdivided": {
+        "filename": "country_subdivided.parquet",
+        "path": "data/cache/enrichments/country_subdivided.parquet",
+        "size_bytes": 33410449,
+        "sha256": "a958b9831026a894b1e9c581ccb5f3a854561647a149cf526739a31aee4a2448"
+      }
+    },
+    "westminster_const": {
+      "name": "Westminster Parliamentary Constituencies (OS Boundary-Line)",
+      "source_type": "gpkg",
+      "fetched_at": "2026-12-15T20:19:23.385420+00:00",
+      "sources": [
+        {
+          "source": "data/raw/bdline_gb.gpkg",
+          "layers": [
+            "westminster_const"
+          ],
+          "where": "Area_Code = 'WMC'"
+        }
+      ],
+      "licence": "OGL v3.0",
+      "attribution": "Contains public sector information licensed under the Open Government Licence v3.0.",
+      "entity_count": 632,
+      "fragments": 85683,
+      "max_vertices": 256,
+      "intact": {
+        "filename": "westminster_const.parquet",
+        "path": "data/cache/enrichments/westminster_const.parquet",
+        "size_bytes": 65554745,
+        "sha256": "d15c4b97ac8dee7129c69392ea4037b17dbff7b9ed7a6d7741421b3d17b867d1"
+      },
+      "subdivided": {
+        "filename": "westminster_const_subdivided.parquet",
+        "path": "data/cache/enrichments/westminster_const_subdivided.parquet",
+        "size_bytes": 59433890,
+        "sha256": "16ed9bc019f207f26a381552ae8c3e6362bd715b09fdd733a3401c8525523833"
+      }
+    },
+    "national_park": {
+      "name": "National Parks (ONS December 2022 GB BFC)",
+      "source_type": "featureserver",
+      "fetched_at": "2026-12-15T20:20:38.014474+00:00",
+      "sources": [
+        {
+          "source": "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/National_Parks_December_2022_Boundaries_GB_BFC_V4/FeatureServer/0/query"
+        }
+      ],
+      "licence": "OGL v3.0",
+      "attribution": "Contains public sector information licensed under the Open Government Licence v3.0.",
+      "entity_count": 15,
+      "fragments": 5799,
+      "max_vertices": 256,
+      "intact": {
+        "filename": "national_park.parquet",
+        "path": "data/cache/enrichments/national_park.parquet",
+        "size_bytes": 5606525,
+        "sha256": "00e48f26fabf43bd961bbd1f1a5a24f092293def650b58d40e6e55a8cb0c6305"
+      },
+      "subdivided": {
+        "filename": "national_park_subdivided.parquet",
+        "path": "data/cache/enrichments/national_park_subdivided.parquet",
+        "size_bytes": 5896912,
+        "sha256": "d3b1f9316d82486aa24e5939fb4462604b87d0c937083f92b5737aa67dbe1ae6"
+      }
+    },
+    "national_landscape": {
+      "name": "National Landscapes (E/W AONBs) & Scottish National Scenic Areas",
+      "source_type": "composite",
+      "fetched_at": "2026-12-15T20:21:24.838597+00:00",
+      "sources": [
+        {
+          "source": "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/Areas_of_Outstanding_Natural_Beauty_England/FeatureServer/0/query",
+          "code_prefix": "ENL-"
+        },
+        {
+          "source": "https://services.arcgis.com/hQoYDJEEJMaPw8Sy/arcgis/rest/services/Area_of_Outstanding_Natural_Beauty/FeatureServer/0/query",
+          "where": "AONB_NAME NOT LIKE 'WYE VALLEY%'",
+          "code_prefix": "WNL-"
+        },
+        {
+          "source": "https://maps.gov.scot/server/rest/services/ScotGov/ProtectedSites/MapServer/3/query",
+          "code_prefix": "SNSA-"
+        }
+      ],
+      "licence": "OGL v3.0",
+      "attribution": "Contains public sector information licensed under the Open Government Licence v3.0.",
+      "entity_count": 78,
+      "fragments": 24806,
+      "max_vertices": 256,
+      "intact": {
+        "filename": "national_landscape.parquet",
+        "path": "data/cache/enrichments/national_landscape.parquet",
+        "size_bytes": 23368753,
+        "sha256": "b07064db0dc97ae5393c04dc2446b1dea8aeeccf47d2466fb4123918f5533b14"
+      },
+      "subdivided": {
+        "filename": "national_landscape_subdivided.parquet",
+        "path": "data/cache/enrichments/national_landscape_subdivided.parquet",
+        "size_bytes": 24052685,
+        "sha256": "0b5fffbdb945009d3aa28678cecdbde39d700c17faf84e6a2e6dfff0b28b674a"
+      }
+    },
+    "county_unitary": {
+      "name": "Counties & Unitary Authorities (OS Boundary-Line)",
+      "source_type": "gpkg",
+      "fetched_at": "2026-12-15T20:22:58.628311+00:00",
+      "sources": [
+        {
+          "source": "data/raw/bdline_gb.gpkg",
+          "layers": [
+            "county",
+            "district_borough_unitary"
+          ],
+          "where": "Area_Code IN ('CTY', 'UTA', 'MTD', 'LBO')"
+        }
+      ],
+      "licence": "OGL v3.0",
+      "attribution": "Contains public sector information licensed under the Open Government Licence v3.0.",
+      "entity_count": 207,
+      "fragments": 67103,
+      "max_vertices": 256,
+      "intact": {
+        "filename": "county_unitary.parquet",
+        "path": "data/cache/enrichments/county_unitary.parquet",
+        "size_bytes": 47465069,
+        "sha256": "e8b123aac529e981cf19496047886d1ed98cc8285e1e5216f3d7446137390756"
+      },
+      "subdivided": {
+        "filename": "county_unitary_subdivided.parquet",
+        "path": "data/cache/enrichments/county_unitary_subdivided.parquet",
+        "size_bytes": 46131937,
+        "sha256": "e37050c3096efe3fd37d1af61bc38faa3fca6b8cc679d61b3f31e9922d8474d3"
+      }
+    },
+    "itl1": {
+      "name": "ITL1 Regions (ONS January 2021 UK BFC)",
+      "source_type": "featureserver",
+      "fetched_at": "2026-12-15T20:26:18.211455+00:00",
+      "sources": [
+        {
+          "source": "https://services1.arcgis.com/ESMARspQHYMw9BZ9/ArcGIS/rest/services/International_Territorial_Level_1_January_2021_UK_BFC_2022/FeatureServer/0/query",
+          "where": "ITL121CD <> 'TLN'"
+        }
+      ],
+      "licence": "OGL v3.0",
+      "attribution": "Contains public sector information licensed under the Open Government Licence v3.0.",
+      "entity_count": 11,
+      "fragments": 37208,
+      "max_vertices": 256,
+      "intact": {
+        "filename": "itl1.parquet",
+        "path": "data/cache/enrichments/itl1.parquet",
+        "size_bytes": 28352690,
+        "sha256": "c44a2d3c1cbc48fb66d48e1b3bd1b793d3404cfba1b8c04cebcad5bdf040c29c"
+      },
+      "subdivided": {
+        "filename": "itl1_subdivided.parquet",
+        "path": "data/cache/enrichments/itl1_subdivided.parquet",
+        "size_bytes": 29254093,
+        "sha256": "0d11d9e49cdf9e563eb5c2e8004ab96e01a3a60cc5bc5490860778dd5fd39f3d"
+      }
+    }
+  }
+}
