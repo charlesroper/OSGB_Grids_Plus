@@ -233,14 +233,7 @@ def _make_sample_gpkg_and_bridge(tmp_path: Path) -> tuple[Path, Path]:
         con.close()
 
 
-def test_register_gpkg_attributes_terrio_and_idempotency(tmp_path: Path):
-    gpkg_path, bridge_pq = _make_sample_gpkg_and_bridge(tmp_path)
-
-    method1 = build_bridge.register_gpkg_attributes(bridge_pq, gpkg_path)
-    method2 = build_bridge.register_gpkg_attributes(bridge_pq, gpkg_path)
-    assert method1 == "terrio"
-    assert method2 == "terrio"
-
+def _assert_gpkg_bridge_registered(gpkg_path: Path) -> None:
     with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
         contents = dict(gcon.execute("SELECT table_name, data_type FROM gpkg_contents").fetchall())
         assert contents["bng_grid_10km"] == "features"
@@ -256,6 +249,16 @@ def test_register_gpkg_attributes_terrio_and_idempotency(tmp_path: Path):
         ]
 
 
+def test_register_gpkg_attributes_terrio_and_idempotency(tmp_path: Path):
+    gpkg_path, bridge_pq = _make_sample_gpkg_and_bridge(tmp_path)
+
+    method1 = build_bridge.register_gpkg_attributes(bridge_pq, gpkg_path)
+    method2 = build_bridge.register_gpkg_attributes(bridge_pq, gpkg_path)
+    assert method1 == "terrio"
+    assert method2 == "terrio"
+    _assert_gpkg_bridge_registered(gpkg_path)
+
+
 def test_register_gpkg_attributes_sqlite3_fallback(tmp_path: Path, monkeypatch):
     gpkg_path, bridge_pq = _make_sample_gpkg_and_bridge(tmp_path)
 
@@ -266,19 +269,7 @@ def test_register_gpkg_attributes_sqlite3_fallback(tmp_path: Path, monkeypatch):
 
     method = build_bridge.register_gpkg_attributes(bridge_pq, gpkg_path)
     assert method == "sqlite3"
-
-    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
-        contents = dict(gcon.execute("SELECT table_name, data_type FROM gpkg_contents").fetchall())
-        assert contents["bng_grid_10km"] == "features"
-        assert contents["bng_admin_bridge"] == "attributes"
-        rows = gcon.execute(
-            "SELECT bng_ref, resolution, domain, entity_code, entity_name, intersection_area_m2, coverage_pct "
-            "FROM bng_admin_bridge ORDER BY bng_ref"
-        ).fetchall()
-        assert rows == [
-            ("SO08", "10km", "country", "W92000004", "Wales", 45_000_000.0, 45.0),
-            ("TQ38", "10km", "country", "E92000001", "England", 100_000_000.0, 100.0),
-        ]
+    _assert_gpkg_bridge_registered(gpkg_path)
 
 
 def test_benchmark_subdivide_verifies_parity_and_computes_speedup(tmp_path: Path):

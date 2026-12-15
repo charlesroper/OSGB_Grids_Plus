@@ -38,7 +38,7 @@ class BenchmarkResult:
     raw_seconds: float | None
     subdivided_seconds: float
     speedup: float | None
-    raw_oom: bool = False
+    raw_status: str = "ok"
 
 
 def open_duckdb() -> duckdb.DuckDBPyConnection:
@@ -118,7 +118,7 @@ def run_benchmark(
             raw_seconds=None,
             subdivided_seconds=sub_seconds,
             speedup=None,
-            raw_oom=True,
+            raw_status="skipped",
         )
 
     try:
@@ -139,7 +139,7 @@ def run_benchmark(
             raw_seconds=None,
             subdivided_seconds=sub_seconds,
             speedup=None,
-            raw_oom=True,
+            raw_status="oom",
         )
 
     assert raw_rows == sub_rows, (
@@ -167,6 +167,16 @@ def main() -> None:
         help="Subdivided boundary GeoParquet",
     )
     parser.add_argument(
+        "--code-col",
+        default="Census_Code",
+        help="Entity code column name in the raw Parquet (default: Census_Code).",
+    )
+    parser.add_argument(
+        "--where",
+        default="lower(Name) IN ('england', 'wales', 'scotland')",
+        help="Optional SQL WHERE filter applied to the raw Parquet.",
+    )
+    parser.add_argument(
         "--resolutions",
         nargs="+",
         default=["100km", "50km", "20km", "10km", "5km", "2km", "1km"],
@@ -179,10 +189,12 @@ def main() -> None:
         if not p.exists():
             raise FileNotFoundError(f"Missing benchmark input: {p}")
 
+    where_sql = f"WHERE {args.where}" if args.where else ""
     with contextlib.closing(open_duckdb()) as con:
         raw_frags, raw_verts, raw_max = con.execute(f"""
             SELECT COUNT(*), SUM(ST_NPoints(geometry)), MAX(ST_NPoints(geometry))
             FROM read_parquet('{args.raw}')
+            {where_sql}
         """).fetchone()
         sub_frags, sub_verts, sub_max = con.execute(f"""
             SELECT COUNT(*), SUM(ST_NPoints(geom)), MAX(ST_NPoints(geom))
@@ -210,13 +222,15 @@ def main() -> None:
                 subdivided_path=args.subdivided,
                 grid_path=grid_pq,
                 tile_area_m2=float(size * size),
-                raw_where="lower(Name) IN ('england', 'wales', 'scotland')",
+                raw_code_col=args.code_col,
+                raw_where=args.where or None,
                 skip_raw=raw_oom_seen,
             )
-            if result.raw_oom:
-                raw_label = "skipped (OOM)" if raw_oom_seen else "OOM"
+            if result.raw_status == "oom":
                 raw_oom_seen = True
-                speedup_label = "—"
+                raw_label, speedup_label = "OOM", "—"
+            elif result.raw_status == "skipped":
+                raw_label, speedup_label = "skipped (OOM)", "—"
             else:
                 raw_label = f"{result.raw_seconds:.2f} s"
                 speedup_label = f"**{result.speedup:.1f}×**"

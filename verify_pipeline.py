@@ -56,13 +56,7 @@ EXPECTED_BRIDGE_COLUMNS = [
 ]
 
 RESOLUTION_AREAS: dict[str, float] = {
-    "100km": 100_000.0**2,
-    "50km": 50_000.0**2,
-    "20km": 20_000.0**2,
-    "10km": 10_000.0**2,
-    "5km": 5_000.0**2,
-    "2km": 2_000.0**2,
-    "1km": 1_000.0**2,
+    layer_name.removeprefix("bng_grid_"): float(size * size) for layer_name, size, _ in LAYERS
 }
 
 

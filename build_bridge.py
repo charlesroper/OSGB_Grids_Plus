@@ -48,7 +48,6 @@ REQUIRED_FIELDS = (
     "name",
     "source_type",
     "source",
-    "raw_parquet",
     "cache_parquet",
     "code_column",
     "name_column",
@@ -89,21 +88,24 @@ def load_enrichments(path: Path) -> list[Enrichment]:
                 f"{path}: enrichment[{idx}] unsupported source_type={source_type!r} "
                 f"(expected one of {sorted(VALID_SOURCE_TYPES)})"
             )
-        if source_type == "gpkg" and not item.get("layer"):
-            raise ValueError(f"{path}: enrichment[{idx}] source_type='gpkg' requires 'layer'")
+        if source_type == "gpkg" and (not item.get("layer") or not item.get("raw_parquet")):
+            raise ValueError(
+                f"{path}: enrichment[{idx}] source_type='gpkg' requires 'layer' and 'raw_parquet'"
+            )
 
         domain = item["domain"]
         if domain in seen_domains:
             raise ValueError(f"{path}: duplicate domain {domain!r}")
         seen_domains.add(domain)
 
+        source_path = Path(item["source"])
         entries.append(
             Enrichment(
                 domain=domain,
                 name=item["name"],
                 source_type=source_type,
-                source=Path(item["source"]),
-                raw_parquet=Path(item["raw_parquet"]),
+                source=source_path,
+                raw_parquet=Path(item["raw_parquet"]) if "raw_parquet" in item else source_path,
                 cache_parquet=Path(item["cache_parquet"]),
                 code_column=item["code_column"],
                 name_column=item["name_column"],
@@ -125,9 +127,9 @@ def open_duckdb() -> duckdb.DuckDBPyConnection:
 
 def ensure_raw_parquet(enrichment: Enrichment, force: bool = False) -> Path:
     if enrichment.source_type == "parquet":
-        if not enrichment.raw_parquet.exists():
-            raise FileNotFoundError(f"Missing raw Parquet: {enrichment.raw_parquet}")
-        return enrichment.raw_parquet
+        if not enrichment.source.exists():
+            raise FileNotFoundError(f"Missing raw Parquet: {enrichment.source}")
+        return enrichment.source
 
     if force or not enrichment.raw_parquet.exists():
         if not enrichment.source.exists():
@@ -265,6 +267,7 @@ def build_bridge_parquet(
                         t.bng_ref,
                         b.entity_code,
                         b.entity_name,
+                        -- shortcut: assumes source polygons sharing an entity_code are mutually disjoint; upgrade with per-entity ST_Union before subdivision if overlapping source parts are introduced
                         SUM(
                             CASE
                                 WHEN ST_Contains(b.geom, t.geometry) THEN {tile_area}::DOUBLE
@@ -408,13 +411,16 @@ def register_gpkg_attributes(
     return "sqlite3"
 
 
-def update_manifest(telemetry: dict, gpkg_method: str, gpkg_seconds: float) -> None:
+def update_manifest(
+    telemetry: dict, gpkg_method: str, gpkg_seconds: float, registry_path: Path = ENRICHMENTS_PATH
+) -> None:
     if not MANIFEST_PATH.exists():
         return
     manifest = json.loads(MANIFEST_PATH.read_text())
+    manifest["built_at"] = datetime.now(timezone.utc).isoformat()
     manifest["enrichments"] = {
-        "registry": str(ENRICHMENTS_PATH),
-        "registry_sha256": sha256_file(ENRICHMENTS_PATH),
+        "registry": str(registry_path),
+        "registry_sha256": sha256_file(registry_path),
         "domains": telemetry["domains"],
     }
     manifest.setdefault("outputs", {})["bng_admin_bridge"] = {
@@ -474,7 +480,7 @@ def main() -> None:
         f"total={time.perf_counter() - t_total:.2f}s"
     )
 
-    update_manifest(telemetry, method, gpkg_elapsed)
+    update_manifest(telemetry, method, gpkg_elapsed, registry_path=args.registry)
     print(f"Updated {MANIFEST_PATH}")
 
 
