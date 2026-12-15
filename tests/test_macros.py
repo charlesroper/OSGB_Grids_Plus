@@ -101,3 +101,6 @@ def test_mechanical_guardrails_no_gdal_and_required_pragmas():
             assert "geometry_minimum_shredding_size = 0" in text, (
                 f"{script.name}: missing mandatory pragma geometry_minimum_shredding_size = 0"
             )
+            assert "geometry_minimum_shredding_size = 0" in text, (
+                f"{script.name}: missing mandatory pragma geometry_minimum_shredding_size = 0"
+            )

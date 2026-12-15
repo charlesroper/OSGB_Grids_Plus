@@ -566,16 +566,17 @@ def test_ensure_raw_parquet_featureserver_chunked(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(build_bridge.urllib.request, "urlopen", _fake_urlopen)
 
     raw_pq = tmp_path / "itl1.parquet"
+    cache_pq = tmp_path / "itl1_subdivided.parquet"
     enrichment = build_bridge.Enrichment(
         domain="itl1",
         name="ITL1 Regions",
         source_type="featureserver",
         source="https://services1.arcgis.com/example/FeatureServer/0/query",
         raw_parquet=raw_pq,
-        cache_parquet=tmp_path / "itl1_subdivided.parquet",
+        cache_parquet=cache_pq,
         code_column="ITL121CD",
         name_column="ITL121NM",
-        where="ITL121CD <> 'TLN'",
+        where="status = 'active'",
     )
     out = build_bridge.ensure_raw_parquet(enrichment)
     assert out == raw_pq
@@ -589,5 +590,8 @@ def test_ensure_raw_parquet_featureserver_chunked(tmp_path: Path, monkeypatch):
         ).fetchall()
         assert rows == [("TLC", "North East (England)"), ("TLI", "London")]
         _assert_epsg_27700_crs(con, raw_pq)
+        cache_meta = build_bridge.ensure_subdivided_cache(con, enrichment)
+        assert cache_meta["fragments"] == 2
+        _assert_epsg_27700_crs(con, cache_pq)
     finally:
         con.close()

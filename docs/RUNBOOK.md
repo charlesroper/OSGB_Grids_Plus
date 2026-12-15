@@ -36,11 +36,11 @@ Operational gotchas, verified commands, and authoritative UK geospatial endpoint
 
 ## Authoritative UK Geospatial Endpoints
 
-*(Starting in Issue #2, `enrichments.toml` becomes the single source of truth for administrative enrichment endpoints.)*
+Administrative enrichment endpoints are registered in `enrichments.toml`.
 
 | Layer / Domain | Source & Access Pattern | Licence |
 | --- | --- | --- |
-| GB Onshore (`country_region`, counties, constituencies) | OS OpenData Boundary-Line API (unauthenticated): `https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage` (`bdline_gpkg_gb.zip` -> `Data/bdline_gb.gpkg`) | OGL v3.0 |
+| GB Onshore (`country_region`, `county`, `district_borough_unitary`, `westminster_const` — sharing `Census_Code`, `Name`, `Area_Code`) | OS OpenData Boundary-Line API (unauthenticated): `https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage` (`bdline_gpkg_gb.zip` -> `Data/bdline_gb.gpkg`) | OGL v3.0 |
 | England 0–12NM Inshore | MMO FeatureServer (`regionref LIKE '%_i'`, `outSR=27700`): `https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/MMO_Marine_Plan_Areas/FeatureServer/0/query` | OGL v3.0 |
 | Wales 0–12NM Inshore | Welsh National Marine Plan FeatureServer (`name = 'Inshore Region'`, `outSR=27700`): `https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/Welsh_National_Marine_Plan_Areas/FeatureServer/0/query` | OGL v3.0 |
 | Scotland 0–12NM Inshore | Marine Scotland `S41` FeatureServer (**requires 2-step ObjectID chunking**, single request stalls): `https://services5.arcgis.com/lxSAUdLBzqpQJnUP/arcgis/rest/services/Scottish_Marine_Regions/FeatureServer/1/query` | OGL v3.0 |

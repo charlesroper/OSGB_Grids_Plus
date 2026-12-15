@@ -259,6 +259,7 @@ def ensure_subdivided_cache(
 
     t0 = time.perf_counter()
     if force or not cache_pq.exists():
+        print(f"  Subdividing {enrichment.domain}...", flush=True)
         cache_pq.parent.mkdir(parents=True, exist_ok=True)
         where_sql = (
             f"WHERE {enrichment.where}"
@@ -362,6 +363,10 @@ def build_bridge_parquet(
 
         domain_rows = 0
         t_join = time.perf_counter()
+        print(
+            f"  Joining {enrichment.domain} across {len(resolutions)} resolutions...",
+            flush=True,
+        )
         for res_label, size in resolutions:
             grid_pq = grids_dir / f"bng_grid_{res_label}.parquet"
             if not grid_pq.exists():

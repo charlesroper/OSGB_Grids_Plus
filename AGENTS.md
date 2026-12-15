@@ -13,7 +13,7 @@ Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial
 - **Licence:** UK Open Government Licence v3.0 (OS/ONS/UKHO Crown copyright attribution lives in `README.md`).
 
 ## Tooling & Runtime Rules
-- **Vector I/O:** Use `terrio` (`terrio convert` / Python API) for all vector format conversions (GeoPackage / GeoJSON / TopoJSON <-> GeoParquet). Avoid GDAL (`ST_Read`, `FORMAT GDAL`). Register OGC non-spatial `attributes` tables (`bng_admin_bridge`) via `terrio` (see `docs/RUNBOOK.md`), with stdlib `sqlite3` fallback only if `terrio` fails.
+- **Vector I/O:** Use `terrio` (`terrio convert` / Python API) for all vector format conversions (GeoPackage / GeoJSON / TopoJSON <-> GeoParquet). Register OGC non-spatial `attributes` tables (`bng_admin_bridge`) via `terrio` (see `docs/RUNBOOK.md`), with stdlib `sqlite3` fallback only if `terrio` fails.
 - **Compute:** Use DuckDB 2 native readers (`read_parquet()`, `read_json()`) and vectorised SQL Macros at full CPU/memory concurrency (no Python scalar UDFs, no artificial memory/thread caps).
 - **Dependencies:** Keep `pyproject.toml` minimal (`duckdb`, `terrio`; `osbng`, `pytest`, `ruff`, `ty` in `dev`). Add PEP 723 inline script metadata (`#!/usr/bin/env -S uv run`) to every standalone CLI script.
 - **DuckDB 2 Connection Pragmas (mandatory on every connection):**
@@ -40,7 +40,7 @@ Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial
 
 ## Issue Completion Gate
 An issue is complete only when:
-1. `uv run ruff check .`, `uv run ruff format --check .`, and `uv run pytest` pass.
+1. `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check`, and `uv run pytest` pass.
 2. `uv run verify_pipeline.py` exits 0 with all parity, CRS, schema, and invariant checks green.
 3. `manifest.json` reflects the exact inputs, outputs, versions, and SHA-256 hashes.
 4. `docs/FIELD_NOTES.md` has the milestone's telemetry-backed entry appended (5 sections: Engineering Problem, Concept Primer, Implementation & Tradeoffs, Empirical Telemetry, Gotchas & Edge Cases — framed strictly as a greenfield build).
