@@ -1,0 +1,482 @@
+#!/usr/bin/env -S uv run
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#     "duckdb>=2.0.0",
+#     "terrio",
+# ]
+# ///
+"""Build the Star Schema administrative bridge (`dist/bng_admin_bridge.parquet` and GPKG attributes table)."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import json
+import sqlite3
+import subprocess
+import time
+import tomllib
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+import duckdb
+
+ENRICHMENTS_PATH = Path("enrichments.toml")
+DIST_DIR = Path("dist")
+BRIDGE_PARQUET = DIST_DIR / "bng_admin_bridge.parquet"
+GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
+MANIFEST_PATH = Path("manifest.json")
+
+RESOLUTIONS: list[tuple[str, int]] = [
+    ("100km", 100_000),
+    ("50km", 50_000),
+    ("20km", 20_000),
+    ("10km", 10_000),
+    ("5km", 5_000),
+    ("2km", 2_000),
+    ("1km", 1_000),
+]
+
+BNG_BOUNDS_SQL = "ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000))"
+
+VALID_SOURCE_TYPES = frozenset({"gpkg", "parquet"})
+REQUIRED_FIELDS = (
+    "domain",
+    "name",
+    "source_type",
+    "source",
+    "raw_parquet",
+    "cache_parquet",
+    "code_column",
+    "name_column",
+)
+
+
+@dataclass(frozen=True)
+class Enrichment:
+    domain: str
+    name: str
+    source_type: str
+    source: Path
+    raw_parquet: Path
+    cache_parquet: Path
+    code_column: str
+    name_column: str
+    layer: str | None = None
+    where: str | None = None
+    licence: str = "OGL v3.0"
+
+
+def load_enrichments(path: Path) -> list[Enrichment]:
+    data = tomllib.loads(path.read_text())
+    raw_entries = data.get("enrichments", [])
+    if not isinstance(raw_entries, list) or not raw_entries:
+        raise ValueError(f"{path}: expected non-empty [[enrichments]] list")
+
+    entries: list[Enrichment] = []
+    seen_domains: set[str] = set()
+    for idx, item in enumerate(raw_entries):
+        missing = [k for k in REQUIRED_FIELDS if k not in item]
+        if missing:
+            raise ValueError(f"{path}: enrichment[{idx}] missing required fields: {missing}")
+
+        source_type = item["source_type"]
+        if source_type not in VALID_SOURCE_TYPES:
+            raise ValueError(
+                f"{path}: enrichment[{idx}] unsupported source_type={source_type!r} "
+                f"(expected one of {sorted(VALID_SOURCE_TYPES)})"
+            )
+        if source_type == "gpkg" and not item.get("layer"):
+            raise ValueError(f"{path}: enrichment[{idx}] source_type='gpkg' requires 'layer'")
+
+        domain = item["domain"]
+        if domain in seen_domains:
+            raise ValueError(f"{path}: duplicate domain {domain!r}")
+        seen_domains.add(domain)
+
+        entries.append(
+            Enrichment(
+                domain=domain,
+                name=item["name"],
+                source_type=source_type,
+                source=Path(item["source"]),
+                raw_parquet=Path(item["raw_parquet"]),
+                cache_parquet=Path(item["cache_parquet"]),
+                code_column=item["code_column"],
+                name_column=item["name_column"],
+                layer=item.get("layer"),
+                where=item.get("where"),
+                licence=item.get("licence", "OGL v3.0"),
+            )
+        )
+    return entries
+
+
+def open_duckdb() -> duckdb.DuckDBPyConnection:
+    con = duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial;")
+    con.execute("SET geometry_always_xy = true;")
+    con.execute("SET geometry_minimum_shredding_size = 0;")
+    return con
+
+
+def ensure_raw_parquet(enrichment: Enrichment, force: bool = False) -> Path:
+    if enrichment.source_type == "parquet":
+        if not enrichment.raw_parquet.exists():
+            raise FileNotFoundError(f"Missing raw Parquet: {enrichment.raw_parquet}")
+        return enrichment.raw_parquet
+
+    if force or not enrichment.raw_parquet.exists():
+        if not enrichment.source.exists():
+            raise FileNotFoundError(f"Missing source GeoPackage: {enrichment.source}")
+        enrichment.raw_parquet.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [
+                "terrio",
+                "convert",
+                str(enrichment.source),
+                str(enrichment.raw_parquet),
+                "-l",
+                enrichment.layer or "",
+            ],
+            check=True,
+        )
+    return enrichment.raw_parquet
+
+
+def ensure_subdivided_cache(
+    con: duckdb.DuckDBPyConnection, enrichment: Enrichment, force: bool = False
+) -> dict:
+    raw_pq = ensure_raw_parquet(enrichment, force=force)
+    cache_pq = enrichment.cache_parquet
+
+    t0 = time.perf_counter()
+    if force or not cache_pq.exists():
+        cache_pq.parent.mkdir(parents=True, exist_ok=True)
+        where_sql = f"WHERE {enrichment.where}" if enrichment.where else ""
+        con.execute(f"""
+            COPY (
+                WITH src AS (
+                    SELECT
+                        CAST("{enrichment.code_column}" AS VARCHAR) AS entity_code,
+                        CAST("{enrichment.name_column}" AS VARCHAR) AS entity_name,
+                        geometry AS geom
+                    FROM read_parquet('{raw_pq}')
+                    {where_sql}
+                ),
+                dumped AS (
+                    SELECT
+                        entity_code,
+                        entity_name,
+                        (unnest(ST_Dump(geom))).geom AS geom
+                    FROM src
+                ),
+                repaired AS (
+                    SELECT
+                        entity_code,
+                        entity_name,
+                        CASE WHEN ST_IsValid(geom) THEN geom ELSE ST_MakeValid(geom) END AS geom
+                    FROM dumped
+                ),
+                subdivided AS (
+                    SELECT
+                        entity_code,
+                        entity_name,
+                        (unnest(ST_Dump(ST_Subdivide(geom, 256)))).geom AS geom
+                    FROM repaired
+                ),
+                areal AS (
+                    SELECT entity_code, entity_name, geom
+                    FROM subdivided
+                    WHERE ST_Area(geom) > 0
+                )
+                SELECT
+                    entity_code,
+                    entity_name,
+                    ST_SetCRS(geom, 'EPSG:27700') AS geom
+                FROM areal
+                ORDER BY ST_Hilbert(geom, {BNG_BOUNDS_SQL})
+            )
+            TO '{cache_pq}'
+            (FORMAT PARQUET, COMPRESSION ZSTD)
+        """)
+
+    elapsed = time.perf_counter() - t0
+    fragments, max_verts = con.execute(
+        f"SELECT COUNT(*), MAX(ST_NPoints(geom)) FROM read_parquet('{cache_pq}')"
+    ).fetchone()
+    return {
+        "domain": enrichment.domain,
+        "raw_parquet": str(raw_pq),
+        "raw_sha256": sha256_file(raw_pq),
+        "cache_parquet": str(cache_pq),
+        "cache_sha256": sha256_file(cache_pq),
+        "fragments": fragments,
+        "max_vertices": max_verts,
+        "subdivide_seconds": round(elapsed, 3),
+    }
+
+
+def build_bridge_parquet(
+    con: duckdb.DuckDBPyConnection,
+    enrichments: list[Enrichment],
+    *,
+    grids_dir: Path,
+    output_path: Path,
+    resolutions: list[tuple[str, int]] = RESOLUTIONS,
+    force: bool = False,
+) -> dict:
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE bridge_rows (
+            bng_ref VARCHAR,
+            resolution VARCHAR,
+            domain VARCHAR,
+            entity_code VARCHAR,
+            entity_name VARCHAR,
+            intersection_area_m2 DOUBLE,
+            coverage_pct DOUBLE
+        )
+    """)
+
+    domain_telemetry: dict[str, dict] = {}
+    for enrichment in enrichments:
+        cache_meta = ensure_subdivided_cache(con, enrichment, force=force)
+        con.execute(f"""
+            CREATE OR REPLACE TEMP TABLE active_domain_geoms AS
+            SELECT entity_code, entity_name, geom
+            FROM read_parquet('{enrichment.cache_parquet}')
+        """)
+
+        domain_rows = 0
+        t_join = time.perf_counter()
+        for res_label, size in resolutions:
+            grid_pq = grids_dir / f"bng_grid_{res_label}.parquet"
+            if not grid_pq.exists():
+                raise FileNotFoundError(f"Missing grid layer: {grid_pq}")
+            tile_area = float(size * size)
+            con.execute(
+                f"""
+                INSERT INTO bridge_rows
+                WITH agg AS (
+                    SELECT
+                        t.bng_ref,
+                        b.entity_code,
+                        b.entity_name,
+                        SUM(
+                            CASE
+                                WHEN ST_Contains(b.geom, t.geometry) THEN {tile_area}::DOUBLE
+                                ELSE ST_Area(ST_Intersection(t.geometry, b.geom))
+                            END
+                        ) AS intersection_area_m2
+                    FROM read_parquet('{grid_pq}') t
+                    JOIN active_domain_geoms b ON ST_Intersects(t.geometry, b.geom)
+                    GROUP BY t.bng_ref, b.entity_code, b.entity_name
+                )
+                SELECT
+                    bng_ref,
+                    ? AS resolution,
+                    ? AS domain,
+                    entity_code,
+                    entity_name,
+                    intersection_area_m2,
+                    intersection_area_m2 / {tile_area}::DOUBLE * 100.0 AS coverage_pct
+                FROM agg
+                WHERE intersection_area_m2 >= 1.0
+                """,
+                [res_label, enrichment.domain],
+            )
+            res_count = con.execute(
+                "SELECT COUNT(*) FROM bridge_rows WHERE domain = ? AND resolution = ?",
+                [enrichment.domain, res_label],
+            ).fetchone()[0]
+            domain_rows += res_count
+
+        domain_telemetry[enrichment.domain] = {
+            **cache_meta,
+            "bridge_rows": domain_rows,
+            "join_seconds": round(time.perf_counter() - t_join, 3),
+        }
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    con.execute(f"""
+        COPY (
+            SELECT
+                bng_ref,
+                resolution,
+                domain,
+                entity_code,
+                entity_name,
+                intersection_area_m2,
+                coverage_pct
+            FROM bridge_rows
+            ORDER BY domain, resolution, bng_ref, entity_code
+        )
+        TO '{output_path}'
+        (FORMAT PARQUET, COMPRESSION ZSTD)
+    """)
+    total_rows = con.execute(f"SELECT COUNT(*) FROM read_parquet('{output_path}')").fetchone()[0]
+    return {"total_rows": total_rows, "domains": domain_telemetry}
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def register_gpkg_attributes(
+    parquet_path: Path, gpkg_path: Path, table_name: str = "bng_admin_bridge"
+) -> str:
+    """Register a non-spatial Parquet table in a GeoPackage as an OGC attributes table."""
+    if not gpkg_path.exists():
+        raise FileNotFoundError(f"Missing GeoPackage: {gpkg_path}")
+
+    try:
+        subprocess.run(
+            [
+                "terrio",
+                "convert",
+                str(parquet_path),
+                str(gpkg_path),
+                "--nln",
+                table_name,
+                "--nlt",
+                "NONE",
+                "--overwrite",
+            ],
+            check=True,
+        )
+        with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+            row = gcon.execute(
+                "SELECT data_type FROM gpkg_contents WHERE table_name = ?",
+                [table_name],
+            ).fetchone()
+            if row and row[0] == "attributes":
+                return "terrio"
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        pass
+
+    # Fallback: register OGC attributes table directly via stdlib sqlite3
+    with contextlib.closing(open_duckdb()) as con:
+        rows = con.execute(f"""
+            SELECT
+                bng_ref, resolution, domain, entity_code, entity_name,
+                CAST(intersection_area_m2 AS DOUBLE),
+                CAST(coverage_pct AS DOUBLE)
+            FROM read_parquet('{parquet_path}')
+        """).fetchall()
+
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        gcon.execute(f'DROP TABLE IF EXISTS "{table_name}"')
+        gcon.execute(f"""
+            CREATE TABLE "{table_name}" (
+                fid INTEGER PRIMARY KEY AUTOINCREMENT,
+                bng_ref TEXT,
+                resolution TEXT,
+                domain TEXT,
+                entity_code TEXT,
+                entity_name TEXT,
+                intersection_area_m2 REAL,
+                coverage_pct REAL
+            )
+        """)
+        gcon.executemany(
+            f"""
+            INSERT INTO "{table_name}" (
+                bng_ref, resolution, domain, entity_code, entity_name,
+                intersection_area_m2, coverage_pct
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            rows,
+        )
+        gcon.execute(
+            """
+            INSERT OR REPLACE INTO gpkg_contents (
+                table_name, data_type, identifier, description, last_change,
+                min_x, min_y, max_x, max_y, srs_id
+            ) VALUES (?, 'attributes', ?, '', ?, NULL, NULL, NULL, NULL, 0)
+            """,
+            (table_name, table_name, now_iso),
+        )
+        gcon.commit()
+    return "sqlite3"
+
+
+def update_manifest(telemetry: dict, gpkg_method: str, gpkg_seconds: float) -> None:
+    if not MANIFEST_PATH.exists():
+        return
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    manifest["enrichments"] = {
+        "registry": str(ENRICHMENTS_PATH),
+        "registry_sha256": sha256_file(ENRICHMENTS_PATH),
+        "domains": telemetry["domains"],
+    }
+    manifest.setdefault("outputs", {})["bng_admin_bridge"] = {
+        "path": str(BRIDGE_PARQUET),
+        "rows": telemetry["total_rows"],
+        "size_bytes": BRIDGE_PARQUET.stat().st_size,
+        "sha256": sha256_file(BRIDGE_PARQUET),
+        "gpkg_registration_method": gpkg_method,
+        "gpkg_registration_seconds": round(gpkg_seconds, 3),
+    }
+    if GPKG_PATH.exists():
+        manifest["outputs"]["osgb_grids_gpkg"] = {
+            "path": str(GPKG_PATH),
+            "size_bytes": GPKG_PATH.stat().st_size,
+            "sha256": sha256_file(GPKG_PATH),
+        }
+    MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Build Star Schema administrative bridge Parquet and register GPKG attributes table."
+    )
+    parser.add_argument(
+        "--registry", type=Path, default=ENRICHMENTS_PATH, help="Path to enrichments.toml"
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="Re-convert raw sources and rebuild subdivided caches."
+    )
+    args = parser.parse_args()
+
+    t_total = time.perf_counter()
+    enrichments = load_enrichments(args.registry)
+    with contextlib.closing(open_duckdb()) as con:
+        telemetry = build_bridge_parquet(
+            con,
+            enrichments,
+            grids_dir=DIST_DIR,
+            output_path=BRIDGE_PARQUET,
+            force=args.force,
+        )
+
+    for domain, meta in telemetry["domains"].items():
+        print(
+            f"  domain={domain:<16} {meta['bridge_rows']:>8,} rows | "
+            f"{meta['fragments']:>6,} frags (max {meta['max_vertices']} verts) | "
+            f"subdivide={meta['subdivide_seconds']:.2f}s | join={meta['join_seconds']:.2f}s"
+        )
+
+    t_gpkg = time.perf_counter()
+    method = register_gpkg_attributes(BRIDGE_PARQUET, GPKG_PATH)
+    gpkg_elapsed = time.perf_counter() - t_gpkg
+    size_mb = BRIDGE_PARQUET.stat().st_size / (1024 * 1024)
+    print(
+        f"Wrote {BRIDGE_PARQUET} ({telemetry['total_rows']:,} rows, {size_mb:.2f} MB) | "
+        f"registered in {GPKG_PATH} via {method} ({gpkg_elapsed:.2f}s) | "
+        f"total={time.perf_counter() - t_total:.2f}s"
+    )
+
+    update_manifest(telemetry, method, gpkg_elapsed)
+    print(f"Updated {MANIFEST_PATH}")
+
+
+if __name__ == "__main__":
+    main()

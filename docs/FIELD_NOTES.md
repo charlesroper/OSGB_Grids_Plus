@@ -61,3 +61,59 @@ Verification (`verify_pipeline.py`) passed in 13 s with **100% mathematical pari
 1. **Scottish Marine Regions Single-Request Timeout:** Querying all 11 Scottish Marine Regions (`entitycode = 'S41'`) in one FeatureServer GeoJSON request stalled indefinitely. Switching to the 2-step ObjectID chunker (`returnIdsOnly=true`, then per-FID `objectIds=<id>`) fetched all 11 regions (~52 MB total) reliably in 37.4 s.
 2. **Pre-Dump Before `ST_MakeValid`:** Eight polygons across the 7.33M-vertex raw boundaries failed `ST_IsValid`. Running `ST_MakeValid` on raw MultiPolygons stalled single-threaded; unpacking MultiPolygons with `ST_Dump` first let DuckDB repair only the broken rings and subdivide in parallel across cores.
 3. **Never Put `ST_Union_Agg` Inside a `HAVING` Clause:** Even when guarded by an `OR` short-circuit, SQL evaluates every aggregate function in `HAVING` before filtering. Putting `ST_Union_Agg(b.geom)` in `HAVING` forced DuckDB to union tens of thousands of subdivided fragments back together per 100 km tile (30.0 s for Stage 1). Removing it and short-circuiting interior tiles via `ST_Contains` cut Stage 1 to 5.35 s (5.6× faster).
+
+---
+
+## Issue #2 — Star Schema Bridge Engine & Benchmarking
+
+### 1. The Engineering Problem & Why It Matters
+
+A single BNG grid tile frequently straddles multiple administrative boundaries (countries, counties, constituencies, vice-counties, national parks). Storing administrative attributes as wide columns directly on the seven core grid tables fails on two fronts:
+
+1. **Many-to-Many Cardinality:** A 10 km or 100 km tile can intersect dozens of counties or constituencies; flattening them into a single row either loses data (picking a "majority" winner) or bloats every spatial layer with array columns that GIS tools like QGIS cannot filter cleanly.
+2. **Duplicated Geometry & Pipeline Coupling:** Adding a new boundary domain should never require rewriting core grid geometries or hardcoding new Python joins. We need a declarative registry (`enrichments.toml`) feeding a single generic spatial-join engine (`build_bridge.py`) that emits one compact non-spatial bridge table (`bng_admin_bridge`) for both GeoParquet and GeoPackage consumers.
+
+### 2. Concept Primer
+
+- **Star Schema Bridge Table (`bng_admin_bridge`):** Keeps the 7 core spatial grid layers lean and immutable while recording every many-to-many tile-to-entity overlap in a normalised fact table: `[bng_ref, resolution, domain, entity_code, entity_name, intersection_area_m2, coverage_pct]`. Consumers join on `(bng_ref, resolution)` and filter by `domain` (or `coverage_pct`).
+- **Onshore vs. Offshore Semantics:** Core grids include GB out to the 12NM territorial sea limit, whereas administrative boundaries (countries, counties, constituencies) end at Mean Low Water. Computing `coverage_pct = intersection_area_m2 / tile_area_m2 * 100` over total tile area preserves true areal coverage for coastal tiles, while offshore tiles legitimately carry core country flags with zero onshore bridge rows.
+- **OGC GeoPackage `attributes` Tables:** The OGC GeoPackage spec defines `gpkg_contents.data_type = 'attributes'` for non-spatial tables stored alongside spatial feature layers in the same `.gpkg` container, letting GIS clients open and join `bng_admin_bridge` natively without dummy geometries.
+
+### 3. Implementation & Tradeoffs
+
+- **Declarative Registry (`enrichments.toml`) + Stdlib `tomllib`:** Zero new runtime dependencies. Each `[[enrichments]]` block declares its `domain`, `source_type` (`gpkg` or `parquet`), source/cache paths, `code_column`, `name_column`, and optional `where` filter. Seeded with onshore GB `country` (`data/raw/country_region.parquet` from OS Boundary-Line `bdline_gb.gpkg`) so the engine is verified end-to-end immediately; subsequent enrichments (#3–#6) append entries declaratively.
+- **Single-Pass Aggregation CTE (`build_bridge.py`):** Each domain is pre-dumped, repaired (`ST_MakeValid`), subdivided (`ST_Subdivide(geom, 256)`), Hilbert-sorted, and cached in `data/cache/enrichments/<domain>_subdivided.parquet`. The join evaluates `ST_Contains` short-circuiting and `ST_Area(ST_Intersection(...))` once inside a `WITH agg AS (...)` CTE, then filters `intersection_area_m2 >= 1.0` and computes `coverage_pct`.
+- **Terrio-First OGC Attributes Registration:** Tested `terrio convert dist/bng_admin_bridge.parquet dist/osgb_grids.gpkg --nln bng_admin_bridge --nlt NONE --overwrite` on Terrio `0.14.0` — it natively registers `gpkg_contents.data_type = 'attributes'`, preserves all 7 spatial feature layers, and is idempotent on re-run. Retained a Python stdlib `sqlite3` fallback in `register_gpkg_attributes()` if Terrio fails or omits `data_type = 'attributes'`.
+- **Empirical Benchmarking (`benchmark_subdivide.py`):** Benchmarks raw (`country_region.parquet`) vs. subdivided (`country_subdivided.parquet`) spatial joins with exact row-count parity assertions and graceful `duckdb.OutOfMemoryException` handling when raw joins exhaust memory.
+
+### 4. Empirical Telemetry
+
+Measured on DuckDB `2.0.1` (2.6 GiB container memory cap) and Terrio `0.14.0` using OS Boundary-Line onshore GB countries (`country_region`, 2,699 polygons / 4,642,851 vertices, max 1,664,088 vertices/poly → subdivided to 48,068 fragments / 4,868,950 vertices, max 256 vertices/frag):
+
+| Metric | Value |
+| --- | --- |
+| Subdivided cache (`country_subdivided.parquet`) | 48,068 fragments (max 256 verts/frag) / 58.15 s |
+| Bridge join across all 7 resolutions (`build_bridge.py`) | **34.62 s** (320,845 total rows) |
+| `dist/bng_admin_bridge.parquet` (ZSTD) | **0.90 MB** (948,415 bytes) |
+| GPKG `attributes` registration via Terrio (`--nlt NONE --overwrite`) | **2.03 s** (`dist/osgb_grids.gpkg` = 117.81 MB) |
+| Offshore 1 km tiles with zero onshore `country` rows | 144,918 / 387,715 tiles (37.4%) |
+
+**Raw vs. Subdivided Throughput (`benchmark_subdivide.py`):**
+
+| Resolution | Grid Tiles | Bridge Rows | Raw (s) | Subdivided (s) | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `100km` | 60 | 62 | 18.76 s | 3.87 s | **4.8×** |
+| `50km` | 204 | 181 | OOM (>2.6 GiB) | 4.91 s | — |
+| `20km` | 1,106 | 837 | skipped (OOM) | 5.37 s | — |
+| `10km` | 4,130 | 2,918 | skipped (OOM) | 7.12 s | — |
+| `5km` | 15,971 | 10,690 | skipped (OOM) | 6.47 s | — |
+| `2km` | 97,680 | 62,604 | skipped (OOM) | 8.53 s | — |
+| `1km` | 387,715 | 243,553 | skipped (OOM) | 7.70 s | — |
+
+Subdivision keeps join latency nearly flat across a **6,462× increase in tile count** (3.87 s for 60 tiles vs. 7.70 s for 387,715 tiles), whereas unsubdivided polygons OOM at just 204 tiles (`50km`).
+
+### 5. Gotchas & Edge Cases Encountered
+
+1. **Unsubdivided Polygons OOM at 204 Tiles:** Joining `bng_grid_50km` (only 204 tiles) against raw `country_region.parquet` triggered `duckdb.OutOfMemoryException` at 2.6 GiB because the 1.66M-vertex England polygon is replicated across intersecting candidate tiles during spatial join probing. `ST_Subdivide(geom, 256)` eliminates both the memory blow-up and the latency cliff.
+2. **DuckDB `DECIMAL` Literals vs. `sqlite3` Binding:** In the `sqlite3` fallback path, Parquet columns written from SQL numeric literals (e.g. `100.0`) come back as `decimal.Decimal` in Python, which `sqlite3.executemany` rejects (`ProgrammingError`). Explicitly casting `CAST(intersection_area_m2 AS DOUBLE)` and `CAST(coverage_pct AS DOUBLE)` in the DuckDB reader guarantees native `float` binding.
+3. **Terrio `--nlt NONE --overwrite` Preserves Feature Layers:** Verified that `terrio convert ... --nln bng_admin_bridge --nlt NONE --overwrite` cleanly replaces only the `bng_admin_bridge` attributes table while leaving all 7 spatial `features` layers in `osgb_grids.gpkg` intact.

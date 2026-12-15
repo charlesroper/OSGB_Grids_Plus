@@ -20,7 +20,9 @@ import duckdb
 import osbng
 
 BOUNDARY_CACHE = Path("data/cache/gb_12nm_subdivided.parquet")
+ENRICHMENT_CACHE_DIR = Path("data/cache/enrichments")
 DIST_DIR = Path("dist")
+BRIDGE_PARQUET = DIST_DIR / "bng_admin_bridge.parquet"
 GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
 
 LAYERS: list[tuple[str, int, str | None]] = [
@@ -42,6 +44,26 @@ EXPECTED_COLUMNS = [
     "scotland",
     "geometry",
 ]
+
+EXPECTED_BRIDGE_COLUMNS = [
+    "bng_ref",
+    "resolution",
+    "domain",
+    "entity_code",
+    "entity_name",
+    "intersection_area_m2",
+    "coverage_pct",
+]
+
+RESOLUTION_AREAS: dict[str, float] = {
+    "100km": 100_000.0**2,
+    "50km": 50_000.0**2,
+    "20km": 20_000.0**2,
+    "10km": 10_000.0**2,
+    "5km": 5_000.0**2,
+    "2km": 2_000.0**2,
+    "1km": 1_000.0**2,
+}
 
 
 def open_duckdb() -> duckdb.DuckDBPyConnection:
@@ -130,8 +152,11 @@ def check_osbng_parity(
 
 
 def main() -> None:
-    con = open_duckdb()
+    with contextlib.closing(open_duckdb()) as con:
+        _run_checks(con)
 
+
+def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     # 0. Subdivided boundary cache checks (CRS + ST_Subdivide(256) cap)
     if BOUNDARY_CACHE.exists():
         check_geoparquet_crs(con, BOUNDARY_CACHE)
@@ -224,6 +249,101 @@ def main() -> None:
                 f"{layer_name}: GPKG rows ({g_count}) != Parquet rows ({p_count})"
             )
     print(f"  [PASS] {GPKG_PATH}: all 7 layers verified (EPSG:27700, exact row parity)")
+
+    # 8. Star Schema bridge verification (Parquet + enrichment caches + GPKG attributes table)
+    if ENRICHMENT_CACHE_DIR.exists():
+        for cache_pq in sorted(ENRICHMENT_CACHE_DIR.glob("*_subdivided.parquet")):
+            check_geoparquet_crs(con, cache_pq)
+            max_pts = con.execute(
+                f"SELECT MAX(ST_NPoints(geom)) FROM read_parquet('{cache_pq}')"
+            ).fetchone()[0]
+            assert max_pts <= 256, f"{cache_pq}: fragment exceeds 256 vertices ({max_pts})"
+            print(f"  [PASS] {cache_pq}: EPSG:27700 | max {max_pts} vertices/fragment")
+
+    assert BRIDGE_PARQUET.exists(), f"Missing {BRIDGE_PARQUET}"
+    bridge_cols = [
+        r[0]
+        for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{BRIDGE_PARQUET}')").fetchall()
+    ]
+    assert bridge_cols == EXPECTED_BRIDGE_COLUMNS, (
+        f"{BRIDGE_PARQUET}: schema {bridge_cols} != {EXPECTED_BRIDGE_COLUMNS}"
+    )
+
+    area_case = (
+        "CASE resolution "
+        + " ".join(f"WHEN '{res}' THEN {area}::DOUBLE" for res, area in RESOLUTION_AREAS.items())
+        + " END"
+    )
+    valid_res_sql = ", ".join(f"'{r}'" for r in RESOLUTION_AREAS)
+    b_stats = con.execute(f"""
+        SELECT
+            COUNT(*) AS total,
+            COUNT(DISTINCT (bng_ref, resolution, domain, entity_code)) AS distinct_keys,
+            COUNT(*) FILTER (
+                WHERE bng_ref IS NULL OR resolution IS NULL OR domain IS NULL
+                   OR entity_code IS NULL OR entity_name IS NULL
+                   OR intersection_area_m2 IS NULL OR coverage_pct IS NULL
+            ) AS bad_nulls,
+            COUNT(*) FILTER (WHERE resolution NOT IN ({valid_res_sql})) AS bad_res,
+            COUNT(*) FILTER (WHERE intersection_area_m2 < 1.0) AS slivers,
+            COUNT(*) FILTER (
+                WHERE coverage_pct <= 0 OR coverage_pct > 100.0001
+                   OR ABS(coverage_pct - (intersection_area_m2 / ({area_case}) * 100.0)) > 1e-6
+            ) AS bad_cov
+        FROM read_parquet('{BRIDGE_PARQUET}')
+    """).fetchone()
+    b_total, b_distinct, b_nulls, b_bad_res, b_slivers, b_bad_cov = b_stats
+    assert b_total > 0, f"{BRIDGE_PARQUET}: empty bridge table"
+    assert b_total == b_distinct, (
+        f"{BRIDGE_PARQUET}: duplicate (bng_ref, resolution, domain, entity_code) keys "
+        f"({b_total} != {b_distinct})"
+    )
+    assert b_nulls == 0, f"{BRIDGE_PARQUET}: {b_nulls} unexpected NULLs"
+    assert b_bad_res == 0, f"{BRIDGE_PARQUET}: {b_bad_res} invalid resolution strings"
+    assert b_slivers == 0, f"{BRIDGE_PARQUET}: {b_slivers} sliver rows (< 1.0 m^2)"
+    assert b_bad_cov == 0, f"{BRIDGE_PARQUET}: {b_bad_cov} invalid coverage_pct values"
+
+    # Referential integrity: every (bng_ref, resolution) exists in its core grid layer
+    for res_label in RESOLUTION_AREAS:
+        grid_pq = DIST_DIR / f"bng_grid_{res_label}.parquet"
+        orphans = con.execute(
+            f"""
+            SELECT COUNT(*) FROM read_parquet('{BRIDGE_PARQUET}') b
+            LEFT JOIN read_parquet('{grid_pq}') g ON b.bng_ref = g.bng_ref
+            WHERE b.resolution = ? AND g.bng_ref IS NULL
+            """,
+            [res_label],
+        ).fetchone()[0]
+        assert orphans == 0, (
+            f"{BRIDGE_PARQUET}: {orphans} orphan bng_ref rows at resolution={res_label}"
+        )
+
+    # Offshore invariant: 1km core grid includes offshore 0-12NM tiles with zero onshore country rows
+    offshore_1km = con.execute(f"""
+        SELECT COUNT(*) FROM read_parquet('{DIST_DIR / "bng_grid_1km.parquet"}') g
+        LEFT JOIN (
+            SELECT DISTINCT bng_ref FROM read_parquet('{BRIDGE_PARQUET}')
+            WHERE resolution = '1km' AND domain = 'country'
+        ) b ON g.bng_ref = b.bng_ref
+        WHERE b.bng_ref IS NULL
+    """).fetchone()[0]
+    assert offshore_1km > 0, "Expected offshore 1km tiles with zero onshore country bridge rows"
+
+    with contextlib.closing(sqlite3.connect(GPKG_PATH)) as gcon:
+        row = gcon.execute(
+            "SELECT data_type FROM gpkg_contents WHERE table_name = 'bng_admin_bridge'"
+        ).fetchone()
+        assert row and row[0] == "attributes", (
+            f"{GPKG_PATH}: bng_admin_bridge missing or not data_type='attributes' ({row})"
+        )
+        g_bridge_count = gcon.execute('SELECT COUNT(*) FROM "bng_admin_bridge"').fetchone()[0]
+        assert g_bridge_count == b_total, (
+            f"bng_admin_bridge: GPKG rows ({g_bridge_count}) != Parquet rows ({b_total})"
+        )
+    print(
+        f"  [PASS] {BRIDGE_PARQUET}: {b_total:,} rows | schema/sliver/coverage/FK OK | "
+        f"{offshore_1km:,} offshore 1km tiles | GPKG attributes parity OK"
+    )
     print("ALL VERIFICATION CHECKS PASSED.")
 
 

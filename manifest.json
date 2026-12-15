@@ -137,8 +137,34 @@
     },
     "osgb_grids_gpkg": {
       "path": "dist/osgb_grids.gpkg",
-      "size_bytes": 102998016,
-      "sha256": "74d390e3e9759986335e37602f3c065adac6a4c4b8708771454a66b12fe9c1ed"
+      "size_bytes": 123535360,
+      "sha256": "52fc9d5488435e3fa13f69d9d8c798df34c45a9c56b1d30e11cb9e4521154d51"
+    },
+    "bng_admin_bridge": {
+      "path": "dist/bng_admin_bridge.parquet",
+      "rows": 320845,
+      "size_bytes": 948415,
+      "sha256": "7738de9dc0d2d035669caa247ee3d073d37bca1c51d8029012e9dba55c16bfba",
+      "gpkg_registration_method": "terrio",
+      "gpkg_registration_seconds": 3.629
+    }
+  },
+  "enrichments": {
+    "registry": "enrichments.toml",
+    "registry_sha256": "50565e1b0554b9c2f266204b3acf273e6269eeed0e84c08f2b13bebdef6dc639",
+    "domains": {
+      "country": {
+        "domain": "country",
+        "raw_parquet": "data/raw/country_region.parquet",
+        "raw_sha256": "bfa96321c60f952eebd82affbbfa9c853d74e70027260a79844e624058014f1c",
+        "cache_parquet": "data/cache/enrichments/country_subdivided.parquet",
+        "cache_sha256": "920b32e4b34183485586baaf81dc251575e4a5dc7d3056a5052a656bdf8ab25d",
+        "fragments": 48068,
+        "max_vertices": 256,
+        "subdivide_seconds": 0.0,
+        "bridge_rows": 320845,
+        "join_seconds": 38.319
+      }
     }
   }
 }

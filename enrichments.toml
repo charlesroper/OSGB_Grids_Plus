@@ -1,0 +1,16 @@
+# Declarative enrichment registry for OSGB Grids Plus Star Schema bridge (`bng_admin_bridge`).
+# Each [[enrichments]] entry produces rows with:
+#   [bng_ref, resolution, domain, entity_code, entity_name, intersection_area_m2, coverage_pct]
+
+[[enrichments]]
+domain = "country"
+name = "GB Countries (Onshore — OS Boundary-Line)"
+source_type = "gpkg"
+source = "data/raw/bdline_gb.gpkg"
+layer = "country_region"
+raw_parquet = "data/raw/country_region.parquet"
+cache_parquet = "data/cache/enrichments/country_subdivided.parquet"
+code_column = "Census_Code"
+name_column = "Name"
+where = "lower(Name) IN ('england', 'wales', 'scotland')"
+licence = "OGL v3.0"
