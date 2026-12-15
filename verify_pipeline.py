@@ -377,7 +377,7 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     assert offshore_1km > 0, "Expected offshore 1km tiles with zero onshore country bridge rows"
 
     # Domain coverage & spot-check invariants
-    for domain_name in ("country", "county_unitary", "itl1"):
+    for domain_name in ("country", "county_unitary", "itl1", "westminster_const"):
         res_cnt = _one(
             con,
             f"""
@@ -435,6 +435,32 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     }
     assert "E09000001" in tq38_ctyua, (
         f"{BRIDGE_PARQUET}: TQ38 10km missing E09000001 City of London ({tq38_ctyua})"
+    )
+
+    wmc_stats = _one(
+        con,
+        f"""
+        SELECT
+            COUNT(DISTINCT entity_code),
+            COUNT(*) FILTER (WHERE entity_code LIKE 'N%')
+        FROM read_parquet('{BRIDGE_PARQUET}')
+        WHERE domain = 'westminster_const'
+        """,
+    )
+    assert wmc_stats == (632, 0), (
+        f"{BRIDGE_PARQUET}: westminster_const stats {wmc_stats} != (632, 0)"
+    )
+    tq38_wmc = {
+        r[0]
+        for r in con.execute(
+            f"""
+            SELECT entity_code FROM read_parquet('{BRIDGE_PARQUET}')
+            WHERE domain = 'westminster_const' AND resolution = '10km' AND bng_ref = 'TQ38'
+            """
+        ).fetchall()
+    }
+    assert "E14001172" in tq38_wmc, (
+        f"{BRIDGE_PARQUET}: TQ38 10km missing E14001172 Cities of London and Westminster ({tq38_wmc})"
     )
 
     with contextlib.closing(sqlite3.connect(GPKG_PATH)) as gcon:

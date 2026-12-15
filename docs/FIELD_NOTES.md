@@ -159,3 +159,40 @@ Measured on DuckDB `2.0.1` (2.6 GiB container memory cap) and Terrio `0.14.0`:
 
 1. **String vs. `Path` for `Enrichment.source`:** Storing `source` as `pathlib.Path` collapses `https://` into `https:/` on POSIX, breaking `featureserver` URLs. Keeping `Enrichment.source: str` and converting to `Path` only for local `parquet`/`gpkg` branches avoids URL corruption.
 2. **GLA & Lower-Tier Shire Districts in OS Boundary-Line:** `county` includes `Greater London Authority` (`E61000001`, `GLA`) which overlaps the 33 London Boroughs (`LBO`), and `district_borough_unitary` includes 164 lower-tier Shire Districts (`DIS`) which overlap the 21 Shire Counties (`CTY`). Filtering `Area_Code IN ('CTY', 'UTA', 'MTD', 'LBO')` is verified in `verify_pipeline.py` to yield the exact 207 upper-tier authorities.
+
+---
+
+## Issue #4 — Enrichment: Westminster Parliamentary Constituencies
+
+### 1. The Engineering Problem & Why It Matters
+
+Adding Great Britain's 632 Westminster Parliamentary Constituencies (`westminster_const`) to `bng_admin_bridge` completes the core electoral geography layer for the Star Schema bridge. Because constituency boundaries follow detailed coastal, riverine, and ward-level geometry across 632 entities, unsubdivided spatial joins against 506,866 BNG grid tiles would exceed local container memory (`~2.6 GiB`); they must flow through the same `ST_Subdivide(geom, 256)` cache and declarative `enrichments.toml` registry as `country` and `county_unitary`.
+
+### 2. Concept Primer
+
+- **Great Britain Westminster Constituencies:** OS OpenData Boundary-Line (`bdline_gb.gpkg`, layer `westminster_const`) ships all 632 Great Britain constituencies (543 England `E14`, 57 Scotland `S14`, 32 Wales `W07`), already omitting Northern Ireland's 18 constituencies. Every row carries `Area_Code = 'WMC'`, a non-null `Census_Code`, and `Name`.
+
+### 3. Implementation & Tradeoffs
+
+- **Declarative Registry (`enrichments.toml`):** Registered `[[enrichments]]` with `domain = "westminster_const"`, `source_type = "gpkg"`, `layer = "westminster_const"`, `code_column = "Census_Code"`, `name_column = "Name"`, and `where = "Area_Code = 'WMC'"`. No changes to `build_bridge.py` were required because the single-layer GeoPackage → `terrio convert` → `ST_Subdivide` → 7-resolution bridge pipeline already handles it generically.
+- **Verification & Invariants (`verify_pipeline.py`, `tests/test_bridge.py`):** Added `westminster_const` to the 7-resolution coverage check, asserted exactly 632 distinct `entity_code` values with zero Northern Ireland (`N%`) codes, and spot-checked `TQ38` (`10km`) for `E14001172` (`Cities of London and Westminster Boro Const`).
+
+### 4. Empirical Telemetry
+
+Measured on DuckDB `2.0.1` and Terrio `0.14.0`:
+
+| Domain | Source | Entities | Fragments (max 256 verts) | Subdivide (s) | Bridge Join (s) | Bridge Rows |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `country` | OS Boundary-Line (`country_region`) | 3 | 48,068 | 0.00 s (cached) | 30.73 s | 320,845 |
+| `county_unitary` | OS Boundary-Line (`county` + `district_borough_unitary`) | 207 | 67,103 | 0.00 s (cached) | 48.34 s | 349,898 |
+| `itl1` | ONS FeatureServer (11 ObjectID chunks) | 11 | 37,208 | 0.01 s (cached) | 30.85 s | 322,016 |
+| `westminster_const` | OS Boundary-Line (`westminster_const`) | 632 | 85,683 | 73.66 s | 65.05 s | 380,071 |
+
+- **Total `build_bridge.py` runtime (subdividing `westminster_const` + 4-domain join + GPKG registration):** **292.24 s**
+- **`dist/bng_admin_bridge.parquet` (ZSTD):** **1,372,830 rows**, **6.78 MB** (`7,113,119` bytes)
+- **GPKG `attributes` registration (`terrio --nlt NONE --overwrite`):** **23.35 s** (`dist/osgb_grids.gpkg` = **198.38 MB** / `208,015,360` bytes)
+- **`verify_pipeline.py`:** Exited `0` in **16 s** — all 4 domains present across all 7 resolutions, `westminster_const` = 632 entities (0 `N%`, `TQ38` includes `E14001172`), and all `manifest.json` SHA-256 hashes verified.
+
+### 5. Gotchas & Edge Cases Encountered
+
+1. **Higher Fragment Count Drives Join Time:** With 632 entities, `westminster_const` subdivides into 85,683 fragments (more than `county_unitary`'s 67,103) and produces 380,071 bridge rows across 7 resolutions, making it the largest single domain in `bng_admin_bridge` while remaining well within the 2.6 GiB container memory ceiling.

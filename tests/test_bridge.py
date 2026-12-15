@@ -18,7 +18,7 @@ import build_bridge
 def test_real_enrichments_toml_is_valid():
     repo_toml = Path(__file__).resolve().parent.parent / "enrichments.toml"
     entries = build_bridge.load_enrichments(repo_toml)
-    assert {"country", "county_unitary", "itl1"} <= {e.domain for e in entries}
+    assert {"country", "county_unitary", "itl1", "westminster_const"} <= {e.domain for e in entries}
 
 
 def test_load_enrichments_parses_valid_registry(tmp_path: Path):
