@@ -428,20 +428,12 @@ def ensure_raw_parquet(enrichment: Enrichment, force: bool = False) -> Path:
         return enrichment.raw_parquet
 
     if force or not enrichment.raw_parquet.exists():
-        if force:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                chunk_pqs = _fetch_featureserver_chunks(
-                    enrichment.domain,
-                    enrichment.source,
-                    enrichment.code_column,
-                    enrichment.name_column,
-                    enrichment.where,
-                    Path(tmpdir) / "chunks",
-                    force=True,
-                )
-                _union_parquets(chunk_pqs, enrichment.raw_parquet)
-        else:
-            chunk_dir = enrichment.raw_parquet.parent / f"{enrichment.domain}_chunks"
+        with contextlib.ExitStack() as stack:
+            chunk_dir = (
+                Path(stack.enter_context(tempfile.TemporaryDirectory())) / "chunks"
+                if force
+                else enrichment.raw_parquet.parent / f"{enrichment.domain}_chunks"
+            )
             chunk_pqs = _fetch_featureserver_chunks(
                 enrichment.domain,
                 enrichment.source,
@@ -449,7 +441,7 @@ def ensure_raw_parquet(enrichment: Enrichment, force: bool = False) -> Path:
                 enrichment.name_column,
                 enrichment.where,
                 chunk_dir,
-                force=False,
+                force=force,
             )
             _union_parquets(chunk_pqs, enrichment.raw_parquet)
     return enrichment.raw_parquet
@@ -901,8 +893,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Updated {args.snapshots_index}")
 
     if report.failed:
+        failed_domains = [f for f in report.failed if f.domain != "__index__"]
         print(
-            f"FAILED DOMAINS ({len(report.failed)}/{len(selected)}):",
+            f"FAILED DOMAINS ({len(failed_domains)}/{len(selected)}):",
             file=sys.stderr,
         )
         for failure in report.failed:
