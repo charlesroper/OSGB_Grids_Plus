@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import subprocess
+import urllib.error
 import urllib.parse
 from pathlib import Path
 
@@ -662,3 +664,455 @@ name_column = "name"
                 "bogus",
             ]
         )
+
+
+def test_validation_failure_preserves_prior_snapshots_and_index(con, tmp_path: Path):
+    snapshots_dir = tmp_path / "snapshots"
+    index_path = tmp_path / "enrichment_snapshots.json"
+    raw_pq = tmp_path / "guard.parquet"
+
+    con.execute(f"""
+        COPY (
+            SELECT 'G1' AS code, 'Guardia' AS name,
+                   ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
+        ) TO '{raw_pq}' (FORMAT PARQUET)
+    """)
+
+    enrichment = fetch_enrichments.Enrichment(
+        domain="dom_guard",
+        name="Guard Domain",
+        source_type="parquet",
+        source=str(raw_pq),
+        raw_parquet=raw_pq,
+        cache_parquet=snapshots_dir / "dom_guard_subdivided.parquet",
+        code_column="code",
+        name_column="name",
+        where="code = 'G1'",
+    )
+    first_index = fetch_enrichments.ingest_enrichments(
+        [enrichment], snapshots_index_path=index_path
+    )
+    intact_pq = snapshots_dir / "dom_guard.parquet"
+    sub_pq = snapshots_dir / "dom_guard_subdivided.parquet"
+    prior_intact_sha = _sha256(intact_pq)
+    prior_sub_sha = _sha256(sub_pq)
+    prior_entry = first_index["domains"]["dom_guard"]
+
+    # Mutate source so `where` matches zero rows -> validation must fail and preserve prior files
+    con.execute(f"""
+        COPY (
+            SELECT 'OTHER' AS code, 'Other' AS name,
+                   ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
+        ) TO '{raw_pq}' (FORMAT PARQUET)
+    """)
+
+    with pytest.raises(ValueError, match="empty|0"):
+        fetch_enrichments.build_domain_snapshots(con, enrichment, force=True)
+
+    assert _sha256(intact_pq) == prior_intact_sha
+    assert _sha256(sub_pq) == prior_sub_sha
+    assert json.loads(index_path.read_text())["domains"]["dom_guard"] == prior_entry
+
+
+def test_validate_domain_snapshots_rejects_bad_crs_empty_and_over_256_vertices(con, tmp_path: Path):
+    intact_ok = tmp_path / "ok.parquet"
+    sub_ok = tmp_path / "ok_sub.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT 'E1' AS entity_code, 'One' AS entity_name,
+                   ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
+        ) TO '{intact_ok}' (FORMAT PARQUET)
+    """)
+    con.execute(f"""
+        COPY (
+            SELECT 'E1' AS entity_code, 'One' AS entity_name,
+                   ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+        ) TO '{sub_ok}' (FORMAT PARQUET)
+    """)
+    assert fetch_enrichments.validate_domain_snapshots(con, intact_ok, sub_ok) == (1, 1, 5)
+
+    # Missing EPSG:27700 CRS
+    bad_crs = tmp_path / "bad_crs.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT 'E1' AS entity_code, 'One' AS entity_name,
+                   ST_MakeEnvelope(0, 0, 1000, 1000) AS geometry
+        ) TO '{bad_crs}' (FORMAT PARQUET)
+    """)
+    with pytest.raises(ValueError, match="27700|CRS"):
+        fetch_enrichments.validate_domain_snapshots(con, bad_crs, sub_ok)
+
+    # Empty table (0 rows)
+    empty_pq = tmp_path / "empty.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT 'E1' AS entity_code, 'One' AS entity_name,
+                   ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
+            WHERE FALSE
+        ) TO '{empty_pq}' (FORMAT PARQUET)
+    """)
+    with pytest.raises(ValueError, match="empty|0"):
+        fetch_enrichments.validate_domain_snapshots(con, empty_pq, sub_ok)
+
+    # >256 vertices in subdivided parquet
+    pts = ", ".join(
+        f"{400000 + 5000 * math.cos(2 * math.pi * i / 300):.2f} "
+        f"{300000 + 5000 * math.sin(2 * math.pi * i / 300):.2f}"
+        for i in range(300)
+    )
+    first_pt = f"{400000 + 5000:.2f} {300000:.2f}"
+    over_256 = tmp_path / "over_256.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT 'E1' AS entity_code, 'One' AS entity_name,
+                   ST_SetCRS(ST_GeomFromText('POLYGON (({pts}, {first_pt}))'), 'EPSG:27700') AS geom
+        ) TO '{over_256}' (FORMAT PARQUET)
+    """)
+    with pytest.raises(ValueError, match="256"):
+        fetch_enrichments.validate_domain_snapshots(con, intact_ok, over_256)
+
+
+def test_partial_failure_isolation_preserves_prior_snapshot_and_emits_failure_summary(
+    con, tmp_path: Path, monkeypatch, capsys
+):
+    snapshots_dir = tmp_path / "snapshots"
+    index_path = tmp_path / "enrichment_snapshots.json"
+    toml_path = tmp_path / "enrichments.toml"
+
+    raw_a = tmp_path / "a.parquet"
+    raw_c = tmp_path / "c.parquet"
+    fs_url = "https://services1.arcgis.com/example/Flaky/FeatureServer/0/query"
+
+    for pq, code, name, x0 in [
+        (raw_a, "A1", "Alpha", 0),
+        (raw_c, "C1", "Gamma", 4000),
+    ]:
+        con.execute(f"""
+            COPY (
+                SELECT '{code}' AS code, '{name}' AS name,
+                       ST_SetCRS(ST_MakeEnvelope({x0}, 0, {x0 + 1000}, 1000), 'EPSG:27700') AS geometry
+            ) TO '{pq}' (FORMAT PARQUET)
+        """)
+
+    geojson_v1 = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"CODE": "B1", "NAME": "Beta"},
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": [[[2000, 0], [3000, 0], [3000, 1000], [2000, 1000], [2000, 0]]],
+                },
+            }
+        ],
+    }
+
+    fail_fs = False
+
+    def _fake_urlopen(url: str, timeout: int = 30):
+        if fail_fs:
+            raise urllib.error.URLError("SSL: CERTIFICATE_VERIFY_FAILED")
+        base, _, query = url.partition("?")
+        qs = urllib.parse.parse_qs(query)
+        assert base == fs_url
+        if qs.get("returnIdsOnly") == ["true"]:
+            return _FakeResponse(json.dumps({"objectIds": [1]}).encode())
+        return _FakeResponse(json.dumps(geojson_v1).encode())
+
+    monkeypatch.setattr(fetch_enrichments.urllib.request, "urlopen", _fake_urlopen)
+
+    toml_path.write_text(
+        f"""
+[[enrichments]]
+domain = "dom_a"
+name = "Domain A"
+source_type = "parquet"
+source = "{raw_a}"
+cache_parquet = "{snapshots_dir / "dom_a_subdivided.parquet"}"
+code_column = "code"
+name_column = "name"
+
+[[enrichments]]
+domain = "dom_b"
+name = "Domain B"
+source_type = "featureserver"
+source = "{fs_url}"
+raw_parquet = "{tmp_path / "raw_b.parquet"}"
+cache_parquet = "{snapshots_dir / "dom_b_subdivided.parquet"}"
+code_column = "CODE"
+name_column = "NAME"
+
+[[enrichments]]
+domain = "dom_c"
+name = "Domain C"
+source_type = "parquet"
+source = "{raw_c}"
+cache_parquet = "{snapshots_dir / "dom_c_subdivided.parquet"}"
+code_column = "code"
+name_column = "name"
+""".strip()
+        + "\n"
+    )
+
+    rc_initial = fetch_enrichments.main(
+        ["--registry", str(toml_path), "--snapshots-index", str(index_path)]
+    )
+    assert rc_initial == 0
+    capsys.readouterr()
+
+    initial_index = json.loads(index_path.read_text())
+    b_intact = snapshots_dir / "dom_b.parquet"
+    b_sub = snapshots_dir / "dom_b_subdivided.parquet"
+    b_intact_sha = _sha256(b_intact)
+    b_sub_sha = _sha256(b_sub)
+    b_entry = initial_index["domains"]["dom_b"]
+    a_sha_before = initial_index["domains"]["dom_a"]["intact"]["sha256"]
+    c_sha_before = initial_index["domains"]["dom_c"]["intact"]["sha256"]
+
+    # Mutate dom_a and dom_c sources, and make dom_b's upstream SSL fail
+    con.execute(f"""
+        COPY (
+            SELECT 'A2' AS code, 'Alpha v2' AS name,
+                   ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
+        ) TO '{raw_a}' (FORMAT PARQUET)
+    """)
+    con.execute(f"""
+        COPY (
+            SELECT 'C2' AS code, 'Gamma v2' AS name,
+                   ST_SetCRS(ST_MakeEnvelope(4000, 0, 5000, 1000), 'EPSG:27700') AS geometry
+        ) TO '{raw_c}' (FORMAT PARQUET)
+    """)
+    fail_fs = True
+
+    rc_partial = fetch_enrichments.main(
+        ["--registry", str(toml_path), "--snapshots-index", str(index_path), "--force"]
+    )
+    assert rc_partial == 1
+
+    captured = capsys.readouterr()
+    assert "dom_b" in captured.err
+    assert "URLError" in captured.err
+    summary_lines = [
+        line for line in captured.err.splitlines() if line.startswith("FAILURE_SUMMARY_JSON=")
+    ]
+    assert len(summary_lines) == 1
+    summary = json.loads(summary_lines[0].removeprefix("FAILURE_SUMMARY_JSON="))
+    assert summary["succeeded"] == ["dom_a", "dom_c"]
+    assert len(summary["failed"]) == 1
+    assert summary["failed"][0]["domain"] == "dom_b"
+    assert summary["failed"][0]["stage"] == "ingest"
+    assert "URLError" in summary["failed"][0]["error"]
+
+    updated_index = json.loads(index_path.read_text())
+    assert updated_index["domains"]["dom_a"]["intact"]["sha256"] != a_sha_before
+    assert updated_index["domains"]["dom_c"]["intact"]["sha256"] != c_sha_before
+    assert updated_index["domains"]["dom_b"] == b_entry
+    assert _sha256(b_intact) == b_intact_sha
+    assert _sha256(b_sub) == b_sub_sha
+
+
+def test_all_failed_fresh_run_returns_nonzero_and_writes_no_partial_index_entry(
+    tmp_path: Path, monkeypatch, capsys
+):
+    snapshots_dir = tmp_path / "snapshots"
+    index_path = tmp_path / "enrichment_snapshots.json"
+    toml_path = tmp_path / "enrichments.toml"
+    fs_url = "https://services1.arcgis.com/example/Down/FeatureServer/0/query"
+
+    def _always_fail(url: str, timeout: int = 30):
+        raise urllib.error.URLError("HTTP 503 Service Unavailable")
+
+    monkeypatch.setattr(fetch_enrichments.urllib.request, "urlopen", _always_fail)
+
+    toml_path.write_text(
+        f"""
+[[enrichments]]
+domain = "dom_down"
+name = "Down Domain"
+source_type = "featureserver"
+source = "{fs_url}"
+raw_parquet = "{tmp_path / "raw_down.parquet"}"
+cache_parquet = "{snapshots_dir / "dom_down_subdivided.parquet"}"
+code_column = "CODE"
+name_column = "NAME"
+""".strip()
+        + "\n"
+    )
+
+    rc = fetch_enrichments.main(
+        ["--registry", str(toml_path), "--snapshots-index", str(index_path)]
+    )
+    assert rc == 1
+    assert not (snapshots_dir / "dom_down.parquet").exists()
+    assert not (snapshots_dir / "dom_down_subdivided.parquet").exists()
+    assert not index_path.exists()
+    captured = capsys.readouterr()
+    assert "dom_down" in captured.err
+    assert "FAILURE_SUMMARY_JSON=" in captured.err
+
+
+def test_publish_release_assets_uses_gh_and_http11_curl_for_large_assets(
+    tmp_path: Path, monkeypatch
+):
+    small_json = tmp_path / "enrichment_snapshots.json"
+    small_json.write_text('{"schema_version": 1}\n')
+    large_pq = tmp_path / "westminster_const.parquet"
+    large_pq.write_bytes(b"PAR1" + b"\x00" * 4096)
+
+    # Set threshold between small_json and large_pq so both <= and > threshold paths run
+    threshold = small_json.stat().st_size + 100
+    assert small_json.stat().st_size <= threshold < large_pq.stat().st_size
+    monkeypatch.setattr(fetch_enrichments, "LARGE_ASSET_THRESHOLD_BYTES", threshold)
+
+    recorded_cmds: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **kwargs):
+        recorded_cmds.append(list(cmd))
+        if cmd[:3] == [
+            "gh",
+            "api",
+            "repos/charlesroper/OSGB_Grids_Plus/releases/tags/boundaries-cache",
+        ]:
+            payload = {
+                "id": 12345,
+                "assets": [
+                    {"id": 999, "name": "westminster_const.parquet"},
+                    {"id": 888, "name": "unrelated.parquet"},
+                ],
+            }
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+        if cmd[:3] == ["gh", "auth", "token"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="secret-test-token\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(fetch_enrichments.subprocess, "run", _fake_run)
+
+    fetch_enrichments.publish_release_assets([small_json, large_pq])
+
+    assert [
+        "gh",
+        "release",
+        "upload",
+        "boundaries-cache",
+        str(small_json),
+        "--repo",
+        "charlesroper/OSGB_Grids_Plus",
+        "--clobber",
+    ] in recorded_cmds
+    assert [
+        "gh",
+        "api",
+        "-X",
+        "DELETE",
+        "repos/charlesroper/OSGB_Grids_Plus/releases/assets/999",
+    ] in recorded_cmds
+    assert [
+        "curl",
+        "--http1.1",
+        "-fsSL",
+        "-X",
+        "POST",
+        "-H",
+        "Authorization: Bearer secret-test-token",
+        "-H",
+        "Content-Type: application/octet-stream",
+        "--data-binary",
+        f"@{large_pq}",
+        "https://uploads.github.com/repos/charlesroper/OSGB_Grids_Plus/releases/12345/assets?name=westminster_const.parquet",
+    ] in recorded_cmds
+
+
+def test_publish_skips_failed_domains_and_publishes_succeeded_plus_index(
+    con, tmp_path: Path, monkeypatch
+):
+    snapshots_dir = tmp_path / "snapshots"
+    index_path = tmp_path / "enrichment_snapshots.json"
+    toml_path = tmp_path / "enrichments.toml"
+
+    raw_ok = tmp_path / "ok.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT 'OK1' AS code, 'Good Domain' AS name,
+                   ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
+        ) TO '{raw_ok}' (FORMAT PARQUET)
+    """)
+    fs_url = "https://services1.arcgis.com/example/Broken/FeatureServer/0/query"
+
+    def _always_fail(url: str, timeout: int = 30):
+        raise urllib.error.URLError("HTTP 500 Internal Server Error")
+
+    monkeypatch.setattr(fetch_enrichments.urllib.request, "urlopen", _always_fail)
+
+    uploaded_files: list[str] = []
+
+    def _fake_run(cmd: list[str], **kwargs):
+        if cmd[:3] == ["gh", "release", "upload"]:
+            uploaded_files.append(Path(cmd[4]).name)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(fetch_enrichments.subprocess, "run", _fake_run)
+
+    toml_path.write_text(
+        f"""
+[[enrichments]]
+domain = "dom_ok"
+name = "Good Domain"
+source_type = "parquet"
+source = "{raw_ok}"
+cache_parquet = "{snapshots_dir / "dom_ok_subdivided.parquet"}"
+code_column = "code"
+name_column = "name"
+
+[[enrichments]]
+domain = "dom_bad"
+name = "Bad Domain"
+source_type = "featureserver"
+source = "{fs_url}"
+raw_parquet = "{tmp_path / "raw_bad.parquet"}"
+cache_parquet = "{snapshots_dir / "dom_bad_subdivided.parquet"}"
+code_column = "CODE"
+name_column = "NAME"
+""".strip()
+        + "\n"
+    )
+
+    rc = fetch_enrichments.main(
+        ["--registry", str(toml_path), "--snapshots-index", str(index_path), "--publish"]
+    )
+    assert rc == 1
+    assert uploaded_files == [
+        "dom_ok.parquet",
+        "dom_ok_subdivided.parquet",
+        "enrichment_snapshots.json",
+    ]
+
+
+def test_publish_release_assets_never_leaks_auth_token_on_curl_failure(tmp_path: Path, monkeypatch):
+    large_pq = tmp_path / "big.parquet"
+    large_pq.write_bytes(b"PAR1" + b"\x00" * 512)
+    monkeypatch.setattr(fetch_enrichments, "LARGE_ASSET_THRESHOLD_BYTES", 10)
+    secret_token = "gho_super_secret_token_value_12345"
+
+    def _fake_run(cmd: list[str], **kwargs):
+        if cmd[:2] == ["gh", "api"]:
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=json.dumps({"id": 77, "assets": []}), stderr=""
+            )
+        if cmd[:3] == ["gh", "auth", "token"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"{secret_token}\n", stderr="")
+        if cmd[0] == "curl":
+            raise subprocess.CalledProcessError(
+                returncode=22,
+                cmd=cmd,
+                output="",
+                stderr="curl: (22) The requested URL returned error: 502",
+            )
+        raise AssertionError(f"Unexpected command: {cmd}")
+
+    monkeypatch.setattr(fetch_enrichments.subprocess, "run", _fake_run)
+
+    with pytest.raises(RuntimeError, match="HTTP/1.1 upload failed for big.parquet") as exc_info:
+        fetch_enrichments.publish_release_assets([large_pq])
+
+    assert secret_token not in str(exc_info.value)
