@@ -11,10 +11,12 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import sqlite3
 import sys
 from pathlib import Path
+from typing import Any
 
 import duckdb
 import osbng
@@ -24,6 +26,7 @@ ENRICHMENT_CACHE_DIR = Path("data/cache/enrichments")
 DIST_DIR = Path("dist")
 BRIDGE_PARQUET = DIST_DIR / "bng_admin_bridge.parquet"
 GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
+MANIFEST_PATH = Path("manifest.json")
 
 LAYERS: list[tuple[str, int, str | None]] = [
     ("bng_grid_100km", 100_000, "100km"),
@@ -58,6 +61,36 @@ EXPECTED_BRIDGE_COLUMNS = [
 RESOLUTION_AREAS: dict[str, float] = {
     layer_name.removeprefix("bng_grid_"): float(size * size) for layer_name, size, _ in LAYERS
 }
+
+
+def _one(
+    con: duckdb.DuckDBPyConnection, sql: str, params: list[Any] | None = None
+) -> tuple[Any, ...]:
+    row = (con.execute(sql, params) if params is not None else con.execute(sql)).fetchone()
+    assert row is not None, f"Query returned no rows: {sql}"
+    return row
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def check_manifest_hashes() -> None:
+    if not MANIFEST_PATH.exists():
+        return
+    manifest = json.loads(MANIFEST_PATH.read_text())
+    for name, entry in manifest.get("outputs", {}).items():
+        path = Path(entry["path"])
+        assert path.exists(), f"manifest.json output missing on disk: {path}"
+        actual = _sha256_file(path)
+        assert actual == entry["sha256"], (
+            f"manifest.json SHA-256 mismatch for {name} ({path}): "
+            f"manifest={entry['sha256']} != disk={actual}"
+        )
 
 
 def open_duckdb() -> duckdb.DuckDBPyConnection:
@@ -108,9 +141,10 @@ def check_dinty_and_20km_unit_tests(con: duckdb.DuckDBPyConnection) -> None:
         assert row == (ex, ny, ex + 2000, ny + 2000), f"DINTY mismatch for {ref}: got {row}"
 
     # Verify letter 'O' never appears as the DINTY tetrad suffix
-    o_count = con.execute(f"""
-        SELECT COUNT(*) FROM read_parquet('{p2}') WHERE right(bng_ref, 1) = 'O'
-    """).fetchone()[0]
+    o_count = _one(
+        con,
+        f"SELECT COUNT(*) FROM read_parquet('{p2}') WHERE right(bng_ref, 1) = 'O'",
+    )[0]
     assert o_count == 0, f"Found {o_count} invalid DINTY refs ending in 'O'"
 
     # 20km SW-corner even-digit hectad checks
@@ -121,11 +155,14 @@ def check_dinty_and_20km_unit_tests(con: duckdb.DuckDBPyConnection) -> None:
     """).fetchone()
     assert row20 == (520_000, 180_000, 540_000, 200_000), f"20km mismatch for TQ28: got {row20}"
 
-    odd_20km = con.execute(f"""
+    odd_20km = _one(
+        con,
+        f"""
         SELECT COUNT(*) FROM read_parquet('{p20}')
         WHERE CAST(substr(bng_ref, 3, 1) AS INT) % 2 != 0
            OR CAST(substr(bng_ref, 4, 1) AS INT) % 2 != 0
-    """).fetchone()[0]
+    """,
+    )[0]
     assert odd_20km == 0, f"Found {odd_20km} 20km refs with odd hectad digits"
 
 
@@ -154,9 +191,10 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     # 0. Subdivided boundary cache checks (CRS + ST_Subdivide(256) cap)
     if BOUNDARY_CACHE.exists():
         check_geoparquet_crs(con, BOUNDARY_CACHE)
-        max_pts = con.execute(
-            f"SELECT MAX(ST_NPoints(geom)) FROM read_parquet('{BOUNDARY_CACHE}')"
-        ).fetchone()[0]
+        max_pts = _one(
+            con,
+            f"SELECT MAX(ST_NPoints(geom)) FROM read_parquet('{BOUNDARY_CACHE}')",
+        )[0]
         assert max_pts <= 256, f"{BOUNDARY_CACHE}: fragment exceeds 256 vertices ({max_pts})"
         print(f"  [PASS] {BOUNDARY_CACHE}: EPSG:27700 | max {max_pts} vertices/fragment")
 
@@ -174,7 +212,9 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
         assert cols == EXPECTED_COLUMNS, f"{layer_name}: schema {cols} != {EXPECTED_COLUMNS}"
 
         # 3. Null guards, uniqueness, and GB filter invariant
-        stats = con.execute(f"""
+        stats = _one(
+            con,
+            f"""
             SELECT
                 COUNT(*) AS total,
                 COUNT(DISTINCT bng_ref) AS distinct_refs,
@@ -186,7 +226,8 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
                 COUNT(*) FILTER (WHERE tile_10km IS NULL) AS null_10km,
                 COUNT(*) FILTER (WHERE CAST(ST_Area(geometry) AS BIGINT) != {size * size}) AS bad_area
             FROM read_parquet('{path}')
-        """).fetchone()
+        """,
+        )
         total, distinct_refs, bad_nulls, ocean_leaks, non_null_10km, null_10km, bad_area = stats
         assert total > 0, f"{layer_name}: empty layer"
         assert total == distinct_refs, (
@@ -214,10 +255,13 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     print("  [PASS] 2km DINTY & 20km unit tests")
 
     # 6. Isle of Man exclusion spot-check (Douglas SC3875 is in Isle of Man, must NOT be in 1km grid)
-    iom = con.execute(f"""
+    iom = _one(
+        con,
+        f"""
         SELECT COUNT(*) FROM read_parquet('{DIST_DIR / "bng_grid_1km.parquet"}')
         WHERE bng_ref IN ('SC3875', 'SC3775', 'SC3876')
-    """).fetchone()[0]
+    """,
+    )[0]
     assert iom == 0, f"Isle of Man tiles leaked into 1km grid: {iom}"
     print("  [PASS] Isle of Man exclusion spot-check")
 
@@ -236,9 +280,10 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
             assert dtype == "features", f"{layer_name}: unexpected gpkg_contents.data_type={dtype}"
             assert srs_id == 27700, f"{layer_name}: unexpected gpkg_contents.srs_id={srs_id}"
             g_count = gcon.execute(f'SELECT COUNT(*) FROM "{layer_name}"').fetchone()[0]
-            p_count = con.execute(
-                f"SELECT COUNT(*) FROM read_parquet('{DIST_DIR / (layer_name + '.parquet')}')"
-            ).fetchone()[0]
+            p_count = _one(
+                con,
+                f"SELECT COUNT(*) FROM read_parquet('{DIST_DIR / (layer_name + '.parquet')}')",
+            )[0]
             assert g_count == p_count, (
                 f"{layer_name}: GPKG rows ({g_count}) != Parquet rows ({p_count})"
             )
@@ -248,9 +293,10 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     if ENRICHMENT_CACHE_DIR.exists():
         for cache_pq in sorted(ENRICHMENT_CACHE_DIR.glob("*_subdivided.parquet")):
             check_geoparquet_crs(con, cache_pq)
-            max_pts = con.execute(
-                f"SELECT MAX(ST_NPoints(geom)) FROM read_parquet('{cache_pq}')"
-            ).fetchone()[0]
+            max_pts = _one(
+                con,
+                f"SELECT MAX(ST_NPoints(geom)) FROM read_parquet('{cache_pq}')",
+            )[0]
             assert max_pts <= 256, f"{cache_pq}: fragment exceeds 256 vertices ({max_pts})"
             print(f"  [PASS] {cache_pq}: EPSG:27700 | max {max_pts} vertices/fragment")
 
@@ -269,7 +315,9 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
         + " END"
     )
     valid_res_sql = ", ".join(f"'{r}'" for r in RESOLUTION_AREAS)
-    b_stats = con.execute(f"""
+    b_stats = _one(
+        con,
+        f"""
         SELECT
             COUNT(*) AS total,
             COUNT(DISTINCT (bng_ref, resolution, domain, entity_code)) AS distinct_keys,
@@ -285,7 +333,8 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
                    OR ABS(coverage_pct - (intersection_area_m2 / ({area_case}) * 100.0)) > 1e-6
             ) AS bad_cov
         FROM read_parquet('{BRIDGE_PARQUET}')
-    """).fetchone()
+    """,
+    )
     b_total, b_distinct, b_nulls, b_bad_res, b_slivers, b_bad_cov = b_stats
     assert b_total > 0, f"{BRIDGE_PARQUET}: empty bridge table"
     assert b_total == b_distinct, (
@@ -300,27 +349,31 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     # Referential integrity: every (bng_ref, resolution) exists in its core grid layer
     for res_label in RESOLUTION_AREAS:
         grid_pq = DIST_DIR / f"bng_grid_{res_label}.parquet"
-        orphans = con.execute(
+        orphans = _one(
+            con,
             f"""
             SELECT COUNT(*) FROM read_parquet('{BRIDGE_PARQUET}') b
             LEFT JOIN read_parquet('{grid_pq}') g ON b.bng_ref = g.bng_ref
             WHERE b.resolution = ? AND g.bng_ref IS NULL
             """,
             [res_label],
-        ).fetchone()[0]
+        )[0]
         assert orphans == 0, (
             f"{BRIDGE_PARQUET}: {orphans} orphan bng_ref rows at resolution={res_label}"
         )
 
     # Offshore invariant: 1km core grid includes offshore 0-12NM tiles with zero onshore country rows
-    offshore_1km = con.execute(f"""
+    offshore_1km = _one(
+        con,
+        f"""
         SELECT COUNT(*) FROM read_parquet('{DIST_DIR / "bng_grid_1km.parquet"}') g
         LEFT JOIN (
             SELECT DISTINCT bng_ref FROM read_parquet('{BRIDGE_PARQUET}')
             WHERE resolution = '1km' AND domain = 'country'
         ) b ON g.bng_ref = b.bng_ref
         WHERE b.bng_ref IS NULL
-    """).fetchone()[0]
+    """,
+    )[0]
     assert offshore_1km > 0, "Expected offshore 1km tiles with zero onshore country bridge rows"
 
     with contextlib.closing(sqlite3.connect(GPKG_PATH)) as gcon:
@@ -338,6 +391,8 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
         f"  [PASS] {BRIDGE_PARQUET}: {b_total:,} rows | schema/sliver/coverage/FK OK | "
         f"{offshore_1km:,} offshore 1km tiles | GPKG attributes parity OK"
     )
+    check_manifest_hashes()
+    print("  [PASS] manifest.json: all output SHA-256 hashes verified")
     print("ALL VERIFICATION CHECKS PASSED.")
 
 

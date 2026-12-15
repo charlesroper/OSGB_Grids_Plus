@@ -67,7 +67,7 @@ def _time_bridge_join(
         {where_sql}
     """)
     t0 = time.perf_counter()
-    count = con.execute(f"""
+    count_row = con.execute(f"""
         WITH agg AS (
             SELECT
                 t.bng_ref,
@@ -83,10 +83,11 @@ def _time_bridge_join(
             GROUP BY t.bng_ref, b.entity_code
         )
         SELECT COUNT(*) FROM agg WHERE intersection_area_m2 >= 1.0
-    """).fetchone()[0]
+    """).fetchone()
+    assert count_row is not None
     elapsed = time.perf_counter() - t0
     con.execute("DROP TABLE IF EXISTS bench_boundaries")
-    return int(count), elapsed
+    return int(count_row[0]), elapsed
 
 
 def run_benchmark(
@@ -191,15 +192,19 @@ def main() -> None:
 
     where_sql = f"WHERE {args.where}" if args.where else ""
     with contextlib.closing(open_duckdb()) as con:
-        raw_frags, raw_verts, raw_max = con.execute(f"""
+        raw_stats = con.execute(f"""
             SELECT COUNT(*), SUM(ST_NPoints(geometry)), MAX(ST_NPoints(geometry))
             FROM read_parquet('{args.raw}')
             {where_sql}
         """).fetchone()
-        sub_frags, sub_verts, sub_max = con.execute(f"""
+        assert raw_stats is not None
+        raw_frags, raw_verts, raw_max = raw_stats
+        sub_stats = con.execute(f"""
             SELECT COUNT(*), SUM(ST_NPoints(geom)), MAX(ST_NPoints(geom))
             FROM read_parquet('{args.subdivided}')
         """).fetchone()
+        assert sub_stats is not None
+        sub_frags, sub_verts, sub_max = sub_stats
         print(
             f"Raw:        {raw_frags:,} polygons | {raw_verts:,} vertices (max {raw_max:,}/poly)\n"
             f"Subdivided: {sub_frags:,} fragments | {sub_verts:,} vertices (max {sub_max:,}/frag)\n",
@@ -215,7 +220,9 @@ def main() -> None:
         for res in args.resolutions:
             size = RESOLUTION_SIZES[res]
             grid_pq = DIST_DIR / f"bng_grid_{res}.parquet"
-            n_tiles = con.execute(f"SELECT COUNT(*) FROM read_parquet('{grid_pq}')").fetchone()[0]
+            tiles_row = con.execute(f"SELECT COUNT(*) FROM read_parquet('{grid_pq}')").fetchone()
+            assert tiles_row is not None
+            n_tiles = tiles_row[0]
             result = run_benchmark(
                 con,
                 raw_path=args.raw,
@@ -232,6 +239,7 @@ def main() -> None:
             elif result.raw_status == "skipped":
                 raw_label, speedup_label = "skipped (OOM)", "—"
             else:
+                assert result.raw_seconds is not None and result.speedup is not None
                 raw_label = f"{result.raw_seconds:.2f} s"
                 speedup_label = f"**{result.speedup:.1f}×**"
 

@@ -10,6 +10,16 @@ Operational gotchas, verified commands, and authoritative UK geospatial endpoint
    In DuckDB 2, `ST_Subdivide(geom, 256)` returns a single `GEOMETRYCOLLECTION` per row. Always unpack with `(unnest(ST_Dump(ST_Subdivide(geom, 256)))).geom` and filter `ST_Area(geom) > 0`.
 3. **Never place `ST_Union_Agg` inside a `HAVING` clause:**
    SQL evaluates every aggregate in `HAVING` before short-circuiting `OR` predicates, forcing DuckDB to re-union thousands of subdivided fragments per coarse tile. Use `SUM(CASE WHEN ST_Contains(b.geom, tile.geometry) THEN tile_area ELSE ST_Area(ST_Intersection(tile.geometry, b.geom)) END) >= 1.0`.
+4. **Local container memory ceiling (~2.6 GiB):**
+   Never run unsubdivided GB coastline joins finer than `100km` locally (`50km`+ OOMs when replicating multi-million-vertex polygons across candidate tiles). Use `flush=True` on long-running CLI progress lines.
+
+## GeoPackage Non-Spatial `attributes` Tables
+
+- Register `bng_admin_bridge` natively with Terrio while preserving existing spatial `features` layers:
+  ```bash
+  terrio convert dist/bng_admin_bridge.parquet dist/osgb_grids.gpkg --nln bng_admin_bridge --nlt NONE --overwrite
+  ```
+- This sets `gpkg_contents.data_type = 'attributes'` and is idempotent on re-run.
 
 ## HTTP Transfers & Large GitHub Release Uploads
 

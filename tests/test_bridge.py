@@ -13,6 +13,12 @@ import benchmark_subdivide
 import build_bridge
 
 
+def test_real_enrichments_toml_is_valid():
+    repo_toml = Path(__file__).resolve().parent.parent / "enrichments.toml"
+    entries = build_bridge.load_enrichments(repo_toml)
+    assert any(e.domain == "country" for e in entries)
+
+
 def test_load_enrichments_parses_valid_registry(tmp_path: Path):
     toml_path = tmp_path / "enrichments.toml"
     toml_path.write_text(
@@ -316,8 +322,8 @@ def test_benchmark_subdivide_verifies_parity_and_computes_speedup(tmp_path: Path
         )
         assert result.raw_rows == 2
         assert result.subdivided_rows == 2
-        assert result.raw_seconds > 0
+        assert result.raw_seconds is not None and result.raw_seconds > 0
         assert result.subdivided_seconds > 0
-        assert result.speedup > 0
+        assert result.speedup is not None and result.speedup > 0
     finally:
         con.close()

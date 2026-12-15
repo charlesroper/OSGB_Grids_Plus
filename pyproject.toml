@@ -15,6 +15,7 @@ dev = [
     "osbng",
     "pytest",
     "ruff",
+    "ty>=1.4.0",
 ]
 
 [tool.ruff]

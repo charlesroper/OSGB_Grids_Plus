@@ -20,6 +20,7 @@ import urllib.request
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TypedDict
 
 import duckdb
 
@@ -33,7 +34,15 @@ OS_BDLINE_API = (
     "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage"
 )
 
-MARINE_SOURCES = {
+
+class MarineSource(TypedDict):
+    name: str
+    query_url: str
+    where: str
+    chunked: bool
+
+
+MARINE_SOURCES: dict[str, MarineSource] = {
     "england": {
         "name": "MMO Marine Plan Areas (England Inshore 0-12NM)",
         "query_url": "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/MMO_Marine_Plan_Areas/FeatureServer/0/query",
@@ -211,6 +220,7 @@ def build_subdivided_cache(marine_parquets: list[tuple[str, Path]]) -> dict:
             COUNT(*) FILTER (WHERE NOT ST_IsValid(geom)) AS invalid_geoms
         FROM raw_boundaries
     """).fetchone()
+    assert raw_stats is not None
     raw_rows, raw_vertices, invalid_geoms = raw_stats
     print(
         f"Raw boundaries: {raw_rows:,} rows | {raw_vertices:,} vertices | {invalid_geoms} invalid geoms"
@@ -261,6 +271,7 @@ def build_subdivided_cache(marine_parquets: list[tuple[str, Path]]) -> dict:
             MAX(ST_NPoints(geom)) AS max_vertices
         FROM read_parquet('{CACHE_PARQUET}')
     """).fetchone()
+    assert sub_stats is not None
     fragments, sub_vertices, max_vertices = sub_stats
     total_elapsed = time.perf_counter() - t0
     size_mb = CACHE_PARQUET.stat().st_size / (1024 * 1024)

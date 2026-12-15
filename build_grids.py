@@ -119,7 +119,9 @@ def main() -> None:
         CREATE TABLE boundaries AS
         SELECT country, geom FROM read_parquet('{BOUNDARY_CACHE}')
     """)
-    b_rows = con.execute("SELECT COUNT(*) FROM boundaries").fetchone()[0]
+    b_row = con.execute("SELECT COUNT(*) FROM boundaries").fetchone()
+    assert b_row is not None
+    b_rows = b_row[0]
     print(f"Loaded {b_rows:,} subdivided boundary fragments from {BOUNDARY_CACHE}")
 
     # Stage 1: active 100km squares intersecting GB 12NM (>= 1.0 m^2)
@@ -155,7 +157,9 @@ def main() -> None:
         JOIN hits h ON t.bng_ref = h.bng_ref
         GROUP BY t.x, t.y, t.bng_ref, t.geometry
     """)
-    n_active_100km = con.execute("SELECT COUNT(*) FROM active_100km").fetchone()[0]
+    active_row = con.execute("SELECT COUNT(*) FROM active_100km").fetchone()
+    assert active_row is not None
+    n_active_100km = active_row[0]
     print(
         f"Stage 1 pruning: {n_active_100km}/91 active 100km squares ({time.perf_counter() - t0:.2f}s)"
     )
@@ -239,9 +243,9 @@ def main() -> None:
             (FORMAT PARQUET, COMPRESSION ZSTD)
         """)
 
-        row_count = con.execute(f"SELECT COUNT(*) FROM read_parquet('{parquet_path}')").fetchone()[
-            0
-        ]
+        count_row = con.execute(f"SELECT COUNT(*) FROM read_parquet('{parquet_path}')").fetchone()
+        assert count_row is not None
+        row_count = count_row[0]
         elapsed = time.perf_counter() - t_layer
         size_mb = parquet_path.stat().st_size / (1024 * 1024)
         print(f"  {layer_name:<16} {row_count:>8,} tiles | {size_mb:>6.2f} MB | {elapsed:>5.2f}s")

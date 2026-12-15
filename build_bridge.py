@@ -207,9 +207,11 @@ def ensure_subdivided_cache(
         """)
 
     elapsed = time.perf_counter() - t0
-    fragments, max_verts = con.execute(
+    stats_row = con.execute(
         f"SELECT COUNT(*), MAX(ST_NPoints(geom)) FROM read_parquet('{cache_pq}')"
     ).fetchone()
+    assert stats_row is not None
+    fragments, max_verts = stats_row
     return {
         "domain": enrichment.domain,
         "raw_parquet": str(raw_pq),
@@ -291,11 +293,12 @@ def build_bridge_parquet(
                 """,
                 [res_label, enrichment.domain],
             )
-            res_count = con.execute(
+            res_row = con.execute(
                 "SELECT COUNT(*) FROM bridge_rows WHERE domain = ? AND resolution = ?",
                 [enrichment.domain, res_label],
-            ).fetchone()[0]
-            domain_rows += res_count
+            ).fetchone()
+            assert res_row is not None
+            domain_rows += res_row[0]
 
         domain_telemetry[enrichment.domain] = {
             **cache_meta,
@@ -320,7 +323,9 @@ def build_bridge_parquet(
         TO '{output_path}'
         (FORMAT PARQUET, COMPRESSION ZSTD)
     """)
-    total_rows = con.execute(f"SELECT COUNT(*) FROM read_parquet('{output_path}')").fetchone()[0]
+    total_row = con.execute(f"SELECT COUNT(*) FROM read_parquet('{output_path}')").fetchone()
+    assert total_row is not None
+    total_rows = total_row[0]
     return {"total_rows": total_rows, "domains": domain_telemetry}
 
 

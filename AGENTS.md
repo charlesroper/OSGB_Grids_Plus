@@ -12,9 +12,9 @@ Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial
 - **Licence:** UK Open Government Licence v3.0 (OS/ONS/UKHO Crown copyright attribution lives in `README.md`).
 
 ## Tooling & Runtime Rules
-- **Vector I/O:** Use `terrio` (`terrio convert` / Python API) for all vector format conversions (GeoPackage / GeoJSON / TopoJSON <-> GeoParquet). Avoid GDAL (`ST_Read`, `FORMAT GDAL`). For OGC non-spatial GeoPackage `attributes` tables (`bng_admin_bridge`), prefer `terrio` first and fall back to Python stdlib `sqlite3` only if `terrio` cannot register `gpkg_contents.data_type = 'attributes'`.
+- **Vector I/O:** Use `terrio` (`terrio convert` / Python API) for all vector format conversions (GeoPackage / GeoJSON / TopoJSON <-> GeoParquet). Avoid GDAL (`ST_Read`, `FORMAT GDAL`). Register OGC non-spatial `attributes` tables (`bng_admin_bridge`) via `terrio` (see `docs/RUNBOOK.md`), with stdlib `sqlite3` fallback only if `terrio` fails.
 - **Compute:** Use DuckDB 2 native readers (`read_parquet()`, `read_json()`) and vectorised SQL Macros at full CPU/memory concurrency (no Python scalar UDFs, no artificial memory/thread caps).
-- **Dependencies:** Keep `pyproject.toml` minimal (`duckdb`, `terrio`; `osbng`, `pytest`, `ruff` in `dev`). Add PEP 723 inline script metadata (`#!/usr/bin/env -S uv run`) to every standalone CLI script.
+- **Dependencies:** Keep `pyproject.toml` minimal (`duckdb`, `terrio`; `osbng`, `pytest`, `ruff`, `ty` in `dev`). Add PEP 723 inline script metadata (`#!/usr/bin/env -S uv run`) to every standalone CLI script.
 - **DuckDB 2 Connection Pragmas (mandatory on every connection):**
   ```sql
   INSTALL spatial; LOAD spatial;
