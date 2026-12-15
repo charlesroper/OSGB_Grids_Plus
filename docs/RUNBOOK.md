@@ -1,0 +1,38 @@
+# Operations Runbook — OSGB Grids Plus
+
+Operational gotchas, verified commands, and authoritative UK geospatial endpoints for running and extending the pipeline.
+
+## DuckDB 2 Spatial Gotchas
+
+1. **Pre-dump MultiPolygons before `ST_MakeValid` and `ST_Subdivide`:**
+   `ST_MakeValid` and `ST_Subdivide(geom, 256)` run single-threaded per input row. Always unpack MultiPolygons with `(unnest(ST_Dump(geom))).geom` *before* repairing or subdividing so work parallelises across CPU cores.
+2. **Unpack `ST_Subdivide` output:**
+   In DuckDB 2, `ST_Subdivide(geom, 256)` returns a single `GEOMETRYCOLLECTION` per row. Always unpack with `(unnest(ST_Dump(ST_Subdivide(geom, 256)))).geom` and filter `ST_Area(geom) > 0`.
+3. **Never place `ST_Union_Agg` inside a `HAVING` clause:**
+   SQL evaluates every aggregate in `HAVING` before short-circuiting `OR` predicates, forcing DuckDB to re-union thousands of subdivided fragments per coarse tile. Use `SUM(CASE WHEN ST_Contains(b.geom, tile.geometry) THEN tile_area ELSE ST_Area(ST_Intersection(tile.geometry, b.geom)) END) >= 1.0`.
+
+## HTTP Transfers & Large GitHub Release Uploads
+
+- **Silent `curl`:** Always use `curl -fsSL` (suppresses progress-bar `\r` floods while preserving errors).
+- **Release assets >50 MB:** `gh release create` can hit `HTTP 408` timeouts over HTTP/2 on large files (e.g. `gb_12nm_subdivided.parquet`, 70 MB). Create the release with small metadata files first, then upload large assets over HTTP/1.1:
+  ```bash
+  REL_ID=$(gh api repos/charlesroper/OSGB_Grids_Plus/releases/tags/boundaries-cache -q .id)
+  curl --http1.1 -fsSL \
+    -H "Authorization: Bearer $(gh auth token)" \
+    -H "Content-Type: application/octet-stream" \
+    --data-binary @data/cache/gb_12nm_subdivided.parquet \
+    "https://uploads.github.com/repos/charlesroper/OSGB_Grids_Plus/releases/${REL_ID}/assets?name=gb_12nm_subdivided.parquet"
+  ```
+
+## Authoritative UK Geospatial Endpoints
+
+*(Starting in Issue #2, `enrichments.toml` becomes the single source of truth for administrative enrichment endpoints.)*
+
+| Layer / Domain | Source & Access Pattern | Licence |
+| --- | --- | --- |
+| GB Onshore (`country_region`, counties, constituencies) | OS OpenData Boundary-Line API (unauthenticated): `https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage` (`bdline_gpkg_gb.zip` -> `Data/bdline_gb.gpkg`) | OGL v3.0 |
+| England 0–12NM Inshore | MMO FeatureServer (`regionref LIKE '%_i'`, `outSR=27700`): `https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/MMO_Marine_Plan_Areas/FeatureServer/0/query` | OGL v3.0 |
+| Wales 0–12NM Inshore | Welsh National Marine Plan FeatureServer (`name = 'Inshore Region'`, `outSR=27700`): `https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/Welsh_National_Marine_Plan_Areas/FeatureServer/0/query` | OGL v3.0 |
+| Scotland 0–12NM Inshore | Marine Scotland `S41` FeatureServer (**requires 2-step ObjectID chunking**, single request stalls): `https://services5.arcgis.com/lxSAUdLBzqpQJnUP/arcgis/rest/services/Scottish_Marine_Regions/FeatureServer/1/query` | OGL v3.0 |
+| ONS Statistical Layers (ITL1, etc.) | Direct `services1.arcgis.com` FeatureServer via 2-step ObjectID chunker (`returnIdsOnly=true`, then `objectIds=...&outSR=27700&f=geojson`) | OGL v3.0 |
+| Watsonian Vice-Counties | Static BRC / NBN GitHub mirrors (fixed 112 polygons) | OGL v3.0 |

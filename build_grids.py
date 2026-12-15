@@ -156,7 +156,9 @@ def main() -> None:
         GROUP BY t.x, t.y, t.bng_ref, t.geometry
     """)
     n_active_100km = con.execute("SELECT COUNT(*) FROM active_100km").fetchone()[0]
-    print(f"Stage 1 pruning: {n_active_100km}/91 active 100km squares ({time.perf_counter() - t0:.2f}s)")
+    print(
+        f"Stage 1 pruning: {n_active_100km}/91 active 100km squares ({time.perf_counter() - t0:.2f}s)"
+    )
 
     outputs_meta: dict[str, dict] = {}
     bng_bounds = "ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000))"
@@ -237,7 +239,9 @@ def main() -> None:
             (FORMAT PARQUET, COMPRESSION ZSTD)
         """)
 
-        row_count = con.execute(f"SELECT COUNT(*) FROM read_parquet('{parquet_path}')").fetchone()[0]
+        row_count = con.execute(f"SELECT COUNT(*) FROM read_parquet('{parquet_path}')").fetchone()[
+            0
+        ]
         elapsed = time.perf_counter() - t_layer
         size_mb = parquet_path.stat().st_size / (1024 * 1024)
         print(f"  {layer_name:<16} {row_count:>8,} tiles | {size_mb:>6.2f} MB | {elapsed:>5.2f}s")

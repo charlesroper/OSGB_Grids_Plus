@@ -29,7 +29,9 @@ CACHE_DIR = Path("data/cache")
 CACHE_PARQUET = CACHE_DIR / "gb_12nm_subdivided.parquet"
 META_JSON = CACHE_DIR / "boundary_sources.json"
 
-OS_BDLINE_API = "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage"
+OS_BDLINE_API = (
+    "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage"
+)
 
 MARINE_SOURCES = {
     "england": {
@@ -71,7 +73,7 @@ def fetch_os_boundary_line(force: bool) -> dict:
 
     if force or not zip_path.exists():
         print(f"Downloading {meta['fileName']} ({meta['size'] / 1e6:.1f} MB)...")
-        subprocess.run(["curl", "-fSL", "-o", str(zip_path), meta["url"]], check=True)
+        subprocess.run(["curl", "-fsSL", "-o", str(zip_path), meta["url"]], check=True)
 
     if force or not gpkg_path.exists():
         print(f"Extracting Data/bdline_gb.gpkg from {zip_path.name}...")
@@ -86,7 +88,9 @@ def fetch_os_boundary_line(force: bool) -> dict:
             ["terrio", "convert", str(gpkg_path), str(country_pq), "-l", "country_region"],
             check=True,
         )
-        print(f"Converted country_region -> {country_pq} via Terrio ({time.perf_counter() - t0:.2f}s)")
+        print(
+            f"Converted country_region -> {country_pq} via Terrio ({time.perf_counter() - t0:.2f}s)"
+        )
 
     return {
         "api_url": OS_BDLINE_API,
@@ -103,7 +107,9 @@ def _fetch_and_convert(
 ) -> str:
     if force or not gj_path.exists():
         print(f"  Fetching {label}...")
-        with urllib.request.urlopen(f"{query_url}?{urllib.parse.urlencode(params)}", timeout=120) as r:
+        with urllib.request.urlopen(
+            f"{query_url}?{urllib.parse.urlencode(params)}", timeout=120
+        ) as r:
             gj_path.write_bytes(r.read())
     if force or not pq_path.exists():
         subprocess.run(
@@ -152,7 +158,12 @@ def fetch_marine_sources(force: bool) -> tuple[list[tuple[str, Path]], dict]:
                 pq_path = chunk_dir / f"{country}_{oid}.parquet"
                 chunk_hashes[str(oid)] = _fetch_and_convert(
                     cfg["query_url"],
-                    {"objectIds": str(oid), "outFields": "FID,name,instancecd", "outSR": "27700", "f": "geojson"},
+                    {
+                        "objectIds": str(oid),
+                        "outFields": "FID,name,instancecd",
+                        "outSR": "27700",
+                        "f": "geojson",
+                    },
                     gj_path,
                     pq_path,
                     f"{country} ObjectID {oid}",
@@ -201,7 +212,9 @@ def build_subdivided_cache(marine_parquets: list[tuple[str, Path]]) -> dict:
         FROM raw_boundaries
     """).fetchone()
     raw_rows, raw_vertices, invalid_geoms = raw_stats
-    print(f"Raw boundaries: {raw_rows:,} rows | {raw_vertices:,} vertices | {invalid_geoms} invalid geoms")
+    print(
+        f"Raw boundaries: {raw_rows:,} rows | {raw_vertices:,} vertices | {invalid_geoms} invalid geoms"
+    )
 
     # Dump MultiPolygons to individual Polygons first so ST_MakeValid and ST_Subdivide parallelize across cores
     t_sub = time.perf_counter()
@@ -270,8 +283,12 @@ def build_subdivided_cache(marine_parquets: list[tuple[str, Path]]) -> dict:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Fetch GB 12NM boundaries and build subdivided GeoParquet cache.")
-    parser.add_argument("--force", action="store_true", help="Re-download and reconvert all raw boundary files.")
+    parser = argparse.ArgumentParser(
+        description="Fetch GB 12NM boundaries and build subdivided GeoParquet cache."
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="Re-download and reconvert all raw boundary files."
+    )
     args = parser.parse_args()
 
     RAW_DIR.mkdir(parents=True, exist_ok=True)

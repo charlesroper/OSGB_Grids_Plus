@@ -61,7 +61,9 @@ def check_geoparquet_crs(con: duckdb.DuckDBPyConnection, path: Path) -> None:
     geo = json.loads(rows[0][0])
     geom_col = geo["columns"][geo["primary_column"]]
     crs = geom_col.get("crs")
-    assert isinstance(crs, dict), f"{path}: GeoParquet 'geo' metadata has no PROJJSON CRS (defaulted to OGC:CRS84)"
+    assert isinstance(crs, dict), (
+        f"{path}: GeoParquet 'geo' metadata has no PROJJSON CRS (defaulted to OGC:CRS84)"
+    )
     assert crs.get("id") == {"authority": "EPSG", "code": 27700}, (
         f"{path}: expected EPSG:27700 PROJJSON id, got {crs.get('id')}"
     )
@@ -80,10 +82,13 @@ def check_dinty_and_20km_unit_tests(con: duckdb.DuckDBPyConnection) -> None:
     ]
     p2 = DIST_DIR / "bng_grid_2km.parquet"
     for ref, ex, ny in dinty_checks:
-        row = con.execute(f"""
+        row = con.execute(
+            f"""
             SELECT ST_XMin(geometry), ST_YMin(geometry), ST_XMax(geometry), ST_YMax(geometry)
             FROM read_parquet('{p2}') WHERE bng_ref = ?
-        """, [ref]).fetchone()
+        """,
+            [ref],
+        ).fetchone()
         assert row == (ex, ny, ex + 2000, ny + 2000), f"DINTY mismatch for {ref}: got {row}"
 
     # Verify letter 'O' never appears as the DINTY tetrad suffix
@@ -108,7 +113,9 @@ def check_dinty_and_20km_unit_tests(con: duckdb.DuckDBPyConnection) -> None:
     assert odd_20km == 0, f"Found {odd_20km} 20km refs with odd hectad digits"
 
 
-def check_osbng_parity(con: duckdb.DuckDBPyConnection, layer_name: str, size: int, res_str: str) -> int:
+def check_osbng_parity(
+    con: duckdb.DuckDBPyConnection, layer_name: str, size: int, res_str: str
+) -> int:
     path = DIST_DIR / f"{layer_name}.parquet"
     rows = con.execute(f"""
         SELECT bng_ref, CAST(ST_XMin(geometry) AS BIGINT), CAST(ST_YMin(geometry) AS BIGINT)
@@ -116,7 +123,9 @@ def check_osbng_parity(con: duckdb.DuckDBPyConnection, layer_name: str, size: in
     """).fetchall()
     for bng_ref, x, y in rows:
         expected = osbng.xy_to_bng(x + size // 2, y + size // 2, res_str).bng_ref_compact
-        assert bng_ref == expected, f"{layer_name}: parity mismatch at ({x}, {y}): got {bng_ref}, osbng={expected}"
+        assert bng_ref == expected, (
+            f"{layer_name}: parity mismatch at ({x}, {y}): got {bng_ref}, osbng={expected}"
+        )
     return len(rows)
 
 
@@ -140,7 +149,9 @@ def main() -> None:
         check_geoparquet_crs(con, path)
 
         # 2. Schema uniformity
-        cols = [r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{path}')").fetchall()]
+        cols = [
+            r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{path}')").fetchall()
+        ]
         assert cols == EXPECTED_COLUMNS, f"{layer_name}: schema {cols} != {EXPECTED_COLUMNS}"
 
         # 3. Null guards, uniqueness, and GB filter invariant
@@ -159,7 +170,9 @@ def main() -> None:
         """).fetchone()
         total, distinct_refs, bad_nulls, ocean_leaks, non_null_10km, null_10km, bad_area = stats
         assert total > 0, f"{layer_name}: empty layer"
-        assert total == distinct_refs, f"{layer_name}: duplicate bng_ref ({total} != {distinct_refs})"
+        assert total == distinct_refs, (
+            f"{layer_name}: duplicate bng_ref ({total} != {distinct_refs})"
+        )
         assert bad_nulls == 0, f"{layer_name}: {bad_nulls} unexpected NULLs"
         assert ocean_leaks == 0, f"{layer_name}: {ocean_leaks} tiles with no GB country flag"
         assert bad_area == 0, f"{layer_name}: {bad_area} tiles with wrong area"
@@ -171,7 +184,9 @@ def main() -> None:
         # 4. 100% mathematical parity against OS osbng
         if osbng_res is not None:
             checked = check_osbng_parity(con, layer_name, size, osbng_res)
-            print(f"  [PASS] {layer_name:<16} {checked:>8,} tiles | 100% osbng parity | EPSG:27700 | schema OK")
+            print(
+                f"  [PASS] {layer_name:<16} {checked:>8,} tiles | 100% osbng parity | EPSG:27700 | schema OK"
+            )
         else:
             print(f"  [PASS] {layer_name:<16} {total:>8,} tiles | EPSG:27700 | schema OK")
 
@@ -192,7 +207,9 @@ def main() -> None:
     with contextlib.closing(sqlite3.connect(GPKG_PATH)) as gcon:
         gpkg_layers = {
             row[0]: (row[1], row[2])
-            for row in gcon.execute("SELECT table_name, data_type, srs_id FROM gpkg_contents").fetchall()
+            for row in gcon.execute(
+                "SELECT table_name, data_type, srs_id FROM gpkg_contents"
+            ).fetchall()
         }
         for layer_name, _, _ in LAYERS:
             assert layer_name in gpkg_layers, f"{GPKG_PATH}: missing layer {layer_name}"
@@ -200,8 +217,12 @@ def main() -> None:
             assert dtype == "features", f"{layer_name}: unexpected gpkg_contents.data_type={dtype}"
             assert srs_id == 27700, f"{layer_name}: unexpected gpkg_contents.srs_id={srs_id}"
             g_count = gcon.execute(f'SELECT COUNT(*) FROM "{layer_name}"').fetchone()[0]
-            p_count = con.execute(f"SELECT COUNT(*) FROM read_parquet('{DIST_DIR / (layer_name + '.parquet')}')").fetchone()[0]
-            assert g_count == p_count, f"{layer_name}: GPKG rows ({g_count}) != Parquet rows ({p_count})"
+            p_count = con.execute(
+                f"SELECT COUNT(*) FROM read_parquet('{DIST_DIR / (layer_name + '.parquet')}')"
+            ).fetchone()[0]
+            assert g_count == p_count, (
+                f"{layer_name}: GPKG rows ({g_count}) != Parquet rows ({p_count})"
+            )
     print(f"  [PASS] {GPKG_PATH}: all 7 layers verified (EPSG:27700, exact row parity)")
     print("ALL VERIFICATION CHECKS PASSED.")
 
