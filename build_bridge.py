@@ -46,16 +46,19 @@ RESOLUTIONS: list[tuple[str, int]] = [
 
 BNG_BOUNDS_SQL = "ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000))"
 
-VALID_SOURCE_TYPES = frozenset({"gpkg", "parquet", "featureserver"})
-REQUIRED_FIELDS = (
-    "domain",
-    "name",
-    "source_type",
-    "source",
-    "cache_parquet",
-    "code_column",
-    "name_column",
-)
+VALID_SOURCE_TYPES = frozenset({"gpkg", "parquet", "featureserver", "composite"})
+BASE_REQUIRED_FIELDS = ("domain", "name", "source_type", "cache_parquet")
+SINGLE_SOURCE_REQUIRED_FIELDS = ("source", "code_column", "name_column")
+SUBSOURCE_REQUIRED_FIELDS = ("source", "code_column", "name_column")
+
+
+@dataclass(frozen=True)
+class CompositeSource:
+    source: str
+    code_column: str
+    name_column: str
+    where: str | None = None
+    code_prefix: str = ""
 
 
 @dataclass(frozen=True)
@@ -72,6 +75,7 @@ class Enrichment:
     layers: tuple[str, ...] = ()
     where: str | None = None
     licence: str = "OGL v3.0"
+    sources: tuple[CompositeSource, ...] = ()
 
     @property
     def gpkg_layers(self) -> tuple[str, ...]:
@@ -89,7 +93,7 @@ def load_enrichments(path: Path) -> list[Enrichment]:
     entries: list[Enrichment] = []
     seen_domains: set[str] = set()
     for idx, item in enumerate(raw_entries):
-        missing = [k for k in REQUIRED_FIELDS if k not in item]
+        missing = [k for k in BASE_REQUIRED_FIELDS if k not in item]
         if missing:
             raise ValueError(f"{path}: enrichment[{idx}] missing required fields: {missing}")
 
@@ -99,11 +103,19 @@ def load_enrichments(path: Path) -> list[Enrichment]:
                 f"{path}: enrichment[{idx}] unsupported source_type={source_type!r} "
                 f"(expected one of {sorted(VALID_SOURCE_TYPES)})"
             )
-        if source_type in ("gpkg", "featureserver") and not item.get("raw_parquet"):
+        if source_type != "composite":
+            missing_single = [k for k in SINGLE_SOURCE_REQUIRED_FIELDS if k not in item]
+            if missing_single:
+                raise ValueError(
+                    f"{path}: enrichment[{idx}] missing required fields: {missing_single}"
+                )
+        if source_type in ("gpkg", "featureserver", "composite") and not item.get("raw_parquet"):
             raise ValueError(
                 f"{path}: enrichment[{idx}] source_type={source_type!r} requires 'raw_parquet'"
             )
 
+        layers: tuple[str, ...] = ()
+        sources: tuple[CompositeSource, ...] = ()
         if source_type == "gpkg":
             has_layer = bool(item.get("layer"))
             raw_layers = item.get("layers")
@@ -118,16 +130,41 @@ def load_enrichments(path: Path) -> list[Enrichment]:
                 raise ValueError(
                     f"{path}: enrichment[{idx}] source_type='featureserver' requires an http(s):// URL"
                 )
-            layers = ()
-        else:
-            layers = ()
+        elif source_type == "composite":
+            raw_sources = item.get("sources")
+            if not isinstance(raw_sources, list) or not raw_sources:
+                raise ValueError(
+                    f"{path}: enrichment[{idx}] source_type='composite' requires non-empty 'sources'"
+                )
+            parsed_sources: list[CompositeSource] = []
+            for sub_idx, sub in enumerate(raw_sources):
+                missing_sub = [k for k in SUBSOURCE_REQUIRED_FIELDS if k not in sub]
+                if missing_sub:
+                    raise ValueError(
+                        f"{path}: enrichment[{idx}].sources[{sub_idx}] missing required fields: {missing_sub}"
+                    )
+                sub_url = str(sub["source"])
+                if not sub_url.startswith(("http://", "https://")):
+                    raise ValueError(
+                        f"{path}: enrichment[{idx}].sources[{sub_idx}] requires an http(s):// URL"
+                    )
+                parsed_sources.append(
+                    CompositeSource(
+                        source=sub_url,
+                        code_column=sub["code_column"],
+                        name_column=sub["name_column"],
+                        where=sub.get("where"),
+                        code_prefix=sub.get("code_prefix", ""),
+                    )
+                )
+            sources = tuple(parsed_sources)
 
         domain = item["domain"]
         if domain in seen_domains:
             raise ValueError(f"{path}: duplicate domain {domain!r}")
         seen_domains.add(domain)
 
-        source_str = str(item["source"])
+        source_str = str(item.get("source", ""))
         entries.append(
             Enrichment(
                 domain=domain,
@@ -138,12 +175,13 @@ def load_enrichments(path: Path) -> list[Enrichment]:
                 if "raw_parquet" in item
                 else Path(source_str),
                 cache_parquet=Path(item["cache_parquet"]),
-                code_column=item["code_column"],
-                name_column=item["name_column"],
+                code_column="entity_code" if source_type == "composite" else item["code_column"],
+                name_column="entity_name" if source_type == "composite" else item["name_column"],
                 layer=item.get("layer"),
                 layers=layers,
                 where=item.get("where"),
                 licence=item.get("licence", "OGL v3.0"),
+                sources=sources,
             )
         )
     return entries
@@ -169,6 +207,53 @@ def _union_parquets(parquets: list[Path], output_path: Path) -> None:
             TO '{output_path}'
             (FORMAT PARQUET, COMPRESSION ZSTD)
         """)
+
+
+def _fetch_featureserver_chunks(
+    label: str,
+    url: str,
+    code_column: str,
+    name_column: str,
+    where: str | None,
+    chunk_dir: Path,
+    force: bool = False,
+) -> list[Path]:
+    chunk_dir.mkdir(parents=True, exist_ok=True)
+    where_clause = where or "1=1"
+    ids_params = urllib.parse.urlencode(
+        {"where": where_clause, "returnIdsOnly": "true", "f": "json"}
+    )
+    with urllib.request.urlopen(f"{url}?{ids_params}", timeout=30) as r:
+        oids = sorted(json.loads(r.read()).get("objectIds") or [])
+    if not oids:
+        raise RuntimeError(
+            f"{label}: FeatureServer returned no objectIds for where={where_clause!r}"
+        )
+
+    out_fields = f"{code_column},{name_column}"
+    chunk_pqs: list[Path] = []
+    for idx, oid in enumerate(oids, start=1):
+        gj_path = chunk_dir / f"{label}_{oid}.geojson"
+        pq_path = chunk_dir / f"{label}_{oid}.parquet"
+        if force or not gj_path.exists():
+            print(f"  Fetching {label} ObjectID {oid} ({idx}/{len(oids)})...", flush=True)
+            params = urllib.parse.urlencode(
+                {
+                    "objectIds": str(oid),
+                    "outFields": out_fields,
+                    "outSR": "27700",
+                    "f": "geojson",
+                }
+            )
+            with urllib.request.urlopen(f"{url}?{params}", timeout=120) as r:
+                gj_path.write_bytes(r.read())
+        if force or not pq_path.exists():
+            subprocess.run(
+                ["terrio", "convert", str(gj_path), str(pq_path), "--a-srs", "EPSG:27700"],
+                check=True,
+            )
+        chunk_pqs.append(pq_path)
+    return chunk_pqs
 
 
 def ensure_raw_parquet(enrichment: Enrichment, force: bool = False) -> Path:
@@ -210,44 +295,53 @@ def ensure_raw_parquet(enrichment: Enrichment, force: bool = False) -> Path:
                     _union_parquets(layer_pqs, enrichment.raw_parquet)
         return enrichment.raw_parquet
 
+    if enrichment.source_type == "composite":
+        if force or not enrichment.raw_parquet.exists():
+            base_chunk_dir = enrichment.raw_parquet.parent / f"{enrichment.domain}_chunks"
+            with tempfile.TemporaryDirectory() as tmpdir:
+                norm_pqs: list[Path] = []
+                with contextlib.closing(open_duckdb()) as con:
+                    for src_idx, sub in enumerate(enrichment.sources):
+                        chunk_pqs = _fetch_featureserver_chunks(
+                            f"{enrichment.domain}_src{src_idx}",
+                            sub.source,
+                            sub.code_column,
+                            sub.name_column,
+                            sub.where,
+                            base_chunk_dir / f"src_{src_idx}",
+                            force=force,
+                        )
+                        paths_sql = ", ".join(f"'{p}'" for p in chunk_pqs)
+                        norm_pq = Path(tmpdir) / f"norm_{src_idx}.parquet"
+                        con.execute(
+                            f"""
+                            COPY (
+                                SELECT
+                                    ? || TRIM(CAST("{sub.code_column}" AS VARCHAR)) AS entity_code,
+                                    TRIM(CAST("{sub.name_column}" AS VARCHAR)) AS entity_name,
+                                    ST_SetCRS(geometry, 'EPSG:27700') AS geometry
+                                FROM read_parquet([{paths_sql}], union_by_name=true)
+                            )
+                            TO '{norm_pq}'
+                            (FORMAT PARQUET, COMPRESSION ZSTD)
+                            """,
+                            [sub.code_prefix],
+                        )
+                        norm_pqs.append(norm_pq)
+                _union_parquets(norm_pqs, enrichment.raw_parquet)
+        return enrichment.raw_parquet
+
     if force or not enrichment.raw_parquet.exists():
         chunk_dir = enrichment.raw_parquet.parent / f"{enrichment.domain}_chunks"
-        chunk_dir.mkdir(parents=True, exist_ok=True)
-        where = enrichment.where or "1=1"
-        ids_params = urllib.parse.urlencode({"where": where, "returnIdsOnly": "true", "f": "json"})
-        with urllib.request.urlopen(f"{enrichment.source}?{ids_params}", timeout=30) as r:
-            oids = sorted(json.loads(r.read()).get("objectIds") or [])
-        if not oids:
-            raise RuntimeError(
-                f"{enrichment.domain}: FeatureServer returned no objectIds for where={where!r}"
-            )
-
-        out_fields = f"{enrichment.code_column},{enrichment.name_column}"
-        chunk_pqs: list[Path] = []
-        for idx, oid in enumerate(oids, start=1):
-            gj_path = chunk_dir / f"{enrichment.domain}_{oid}.geojson"
-            pq_path = chunk_dir / f"{enrichment.domain}_{oid}.parquet"
-            if force or not gj_path.exists():
-                print(
-                    f"  Fetching {enrichment.domain} ObjectID {oid} ({idx}/{len(oids)})...",
-                    flush=True,
-                )
-                params = urllib.parse.urlencode(
-                    {
-                        "objectIds": str(oid),
-                        "outFields": out_fields,
-                        "outSR": "27700",
-                        "f": "geojson",
-                    }
-                )
-                with urllib.request.urlopen(f"{enrichment.source}?{params}", timeout=120) as r:
-                    gj_path.write_bytes(r.read())
-            if force or not pq_path.exists():
-                subprocess.run(
-                    ["terrio", "convert", str(gj_path), str(pq_path), "--a-srs", "EPSG:27700"],
-                    check=True,
-                )
-            chunk_pqs.append(pq_path)
+        chunk_pqs = _fetch_featureserver_chunks(
+            enrichment.domain,
+            enrichment.source,
+            enrichment.code_column,
+            enrichment.name_column,
+            enrichment.where,
+            chunk_dir,
+            force=force,
+        )
         _union_parquets(chunk_pqs, enrichment.raw_parquet)
     return enrichment.raw_parquet
 
@@ -264,7 +358,7 @@ def ensure_subdivided_cache(
         cache_pq.parent.mkdir(parents=True, exist_ok=True)
         where_sql = (
             f"WHERE {enrichment.where}"
-            if enrichment.where and enrichment.source_type != "featureserver"
+            if enrichment.where and enrichment.source_type not in ("featureserver", "composite")
             else ""
         )
         con.execute(f"""
@@ -277,26 +371,27 @@ def ensure_subdivided_cache(
                     FROM read_parquet('{raw_pq}')
                     {where_sql}
                 ),
+                repaired AS (
+                    SELECT
+                        entity_code,
+                        entity_name,
+                        -- Repair invalid MultiPolygons before ST_Dump so overlapping enclave rings become holes instead of double-counted parts
+                        CASE WHEN ST_IsValid(geom) THEN geom ELSE ST_MakeValid(geom) END AS geom
+                    FROM src
+                ),
                 dumped AS (
                     SELECT
                         entity_code,
                         entity_name,
                         (unnest(ST_Dump(geom))).geom AS geom
-                    FROM src
-                ),
-                repaired AS (
-                    SELECT
-                        entity_code,
-                        entity_name,
-                        CASE WHEN ST_IsValid(geom) THEN geom ELSE ST_MakeValid(geom) END AS geom
-                    FROM dumped
+                    FROM repaired
                 ),
                 subdivided AS (
                     SELECT
                         entity_code,
                         entity_name,
                         (unnest(ST_Dump(ST_Subdivide(geom, 256)))).geom AS geom
-                    FROM repaired
+                    FROM dumped
                 ),
                 areal AS (
                     SELECT entity_code, entity_name, geom

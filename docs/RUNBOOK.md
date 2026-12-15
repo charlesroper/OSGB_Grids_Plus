@@ -4,8 +4,8 @@ Operational gotchas, verified commands, and authoritative UK geospatial endpoint
 
 ## DuckDB 2 Spatial Gotchas
 
-1. **Pre-dump MultiPolygons before `ST_MakeValid` and `ST_Subdivide`:**
-   `ST_MakeValid` and `ST_Subdivide(geom, 256)` run single-threaded per input row. Always unpack MultiPolygons with `(unnest(ST_Dump(geom))).geom` *before* repairing or subdividing so work parallelises across CPU cores.
+1. **Repair invalid MultiPolygons before `ST_Dump`, then dump before `ST_Subdivide`:**
+   Run `CASE WHEN ST_IsValid(geom) THEN geom ELSE ST_MakeValid(geom) END` *before* `(unnest(ST_Dump(geom))).geom` so invalid MultiPolygons with overlapping enclave rings (e.g. ArcGIS GeoJSON exports for Eryri or Kent Downs) have their holes carved out instead of splitting into double-counted `200%` parts. Valid MultiPolygons bypass `ST_MakeValid` and still unpack across CPU cores before `ST_Subdivide(geom, 256)`.
 2. **Unpack `ST_Subdivide` output:**
    In DuckDB 2, `ST_Subdivide(geom, 256)` returns a single `GEOMETRYCOLLECTION` per row. Always unpack with `(unnest(ST_Dump(ST_Subdivide(geom, 256)))).geom` and filter `ST_Area(geom) > 0`.
 3. **Never place `ST_Union_Agg` inside a `HAVING` clause:**
@@ -46,4 +46,5 @@ Administrative enrichment endpoints are registered in `enrichments.toml`.
 | Scotland 0–12NM Inshore | Marine Scotland `S41` FeatureServer (**requires 2-step ObjectID chunking**, single request stalls): `https://services5.arcgis.com/lxSAUdLBzqpQJnUP/arcgis/rest/services/Scottish_Marine_Regions/FeatureServer/1/query` | OGL v3.0 |
 | `itl1` (ONS Statistical Layers) | Direct `services1.arcgis.com` FeatureServer via 2-step ObjectID chunker (`returnIdsOnly=true`, then `objectIds=...&outSR=27700&f=geojson`) | OGL v3.0 |
 | `vice_county` (Watsonian Vice-Counties) | Static BRC / NBN GitHub mirrors (fixed 112 polygons) | OGL v3.0 |
-| `national_park`, `national_landscape` (Conservation Designations) | Natural England / NRW / NatureScot static FeatureServers or mirrors across England, Wales, and Scotland | OGL v3.0 |
+| `national_park` (15 GB National Parks) | ONS Open Geography Portal FeatureServer (`National_Parks_December_2022_Boundaries_GB_BFC_V4/FeatureServer/0/query`, `NPARK22CD`/`NPARK22NM`, `outSR=27700`) | OGL v3.0 |
+| `national_landscape` (34 England + 4 Wales-only AONBs + 40 Scottish NSAs) | Composite `[[enrichments.sources]]`: Natural England `Areas_of_Outstanding_Natural_Beauty_England/FeatureServer/0` (`ENL-`), NRW `Area_of_Outstanding_Natural_Beauty/FeatureServer/0` filtered `AONB_NAME NOT LIKE 'WYE VALLEY%'` (`WNL-`), Scottish Government `ScotGov/ProtectedSites/MapServer/3` (`SNSA-`) | OGL v3.0 |

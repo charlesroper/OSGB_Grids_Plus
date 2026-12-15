@@ -395,17 +395,29 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
             f"{BRIDGE_PARQUET}: domain={domain_name} present in {res_cnt}/{len(RESOLUTION_AREAS)} resolutions"
         )
 
-    domain_invariants = [
-        ("itl1", 11, "entity_code = 'TLN'", "TLI"),
+    domain_invariants: list[tuple[str, int, str, list[tuple[str, str]]]] = [
+        ("itl1", 11, "entity_code = 'TLN'", [("TQ38", "TLI")]),
         (
             "county_unitary",
             207,
             "entity_code = 'E61000001' OR entity_code LIKE 'E07%'",
-            "E09000001",
+            [("TQ38", "E09000001")],
         ),
-        ("westminster_const", 632, "entity_code LIKE 'N%'", "E14001172"),
+        ("westminster_const", 632, "entity_code LIKE 'N%'", [("TQ38", "E14001172")]),
+        (
+            "national_park",
+            15,
+            "entity_code LIKE 'N%'",
+            [("NY20", "E26000011"), ("SH65", "W18000003"), ("NN99", "S21000003")],
+        ),
+        (
+            "national_landscape",
+            78,
+            "entity_code = 'WNL-2456'",
+            [("SO50", "ENL-37"), ("SS48", "WNL-2455"), ("HU34", "SNSA-1")],
+        ),
     ]
-    for domain_name, expected_count, excluded_sql, tq38_code in domain_invariants:
+    for domain_name, expected_count, excluded_sql, spot_checks in domain_invariants:
         stats = _one(
             con,
             f"""
@@ -420,19 +432,20 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
         assert stats == (expected_count, 0), (
             f"{BRIDGE_PARQUET}: {domain_name} stats {stats} != ({expected_count}, 0)"
         )
-        tq38_codes = {
-            r[0]
-            for r in con.execute(
-                f"""
-                SELECT entity_code FROM read_parquet('{BRIDGE_PARQUET}')
-                WHERE domain = ? AND resolution = '10km' AND bng_ref = 'TQ38'
-                """,
-                [domain_name],
-            ).fetchall()
-        }
-        assert tq38_code in tq38_codes, (
-            f"{BRIDGE_PARQUET}: TQ38 10km missing {tq38_code} for {domain_name} ({tq38_codes})"
-        )
+        for ref_10km, expected_code in spot_checks:
+            tile_codes = {
+                r[0]
+                for r in con.execute(
+                    f"""
+                    SELECT entity_code FROM read_parquet('{BRIDGE_PARQUET}')
+                    WHERE domain = ? AND resolution = '10km' AND bng_ref = ?
+                    """,
+                    [domain_name, ref_10km],
+                ).fetchall()
+            }
+            assert expected_code in tile_codes, (
+                f"{BRIDGE_PARQUET}: {ref_10km} 10km missing {expected_code} for {domain_name} ({tile_codes})"
+            )
 
     with contextlib.closing(sqlite3.connect(GPKG_PATH)) as gcon:
         row = gcon.execute(

@@ -18,7 +18,14 @@ import build_bridge
 def test_real_enrichments_toml_is_valid():
     repo_toml = Path(__file__).resolve().parent.parent / "enrichments.toml"
     entries = build_bridge.load_enrichments(repo_toml)
-    assert {"country", "county_unitary", "itl1", "westminster_const"} <= {e.domain for e in entries}
+    assert {
+        "country",
+        "county_unitary",
+        "itl1",
+        "westminster_const",
+        "national_park",
+        "national_landscape",
+    } <= {e.domain for e in entries}
 
 
 def test_load_enrichments_parses_valid_registry(tmp_path: Path):
@@ -92,6 +99,49 @@ where = "ITL121CD <> 'TLN'"
     assert itl1.source_type == "featureserver"
     assert itl1.source == "https://services1.arcgis.com/example/FeatureServer/0/query"
     assert itl1.raw_parquet == Path("data/raw/itl1.parquet")
+
+
+def test_load_enrichments_parses_composite_sources(tmp_path: Path):
+    toml_path = tmp_path / "enrichments.toml"
+    toml_path.write_text(
+        """
+[[enrichments]]
+domain = "national_landscape"
+name = "National Landscapes & Scottish NSAs"
+source_type = "composite"
+raw_parquet = "data/raw/national_landscape.parquet"
+cache_parquet = "data/cache/enrichments/national_landscape_subdivided.parquet"
+licence = "OGL v3.0"
+
+[[enrichments.sources]]
+source = "https://services.arcgis.com/example/England_AONB/FeatureServer/0/query"
+code_column = "CODE"
+name_column = "NAME"
+code_prefix = "ENL-"
+
+[[enrichments.sources]]
+source = "https://services.arcgis.com/example/Wales_AONB/FeatureServer/0/query"
+code_column = "ISIS_ID"
+name_column = "AONB_NAME"
+where = "AONB_NAME NOT LIKE 'WYE VALLEY%'"
+code_prefix = "WNL-"
+""".strip()
+        + "\n"
+    )
+
+    entries = build_bridge.load_enrichments(toml_path)
+    assert len(entries) == 1
+    entry = entries[0]
+    assert entry.domain == "national_landscape"
+    assert entry.source_type == "composite"
+    assert entry.code_column == "entity_code"
+    assert entry.name_column == "entity_name"
+    assert len(entry.sources) == 2
+    assert entry.sources[0].code_prefix == "ENL-"
+    assert entry.sources[0].where is None
+    assert entry.sources[1].code_column == "ISIS_ID"
+    assert entry.sources[1].where == "AONB_NAME NOT LIKE 'WYE VALLEY%'"
+    assert entry.sources[1].code_prefix == "WNL-"
 
 
 @pytest.mark.parametrize(
@@ -195,6 +245,48 @@ code_column = "code"
 name_column = "name"
 """,
             r"http\(s\)://",
+        ),
+        (
+            """
+[[enrichments]]
+domain = "comp_no_sources"
+name = "Empty Composite"
+source_type = "composite"
+raw_parquet = "a.parquet"
+cache_parquet = "c.parquet"
+""",
+            "requires non-empty 'sources'",
+        ),
+        (
+            """
+[[enrichments]]
+domain = "comp_bad_sub"
+name = "Bad Sub-source"
+source_type = "composite"
+raw_parquet = "a.parquet"
+cache_parquet = "c.parquet"
+
+[[enrichments.sources]]
+source = "local.json"
+code_column = "CODE"
+name_column = "NAME"
+""",
+            r"http\(s\)://",
+        ),
+        (
+            """
+[[enrichments]]
+domain = "comp_missing_col"
+name = "Missing Sub-source Field"
+source_type = "composite"
+raw_parquet = "a.parquet"
+cache_parquet = "c.parquet"
+
+[[enrichments.sources]]
+source = "https://services.arcgis.com/example/FeatureServer/0/query"
+code_column = "CODE"
+""",
+            "missing required fields",
         ),
     ],
 )
@@ -686,5 +778,189 @@ def test_ensure_raw_parquet_featureserver_chunked(tmp_path: Path, monkeypatch):
         cache_meta = build_bridge.ensure_subdivided_cache(con, enrichment)
         assert cache_meta["fragments"] == 2
         _assert_epsg_27700_crs(con, cache_pq)
+    finally:
+        con.close()
+
+
+def test_ensure_raw_parquet_composite_featureserver_normalises_and_prefixes(
+    tmp_path: Path, monkeypatch
+):
+    seen_wheres: list[tuple[str, str]] = []
+
+    class _FakeResponse:
+        def __init__(self, payload: bytes):
+            self._payload = payload
+
+        def read(self) -> bytes:
+            return self._payload
+
+        def __enter__(self) -> _FakeResponse:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    england_url = "https://services.arcgis.com/example/England_AONB/FeatureServer/0/query"
+    scotland_url = "https://maps.gov.scot/example/ProtectedSites/MapServer/3/query"
+
+    geojson_by_source = {
+        england_url: {
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": {"CODE": "1", "NAME": "Arnside & Silverdale"},
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [
+                            [
+                                [345000, 475000],
+                                [350000, 475000],
+                                [350000, 480000],
+                                [345000, 480000],
+                                [345000, 475000],
+                            ]
+                        ],
+                    },
+                }
+            ],
+        },
+        scotland_url: {
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": {"nsacode": 1, "nsaname": "Shetland"},
+                    "geometry": {
+                        "type": "Polygon",
+                        "coordinates": [
+                            [
+                                [430000, 1140000],
+                                [440000, 1140000],
+                                [440000, 1150000],
+                                [430000, 1150000],
+                                [430000, 1140000],
+                            ]
+                        ],
+                    },
+                }
+            ],
+        },
+    }
+
+    def _fake_urlopen(url: str, timeout: int = 30):
+        base, _, query = url.partition("?")
+        qs = urllib.parse.parse_qs(query)
+        if qs.get("returnIdsOnly") == ["true"]:
+            seen_wheres.append((base, qs["where"][0]))
+            return _FakeResponse(json.dumps({"objectIds": [1]}).encode())
+        assert qs.get("outSR") == ["27700"]
+        return _FakeResponse(json.dumps(geojson_by_source[base]).encode())
+
+    monkeypatch.setattr(build_bridge.urllib.request, "urlopen", _fake_urlopen)
+
+    raw_pq = tmp_path / "national_landscape.parquet"
+    cache_pq = tmp_path / "national_landscape_subdivided.parquet"
+    enrichment = build_bridge.Enrichment(
+        domain="national_landscape",
+        name="National Landscapes & Scottish NSAs",
+        source_type="composite",
+        source="",
+        raw_parquet=raw_pq,
+        cache_parquet=cache_pq,
+        code_column="entity_code",
+        name_column="entity_name",
+        sources=(
+            build_bridge.CompositeSource(
+                source=england_url,
+                code_column="CODE",
+                name_column="NAME",
+                code_prefix="ENL-",
+            ),
+            build_bridge.CompositeSource(
+                source=scotland_url,
+                code_column="nsacode",
+                name_column="nsaname",
+                where="nsacode > 0",
+                code_prefix="SNSA-",
+            ),
+        ),
+    )
+
+    out = build_bridge.ensure_raw_parquet(enrichment)
+    assert out == raw_pq
+    assert raw_pq.exists()
+    assert seen_wheres == [(england_url, "1=1"), (scotland_url, "nsacode > 0")]
+
+    con = build_bridge.open_duckdb()
+    try:
+        rows = con.execute(
+            f"SELECT entity_code, entity_name FROM read_parquet('{raw_pq}') ORDER BY entity_code"
+        ).fetchall()
+        assert rows == [("ENL-1", "Arnside & Silverdale"), ("SNSA-1", "Shetland")]
+        _assert_epsg_27700_crs(con, raw_pq)
+        cache_meta = build_bridge.ensure_subdivided_cache(con, enrichment)
+        assert cache_meta["fragments"] == 2
+        _assert_epsg_27700_crs(con, cache_pq)
+    finally:
+        con.close()
+
+
+def test_ensure_subdivided_cache_repairs_invalid_multipolygon_before_dump(tmp_path: Path):
+    """Invalid MultiPolygons with overlapping enclave rings must not double-count coverage."""
+    con = build_bridge.open_duckdb()
+    try:
+        grids_dir = tmp_path / "dist"
+        grids_dir.mkdir()
+        raw_pq = tmp_path / "invalid_mp.parquet"
+        cache_pq = tmp_path / "invalid_mp_subdivided.parquet"
+
+        # Invalid MultiPolygon: outer 2km x 2km square + overlapping 1km x 1km part
+        # (like ArcGIS GeoJSON exports for Eryri / Kent Downs).
+        con.execute(f"""
+            COPY (
+                SELECT 'E1' AS code, 'Overlap Park' AS label,
+                       ST_SetCRS(
+                           ST_GeomFromText(
+                               'MULTIPOLYGON (((0 0, 2000 0, 2000 2000, 0 2000, 0 0)), ((0 0, 1000 0, 1000 1000, 0 1000, 0 0)))'
+                           ),
+                           'EPSG:27700'
+                       ) AS geometry
+            ) TO '{raw_pq}' (FORMAT PARQUET)
+        """)
+        grid_1km = grids_dir / "bng_grid_1km.parquet"
+        con.execute(f"""
+            COPY (
+                SELECT 'T_OVERLAP' AS bng_ref,
+                       ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
+                UNION ALL
+                SELECT 'T_SOLID' AS bng_ref,
+                       ST_SetCRS(ST_MakeEnvelope(1000, 1000, 2000, 2000), 'EPSG:27700') AS geometry
+            ) TO '{grid_1km}' (FORMAT PARQUET)
+        """)
+
+        enrichment = build_bridge.Enrichment(
+            domain="overlap_test",
+            name="Overlap Test",
+            source_type="parquet",
+            source=str(raw_pq),
+            raw_parquet=raw_pq,
+            cache_parquet=cache_pq,
+            code_column="code",
+            name_column="label",
+        )
+        out_pq = tmp_path / "bridge.parquet"
+        build_bridge.build_bridge_parquet(
+            con,
+            [enrichment],
+            grids_dir=grids_dir,
+            output_path=out_pq,
+            resolutions=[("1km", 1_000)],
+        )
+
+        rows = con.execute(
+            f"SELECT bng_ref, ROUND(coverage_pct, 3) FROM read_parquet('{out_pq}') ORDER BY bng_ref"
+        ).fetchall()
+        assert rows == [("T_OVERLAP", 100.0), ("T_SOLID", 100.0)]
     finally:
         con.close()

@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "built_at": "2026-12-15T17:03:57.233495+00:00",
+  "built_at": "2026-12-15T17:57:30.494925+00:00",
   "versions": {
     "duckdb": "2.0.1",
     "terrio": "0.14.0"
@@ -137,21 +137,21 @@
     },
     "osgb_grids_gpkg": {
       "path": "dist/osgb_grids.gpkg",
-      "size_bytes": 208015360,
-      "sha256": "12df611c688590a30d54fd1dea141b120537dec3f4abd062a5d4331d9a70a4bd"
+      "size_bytes": 215277568,
+      "sha256": "71e7957adae48ad3e1b6c736243c713da344ac8f0d9f70c5b41b78b700d3ef2b"
     },
     "bng_admin_bridge": {
       "path": "dist/bng_admin_bridge.parquet",
-      "rows": 1372830,
-      "size_bytes": 7113119,
-      "sha256": "e4338146dc98148dbee14a8620d0766c2ace752567b5bf09b7dfc94e4471cc60",
+      "rows": 1464606,
+      "size_bytes": 7765543,
+      "sha256": "2cff178db787674774f47b33d249f529574e20b5be252b95e6878d321f5f0e3c",
       "gpkg_registration_method": "terrio",
-      "gpkg_registration_seconds": 23.352
+      "gpkg_registration_seconds": 23.854
     }
   },
   "enrichments": {
     "registry": "enrichments.toml",
-    "registry_sha256": "dddaf2424d029bb55da66cdba87ec8a4b426a05607aced0ebcb132e676489af6",
+    "registry_sha256": "0b0b83c4b94cdad6076e106a2239845a8ab173b465b221ca3c1f7fb44a7761c0",
     "domains": {
       "country": {
         "domain": "country",
@@ -161,9 +161,9 @@
         "cache_sha256": "920b32e4b34183485586baaf81dc251575e4a5dc7d3056a5052a656bdf8ab25d",
         "fragments": 48068,
         "max_vertices": 256,
-        "subdivide_seconds": 0.002,
+        "subdivide_seconds": 0.001,
         "bridge_rows": 320845,
-        "join_seconds": 30.731
+        "join_seconds": 0.0
       },
       "county_unitary": {
         "domain": "county_unitary",
@@ -173,9 +173,9 @@
         "cache_sha256": "48b5fb4b8cb54623f428c122920406a6f54275e5bad703dcda3bc8bb178c8419",
         "fragments": 67103,
         "max_vertices": 256,
-        "subdivide_seconds": 0.001,
+        "subdivide_seconds": 0.004,
         "bridge_rows": 349898,
-        "join_seconds": 48.336
+        "join_seconds": 0.0
       },
       "itl1": {
         "domain": "itl1",
@@ -185,9 +185,9 @@
         "cache_sha256": "0d11d9e49cdf9e563eb5c2e8004ab96e01a3a60cc5bc5490860778dd5fd39f3d",
         "fragments": 37208,
         "max_vertices": 256,
-        "subdivide_seconds": 0.013,
+        "subdivide_seconds": 0.004,
         "bridge_rows": 322016,
-        "join_seconds": 30.85
+        "join_seconds": 0.0
       },
       "westminster_const": {
         "domain": "westminster_const",
@@ -197,9 +197,33 @@
         "cache_sha256": "ca9474a2aa056337606778d7e968924dc585cdf20e5d630f8c0d77c7f20aed45",
         "fragments": 85683,
         "max_vertices": 256,
-        "subdivide_seconds": 73.657,
+        "subdivide_seconds": 0.001,
         "bridge_rows": 380071,
-        "join_seconds": 65.054
+        "join_seconds": 0.0
+      },
+      "national_park": {
+        "domain": "national_park",
+        "raw_parquet": "data/raw/national_park.parquet",
+        "raw_sha256": "863278e5b370e068b9a51217dacb94c767df6831794c86dea0a489265bf67be4",
+        "cache_parquet": "data/cache/enrichments/national_park_subdivided.parquet",
+        "cache_sha256": "d3b1f9316d82486aa24e5939fb4462604b87d0c937083f92b5737aa67dbe1ae6",
+        "fragments": 5799,
+        "max_vertices": 256,
+        "subdivide_seconds": 5.025,
+        "bridge_rows": 34989,
+        "join_seconds": 8.308
+      },
+      "national_landscape": {
+        "domain": "national_landscape",
+        "raw_parquet": "data/raw/national_landscape.parquet",
+        "raw_sha256": "e7d703cf90ad0b749f4d4e1ecb49c57e5b2bbebc770a243b9b945d395ae04ca6",
+        "cache_parquet": "data/cache/enrichments/national_landscape_subdivided.parquet",
+        "cache_sha256": "352d0e9468c13208ae9a1453be81b5e114e95c5564c73af5e8fc5dee13e36554",
+        "fragments": 24806,
+        "max_vertices": 256,
+        "subdivide_seconds": 20.867,
+        "bridge_rows": 56787,
+        "join_seconds": 16.426
       }
     }
   }

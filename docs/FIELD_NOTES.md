@@ -196,3 +196,55 @@ Measured on DuckDB `2.0.1` and Terrio `0.14.0`:
 ### 5. Gotchas & Edge Cases Encountered
 
 1. **Higher Fragment Count Drives Join Time:** With 632 entities, `westminster_const` subdivides into 85,683 fragments (more than `county_unitary`'s 67,103) and produces 380,071 bridge rows across 7 resolutions, making it the largest single domain in `bng_admin_bridge` while remaining well within the 2.6 GiB container memory ceiling.
+
+---
+
+## Issue #6 — Enrichment: National Parks & National Landscapes (AONBs / NSAs)
+
+### 1. Engineering Problem
+
+Add Great Britain-wide statutory conservation designations to the **Administrative Bridge** (`bng_admin_bridge`) across all 7 resolutions (`100km` through `1km`):
+
+- `national_park`: all 15 National Parks across England, Wales, and Scotland.
+- `national_landscape`: all 38 England and Wales National Landscapes (formerly Areas of Outstanding Natural Beauty) plus all 40 Scottish National Scenic Areas (78 **Entities** total).
+
+Because no single agency publishes a Great Britain-wide National Landscapes / NSAs service, `build_bridge.py` must ingest multiple agency REST endpoints with heterogeneous column schemas and colliding integer IDs into one unified **Domain** while preserving zero-duplication across cross-border designations (Wye Valley) and `<= 100%` **Coverage Percentage** invariants.
+
+### 2. Concept Primer
+
+- **National Parks (`national_park`):** ONS Open Geography Portal publishes a single GB-wide Full Resolution Clipped (`BFC`) FeatureServer (`National_Parks_December_2022_Boundaries_GB_BFC_V4`) covering all 15 statutory parks with official GSS codes (`E26*` for 10 English parks including The Broads, `W18*` for 3 Welsh parks, and `S21*` for 2 Scottish parks).
+- **National Landscapes & Scottish NSAs (`national_landscape`):** Three OGL v3.0 agencies publish native `EPSG:27700` ArcGIS REST services:
+  1. Natural England (`Areas_of_Outstanding_Natural_Beauty_England/FeatureServer/0`, 34 **Entities**, including the full cross-border Wye Valley polygon covering both England and Wales).
+  2. Natural Resources Wales (`Area_of_Outstanding_Natural_Beauty/FeatureServer/0`, 4 Wales-only **Entities** after excluding `WYE VALLEY (England)` and `WYE VALLEY (Wales)`).
+  3. Scottish Government (`ScotGov/ProtectedSites/MapServer/3`, 40 Scottish National Scenic Areas).
+- **Code Namespacing:** Natural England (`CODE`: `1`–`37`) and Scottish Government (`nsacode`: `1`–`40`) share overlapping integer IDs. Prefixing codes at ingest (`ENL-`, `WNL-`, `SNSA-`) guarantees globally unique `entity_code` keys within the `national_landscape` **Domain**.
+
+### 3. Implementation & Tradeoffs
+
+- **Composite Source Support (`build_bridge.py`, `enrichments.toml`):** Added `source_type = "composite"` with `[[enrichments.sources]]` sub-entries (`CompositeSource` dataclass: `source`, `code_column`, `name_column`, optional `where`, optional `code_prefix`). Extracted a shared `_fetch_featureserver_chunks()` helper reused by both single-endpoint `featureserver` and multi-endpoint `composite` **Domains**. Each composite sub-source is normalised to `(entity_code, entity_name, ST_SetCRS(geometry, 'EPSG:27700'))` before unioning into `raw_parquet`.
+- **Invalid MultiPolygon Repair Before `ST_Dump` (`build_bridge.py`):** Moved `CASE WHEN ST_IsValid(geom) THEN geom ELSE ST_MakeValid(geom) END` ahead of `(unnest(ST_Dump(geom))).geom` in `ensure_subdivided_cache()`. Valid MultiPolygons bypass `ST_MakeValid` and still unpack across CPU cores before `ST_Subdivide(geom, 256)`, while invalid MultiPolygons with overlapping enclave rings are repaired as whole geometries before dumping.
+- **Verification (`verify_pipeline.py`, `tests/test_bridge.py`):** Added unit tests for `composite` registry parsing/validation, multi-source chunked fetch with `code_prefix` normalisation, and invalid MultiPolygon enclave repair. Generalised the `domain_invariants` loop in `verify_pipeline.py` to support multiple 10 km spot-checks per **Domain** (`national_park`: 15 entities, `NY20`/`SH65`/`NN99`; `national_landscape`: 78 entities, zero `WNL-2456`, `SO50`/`SS48`/`HU34`).
+
+### 4. Empirical Telemetry
+
+Measured on DuckDB `2.0.1` and Terrio `0.14.0` (incremental rebuild using `data/cache/bridge/` for the 4 existing **Domains**):
+
+| Domain | Source | Entities | Fragments (max 256 verts) | Subdivide (s) | Bridge Join (s) | Bridge Rows |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `country` | OS Boundary-Line (`country_region`) | 3 | 48,068 | 0.00 s (cached) | 0.00 s (cached) | 320,845 |
+| `county_unitary` | OS Boundary-Line (`county` + `district_borough_unitary`) | 207 | 67,103 | 0.00 s (cached) | 0.00 s (cached) | 349,898 |
+| `itl1` | ONS FeatureServer (11 ObjectID chunks) | 11 | 37,208 | 0.00 s (cached) | 0.00 s (cached) | 322,016 |
+| `westminster_const` | OS Boundary-Line (`westminster_const`) | 632 | 85,683 | 0.00 s (cached) | 0.00 s (cached) | 380,071 |
+| `national_park` | ONS FeatureServer (15 ObjectID chunks) | 15 | 5,799 | 5.03 s | 8.31 s | 34,989 |
+| `national_landscape` | Composite NE + NRW + ScotGov (78 ObjectID chunks) | 78 | 24,806 | 20.87 s | 16.43 s | 56,787 |
+
+- **Incremental `build_bridge.py` runtime (subdividing + joining both new domains + GPKG registration):** **82.79 s**
+- **`dist/bng_admin_bridge.parquet` (ZSTD):** **1,464,606 rows**, **7.41 MB** (`7,765,543` bytes)
+- **GPKG `attributes` registration (`terrio --nlt NONE --overwrite`):** **23.85 s** (`dist/osgb_grids.gpkg` = **205.30 MB** / `215,277,568` bytes)
+- **`verify_pipeline.py`:** Exited `0` in **15.88 s** — all 6 **Domains** verified across all 7 resolutions, zero rows with `coverage_pct > 100.0001`, and all `manifest.json` SHA-256 hashes verified.
+
+### 5. Gotchas & Edge Cases Encountered
+
+1. **Invalid MultiPolygon Enclaves Caused `200%` Coverage Before Repair-First Fix:** ArcGIS GeoJSON exports for Eryri (`W18000003`) and several English National Landscapes (e.g. Kent Downs `ENL-18`, High Weald `ENL-14`) contain invalid MultiPolygons where enclave rings appear as separate overlapping outer polygon parts. Running `ST_Dump` before `ST_MakeValid` split those parts into independent rows and double-counted enclave **Grid Tiles** at `200%` coverage (64 rows in `national_park`, 185 rows in `national_landscape`). Repairing invalid MultiPolygons with `ST_MakeValid` before `ST_Dump` restored Eryri's exact ONS area (`2,123,068,320 m²`) and eliminated all `> 100%` rows.
+2. **Cross-Border Wye Valley Duplication:** Natural England's `Wye Valley` polygon (`STAT_AREA = 327.35 km²`) already covers both the English (`210.04 km²`) and Welsh (`117.28 km²`) sides of the Wye Valley National Landscape, while NRW's service also ships both `WYE VALLEY (England)` and `WYE VALLEY (Wales)` (`ISIS_ID = 2456`). Filtering NRW with `AONB_NAME NOT LIKE 'WYE VALLEY%'` keeps all 38 E/W National Landscapes with zero overlap.
+3. **NatureScot WFS Naming Trap:** `administrative:nsareas` on `ogc.nature.scot` holds NatureScot's 5 Operational Areas rather than the 40 National Scenic Areas; the authoritative 40-feature NSA layer lives on Scottish Government's `maps.gov.scot/server/rest/services/ScotGov/ProtectedSites/MapServer/3`.

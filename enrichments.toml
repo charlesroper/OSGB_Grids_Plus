@@ -52,3 +52,41 @@ code_column = "Census_Code"
 name_column = "Name"
 where = "Area_Code = 'WMC'"
 licence = "OGL v3.0"
+
+[[enrichments]]
+domain = "national_park"
+name = "National Parks (ONS December 2022 GB BFC)"
+source_type = "featureserver"
+source = "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/National_Parks_December_2022_Boundaries_GB_BFC_V4/FeatureServer/0/query"
+raw_parquet = "data/raw/national_park.parquet"
+cache_parquet = "data/cache/enrichments/national_park_subdivided.parquet"
+code_column = "NPARK22CD"
+name_column = "NPARK22NM"
+licence = "OGL v3.0"
+
+[[enrichments]]
+domain = "national_landscape"
+name = "National Landscapes (E/W AONBs) & Scottish National Scenic Areas"
+source_type = "composite"
+raw_parquet = "data/raw/national_landscape.parquet"
+cache_parquet = "data/cache/enrichments/national_landscape_subdivided.parquet"
+licence = "OGL v3.0"
+
+[[enrichments.sources]]
+source = "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/Areas_of_Outstanding_Natural_Beauty_England/FeatureServer/0/query"
+code_column = "CODE"
+name_column = "NAME"
+code_prefix = "ENL-"
+
+[[enrichments.sources]]
+source = "https://services.arcgis.com/hQoYDJEEJMaPw8Sy/arcgis/rest/services/Area_of_Outstanding_Natural_Beauty/FeatureServer/0/query"
+code_column = "ISIS_ID"
+name_column = "AONB_NAME"
+where = "AONB_NAME NOT LIKE 'WYE VALLEY%'"
+code_prefix = "WNL-"
+
+[[enrichments.sources]]
+source = "https://maps.gov.scot/server/rest/services/ScotGov/ProtectedSites/MapServer/3/query"
+code_column = "nsacode"
+name_column = "nsaname"
+code_prefix = "SNSA-"
