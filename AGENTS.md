@@ -3,6 +3,7 @@
 Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial pipeline built on DuckDB 2, Terrio, and GitHub Actions.
 
 ## Navigation Pointers
+- **Domain vocabulary & canonical terms:** read `GLOSSARY.md`.
 - **Spatial joins, subdivision, `curl` / large GitHub Release uploads, or UK upstream URLs:** read `docs/RUNBOOK.md`.
 - **Code review standards (judgement calls):** read `CODING_STANDARDS.md`.
 - **Milestone engineering journal:** append telemetry-backed entries to `docs/FIELD_NOTES.md`.
