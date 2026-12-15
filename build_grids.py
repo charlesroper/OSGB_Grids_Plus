@@ -1,0 +1,294 @@
+#!/usr/bin/env -S uv run
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#     "duckdb>=2.0.0",
+#     "terrio",
+# ]
+# ///
+"""Generate all 7 British National Grid (EPSG:27700) core layers via DuckDB 2 SQL Macros and package with Terrio."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import duckdb
+import terrio
+
+BOUNDARY_CACHE = Path("data/cache/gb_12nm_subdivided.parquet")
+RAW_META_PATH = Path("data/cache/boundary_sources.json")
+DIST_DIR = Path("dist")
+GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
+MANIFEST_PATH = Path("manifest.json")
+
+LAYERS: list[tuple[str, int, str]] = [
+    ("bng_grid_100km", 100_000, "bng_100km(x, y)"),
+    ("bng_grid_50km", 50_000, "bng_50km(x, y)"),
+    ("bng_grid_20km", 20_000, "bng_20km(x, y)"),
+    ("bng_grid_10km", 10_000, "bng_10km(x, y)"),
+    ("bng_grid_5km", 5_000, "bng_5km(x, y)"),
+    ("bng_grid_2km", 2_000, "bng_2km(x, y)"),
+    ("bng_grid_1km", 1_000, "bng_1km(x, y)"),
+]
+
+BNG_MACROS_SQL = """
+CREATE OR REPLACE MACRO bng_100km(x, y) AS (
+    'ABCDEFGHJKLMNOPQRSTUVWXYZ'[
+        (4 - (((y // 100000) + 5) // 5)) * 5 + (((x // 100000) + 10) // 5) + 1
+    ]
+    || 'ABCDEFGHJKLMNOPQRSTUVWXYZ'[
+        (4 - ((y // 100000) % 5)) * 5 + ((x // 100000) % 5) + 1
+    ]
+);
+
+CREATE OR REPLACE MACRO bng_50km(x, y) AS (
+    bng_100km(x, y)
+    || CASE WHEN (y % 100000) >= 50000 THEN 'N' ELSE 'S' END
+    || CASE WHEN (x % 100000) >= 50000 THEN 'E' ELSE 'W' END
+);
+
+CREATE OR REPLACE MACRO bng_10km(x, y) AS (
+    bng_100km(x, y)
+    || ((x % 100000) // 10000)::VARCHAR
+    || ((y % 100000) // 10000)::VARCHAR
+);
+
+-- 20km SW-corner even-digit hectad (e.g. TQ28 for TQ28/TQ29/TQ38/TQ39)
+CREATE OR REPLACE MACRO bng_20km(x, y) AS (
+    bng_10km(x, y)
+);
+
+CREATE OR REPLACE MACRO bng_5km(x, y) AS (
+    bng_10km(x, y)
+    || CASE WHEN (y % 10000) >= 5000 THEN 'N' ELSE 'S' END
+    || CASE WHEN (x % 10000) >= 5000 THEN 'E' ELSE 'W' END
+);
+
+-- DINTY tetrad: A-Z omitting O, South-to-North then West-to-East
+CREATE OR REPLACE MACRO bng_2km(x, y) AS (
+    bng_10km(x, y)
+    || 'ABCDEFGHIJKLMNPQRSTUVWXYZ'[
+        (((x % 10000) // 2000) * 5) + ((y % 10000) // 2000) + 1
+    ]
+);
+
+CREATE OR REPLACE MACRO bng_1km(x, y) AS (
+    bng_100km(x, y)
+    || lpad(((x % 100000) // 1000)::VARCHAR, 2, '0')
+    || lpad(((y % 100000) // 1000)::VARCHAR, 2, '0')
+);
+"""
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def open_duckdb() -> duckdb.DuckDBPyConnection:
+    con = duckdb.connect()
+    con.execute("INSTALL spatial; LOAD spatial;")
+    con.execute("SET geometry_always_xy = true;")
+    con.execute("SET geometry_minimum_shredding_size = 0;")
+    con.execute(BNG_MACROS_SQL)
+    return con
+
+
+def main() -> None:
+    if not BOUNDARY_CACHE.exists():
+        raise FileNotFoundError(
+            f"Missing subdivided boundary cache at {BOUNDARY_CACHE}. Run fetch_boundaries.py first."
+        )
+
+    DIST_DIR.mkdir(parents=True, exist_ok=True)
+    if GPKG_PATH.exists():
+        GPKG_PATH.unlink()
+
+    t_total = time.perf_counter()
+    con = open_duckdb()
+
+    con.execute(f"""
+        CREATE TABLE boundaries AS
+        SELECT country, geom FROM read_parquet('{BOUNDARY_CACHE}')
+    """)
+    b_rows = con.execute("SELECT COUNT(*) FROM boundaries").fetchone()[0]
+    print(f"Loaded {b_rows:,} subdivided boundary fragments from {BOUNDARY_CACHE}")
+
+    # Stage 1: active 100km squares intersecting GB 12NM (>= 1.0 m^2)
+    t0 = time.perf_counter()
+    con.execute("""
+        CREATE TABLE active_100km AS
+        WITH tiles AS (
+            SELECT
+                x, y,
+                bng_100km(x, y) AS bng_ref,
+                ST_MakeEnvelope(x, y, x + 100000, y + 100000) AS geometry
+            FROM generate_series(0, 600000, 100000) AS gx(x)
+            CROSS JOIN generate_series(0, 1200000, 100000) AS gy(y)
+        ),
+        hits AS (
+            SELECT
+                t.bng_ref,
+                b.country
+            FROM tiles t
+            JOIN boundaries b ON ST_Intersects(t.geometry, b.geom)
+            GROUP BY t.bng_ref, b.country
+            HAVING SUM(ST_Area(ST_Intersection(t.geometry, b.geom))) >= 1.0
+        )
+        SELECT
+            t.x, t.y, t.bng_ref,
+            t.bng_ref AS tile_100km,
+            CAST(NULL AS VARCHAR) AS tile_10km,
+            COALESCE(bool_or(h.country = 'england'), FALSE) AS england,
+            COALESCE(bool_or(h.country = 'wales'), FALSE) AS wales,
+            COALESCE(bool_or(h.country = 'scotland'), FALSE) AS scotland,
+            t.geometry
+        FROM tiles t
+        JOIN hits h ON t.bng_ref = h.bng_ref
+        GROUP BY t.x, t.y, t.bng_ref, t.geometry
+    """)
+    n_active_100km = con.execute("SELECT COUNT(*) FROM active_100km").fetchone()[0]
+    print(f"Stage 1 pruning: {n_active_100km}/91 active 100km squares ({time.perf_counter() - t0:.2f}s)")
+
+    outputs_meta: dict[str, dict] = {}
+    bng_bounds = "ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000))"
+
+    for idx, (layer_name, size, ref_expr) in enumerate(LAYERS):
+        t_layer = time.perf_counter()
+        parquet_path = DIST_DIR / f"{layer_name}.parquet"
+
+        if size == 100_000:
+            select_sql = f"""
+                SELECT
+                    bng_ref,
+                    tile_100km,
+                    tile_10km,
+                    england,
+                    wales,
+                    scotland,
+                    ST_SetCRS(geometry, 'EPSG:27700') AS geometry
+                FROM active_100km
+                ORDER BY ST_Hilbert(geometry, {bng_bounds})
+            """
+        else:
+            tile_10km_expr = "CAST(NULL AS VARCHAR)" if size > 10_000 else "bng_10km(x, y)"
+            select_sql = f"""
+                WITH candidates AS (
+                    SELECT
+                        a.x + dx AS x,
+                        a.y + dy AS y,
+                        {ref_expr.replace('x', '(a.x + dx)').replace('y', '(a.y + dy)')} AS bng_ref,
+                        a.bng_ref AS tile_100km,
+                        ST_MakeEnvelope(a.x + dx, a.y + dy, a.x + dx + {size}, a.y + dy + {size}) AS geometry
+                    FROM active_100km a
+                    CROSS JOIN generate_series(0, {100_000 - size}, {size}) AS gdx(dx)
+                    CROSS JOIN generate_series(0, {100_000 - size}, {size}) AS gdy(dy)
+                ),
+                hits AS (
+                    SELECT
+                        c.bng_ref,
+                        b.country
+                    FROM candidates c
+                    JOIN boundaries b ON ST_Intersects(c.geometry, b.geom)
+                    GROUP BY c.bng_ref, b.country
+                    HAVING SUM(
+                        CASE
+                            WHEN ST_Contains(b.geom, c.geometry) THEN {size * size}::DOUBLE
+                            ELSE ST_Area(ST_Intersection(c.geometry, b.geom))
+                        END
+                    ) >= 1.0
+                ),
+                flagged AS (
+                    SELECT
+                        c.x, c.y, c.bng_ref, c.tile_100km,
+                        {tile_10km_expr.replace('(x, y)', '(c.x, c.y)')} AS tile_10km,
+                        COALESCE(bool_or(h.country = 'england'), FALSE) AS england,
+                        COALESCE(bool_or(h.country = 'wales'), FALSE) AS wales,
+                        COALESCE(bool_or(h.country = 'scotland'), FALSE) AS scotland,
+                        c.geometry
+                    FROM candidates c
+                    JOIN hits h ON c.bng_ref = h.bng_ref
+                    GROUP BY c.x, c.y, c.bng_ref, c.tile_100km, c.geometry
+                )
+                SELECT
+                    bng_ref,
+                    tile_100km,
+                    tile_10km,
+                    england,
+                    wales,
+                    scotland,
+                    ST_SetCRS(geometry, 'EPSG:27700') AS geometry
+                FROM flagged
+                ORDER BY ST_Hilbert(geometry, {bng_bounds})
+            """
+
+        con.execute(f"""
+            COPY ({select_sql})
+            TO '{parquet_path}'
+            (FORMAT PARQUET, COMPRESSION ZSTD)
+        """)
+
+        row_count = con.execute(f"SELECT COUNT(*) FROM read_parquet('{parquet_path}')").fetchone()[0]
+        elapsed = time.perf_counter() - t_layer
+        size_mb = parquet_path.stat().st_size / (1024 * 1024)
+        print(f"  {layer_name:<16} {row_count:>8,} tiles | {size_mb:>6.2f} MB | {elapsed:>5.2f}s")
+
+        # Package into multi-layer GeoPackage via Terrio
+        t_gpkg = time.perf_counter()
+        cmd = ["terrio", "convert", str(parquet_path), str(GPKG_PATH), "--nln", layer_name]
+        if idx > 0:
+            cmd.append("--append")
+        subprocess.run(cmd, check=True)
+        gpkg_elapsed = time.perf_counter() - t_gpkg
+
+        outputs_meta[layer_name] = {
+            "path": str(parquet_path),
+            "rows": row_count,
+            "size_bytes": parquet_path.stat().st_size,
+            "sha256": sha256_file(parquet_path),
+            "build_seconds": round(elapsed, 3),
+            "gpkg_append_seconds": round(gpkg_elapsed, 3),
+        }
+
+    gpkg_size_mb = GPKG_PATH.stat().st_size / (1024 * 1024)
+    total_elapsed = time.perf_counter() - t_total
+    print(f"Packaged {GPKG_PATH} ({gpkg_size_mb:.2f} MB) | total pipeline: {total_elapsed:.2f}s")
+
+    upstream_meta = json.loads(RAW_META_PATH.read_text()) if RAW_META_PATH.exists() else {}
+    manifest = {
+        "schema_version": "1.0",
+        "built_at": datetime.now(timezone.utc).isoformat(),
+        "versions": {
+            "duckdb": duckdb.__version__,
+            "terrio": getattr(terrio, "__version__", "unknown"),
+        },
+        "boundary_cache": {
+            "path": str(BOUNDARY_CACHE),
+            "subdivided_fragments": b_rows,
+            "size_bytes": BOUNDARY_CACHE.stat().st_size,
+            "sha256": sha256_file(BOUNDARY_CACHE),
+        },
+        "upstream_sources": upstream_meta,
+        "outputs": {
+            **outputs_meta,
+            "osgb_grids_gpkg": {
+                "path": str(GPKG_PATH),
+                "size_bytes": GPKG_PATH.stat().st_size,
+                "sha256": sha256_file(GPKG_PATH),
+            },
+        },
+    }
+    MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n")
+    print(f"Wrote {MANIFEST_PATH}")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,36 @@
+# OSGB Grids Plus
+
+Mathematically generated British National Grid (`EPSG:27700`) grid datasets and automated geospatial pipeline covering Great Britain out to the 12 Nautical Mile (12NM) territorial sea limit, powered by **DuckDB 2** and **Terrio**.
+
+## Grid Resolutions
+
+All seven layers share an identical schema (`bng_ref`, `tile_100km`, `tile_10km`, `england`, `wales`, `scotland`, `geometry`) in `EPSG:27700`, Hilbert-sorted and filtered to tiles intersecting Great Britain (`england OR wales OR scotland`):
+
+| Layer | Tile Size | Reference Format |
+| --- | --- | --- |
+| `bng_grid_100km` | 100 km | 2-letter square (e.g. `TQ`) |
+| `bng_grid_50km` | 50 km | Quadrant (e.g. `TQSW`) |
+| `bng_grid_20km` | 20 km | SW-corner even-digit hectad (e.g. `TQ28`) |
+| `bng_grid_10km` | 10 km | Hectad (e.g. `TQ38`) |
+| `bng_grid_5km` | 5 km | Quadrant (e.g. `TQ38SW`) |
+| `bng_grid_2km` | 2 km | DINTY tetrad, `A`–`Z` omitting `O` (e.g. `TQ38A`) |
+| `bng_grid_1km` | 1 km | Monad (e.g. `TQ3080`) |
+
+## Quick Start
+
+```bash
+uv sync
+uv run fetch_boundaries.py
+uv run build_grids.py
+uv run verify_pipeline.py
+```
+
+Outputs are written to `dist/*.parquet` (GeoParquet with `EPSG:27700` PROJJSON metadata) and `dist/osgb_grids.gpkg` (multi-layer GeoPackage).
+
+## Licence & Attribution
+
+This dataset and pipeline are released under the **UK Open Government Licence v3.0 (OGL v3.0)**.
+
+- Contains OS data © Crown copyright and database right 2026.
+- Contains Office for National Statistics (ONS) data © Crown copyright and database right 2026.
+- Contains UK Hydrographic Office / JNCC / devolved administration maritime boundary data © Crown copyright and database right 2026.

@@ -1,0 +1,144 @@
+{
+  "schema_version": "1.0",
+  "built_at": "2026-12-15T03:18:51.487369+00:00",
+  "versions": {
+    "duckdb": "2.0.1",
+    "terrio": "0.14.0"
+  },
+  "boundary_cache": {
+    "path": "data/cache/gb_12nm_subdivided.parquet",
+    "subdivided_fragments": 75446,
+    "size_bytes": 73095031,
+    "sha256": "695f214835c262833ecc4e9620607e058a1d20d22507f0c417fb7c1df1d8c8f2"
+  },
+  "upstream_sources": {
+    "fetched_at": "2026-12-15T03:14:37.376294+00:00",
+    "os_boundary_line": {
+      "api_url": "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage",
+      "download_url": "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage&redirect",
+      "file_name": "bdline_gpkg_gb.zip",
+      "upstream_md5": "31a612581f5f0877dff4641405df7c9b",
+      "size_bytes": 807667201,
+      "country_region_sha256": "bfa96321c60f952eebd82affbbfa9c853d74e70027260a79844e624058014f1c"
+    },
+    "marine_12nm": {
+      "england": {
+        "name": "MMO Marine Plan Areas (England Inshore 0-12NM)",
+        "query_url": "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/MMO_Marine_Plan_Areas/FeatureServer/0/query",
+        "where": "regionref LIKE '%_i'",
+        "parquet_sha256": "0a55ffcebdc458c2693d3b8c42da24a9488c2ad0c32fb732c1f1098a9c5ed9d7"
+      },
+      "wales": {
+        "name": "Welsh National Marine Plan Areas (Wales Inshore 0-12NM)",
+        "query_url": "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/Welsh_National_Marine_Plan_Areas/FeatureServer/0/query",
+        "where": "name = 'Inshore Region'",
+        "parquet_sha256": "cdb52acccdd00ad178456113fd711c03ba5135f05e4beb9b2b49e57c784cb1a9"
+      },
+      "scotland": {
+        "name": "Marine Scotland \u2014 Scottish Marine Regions (0-12NM, S41)",
+        "query_url": "https://services5.arcgis.com/lxSAUdLBzqpQJnUP/arcgis/rest/services/Scottish_Marine_Regions/FeatureServer/1/query",
+        "where": "entitycode = 'S41'",
+        "object_ids": [
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20
+        ],
+        "chunk_parquet_sha256": {
+          "10": "f734270c77365a20259b4239e76ee62689d9e26a4d22ff103c1932a3cadd9ce8",
+          "11": "3a376fedefea4f6244e66c3038732dee423d8296b8420ec8b0edfb59fb412366",
+          "12": "5405b4388851daaa19f3cae2ee41c7421226ce3d938e9d711700c57cc08cbb86",
+          "13": "552b186bd1fe2d94aa43f331c99c4dcd880de5a663fd43113d823bfb7ee45a99",
+          "14": "0e28875bdfd07df860227c8e8c4d6ccc5233d8568d80b021a066710b4752292a",
+          "15": "700f33241fd21c6d28c2cb1874d4bf0bbc06738d31955fedd9dbec1ab366ca96",
+          "16": "8df0ef3c855d9a3af72d95c35aa0c692fc71c49df98aa444ff211ec98c44aa41",
+          "17": "b67148a81166d7399d3f1ebcc85166efcb0f58796919fe5d5f3d03e338f5aef0",
+          "18": "a8523eaa5fb967aa388d660b896a606be79ed8ba10089e3b2005ddac28900b2c",
+          "19": "4aa4024fee0ff9fca3e57efc2139ba0bf60b11fe23c57538173c1cc018ee128c",
+          "20": "f83821944db48b106db27e06d2a2f52b1d4817e1df2f80a9d245e78c1d65429e"
+        }
+      }
+    },
+    "subdivision_telemetry": {
+      "raw_rows": 2717,
+      "raw_vertices": 7325758,
+      "invalid_geoms_repaired": 8,
+      "subdivided_fragments": 75446,
+      "subdivided_vertices": 7680282,
+      "max_vertices_per_fragment": 256,
+      "subdivide_seconds": 100.553,
+      "cache_size_bytes": 73095031,
+      "cache_sha256": "695f214835c262833ecc4e9620607e058a1d20d22507f0c417fb7c1df1d8c8f2"
+    }
+  },
+  "outputs": {
+    "bng_grid_100km": {
+      "path": "dist/bng_grid_100km.parquet",
+      "rows": 60,
+      "size_bytes": 3882,
+      "sha256": "619b22317dac15194184d2545ce3fabcf908694b6c0bf360093617e3ef9c5f8b",
+      "build_seconds": 0.172,
+      "gpkg_append_seconds": 0.518
+    },
+    "bng_grid_50km": {
+      "path": "dist/bng_grid_50km.parquet",
+      "rows": 204,
+      "size_bytes": 5923,
+      "sha256": "165867e9c63826273124a22734765916894d853ccf63c8529f04b6e2906feb01",
+      "build_seconds": 5.62,
+      "gpkg_append_seconds": 0.414
+    },
+    "bng_grid_20km": {
+      "path": "dist/bng_grid_20km.parquet",
+      "rows": 1106,
+      "size_bytes": 18777,
+      "sha256": "8f6b417108ecc1340706475e37c79a3f53ee7b0596a4bbef020a457a3b45cb89",
+      "build_seconds": 5.917,
+      "gpkg_append_seconds": 0.356
+    },
+    "bng_grid_10km": {
+      "path": "dist/bng_grid_10km.parquet",
+      "rows": 4130,
+      "size_bytes": 65546,
+      "sha256": "dd21a44bca3e7c3d2450d103f5f0c2f9c004ded8866693db3b346d0ad0124446",
+      "build_seconds": 6.614,
+      "gpkg_append_seconds": 0.444
+    },
+    "bng_grid_5km": {
+      "path": "dist/bng_grid_5km.parquet",
+      "rows": 15971,
+      "size_bytes": 220071,
+      "sha256": "eebf408f16aaa5160f2acada34ba333e79a1713e132eece3ec85bbed961d29fc",
+      "build_seconds": 8.012,
+      "gpkg_append_seconds": 0.542
+    },
+    "bng_grid_2km": {
+      "path": "dist/bng_grid_2km.parquet",
+      "rows": 97680,
+      "size_bytes": 1370511,
+      "sha256": "82d87725611f121dcededc92fb38b9bee12dc76340451e51632e37526a916d2e",
+      "build_seconds": 4.344,
+      "gpkg_append_seconds": 2.027
+    },
+    "bng_grid_1km": {
+      "path": "dist/bng_grid_1km.parquet",
+      "rows": 387715,
+      "size_bytes": 4975349,
+      "sha256": "9764c7bc072c2ac1caaf46636dfe1bbc01d07cc17cbef010b2d0e1655f1805d5",
+      "build_seconds": 8.798,
+      "gpkg_append_seconds": 8.34
+    },
+    "osgb_grids_gpkg": {
+      "path": "dist/osgb_grids.gpkg",
+      "size_bytes": 102998016,
+      "sha256": "74d390e3e9759986335e37602f3c065adac6a4c4b8708771454a66b12fe9c1ed"
+    }
+  }
+}
