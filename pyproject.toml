@@ -28,3 +28,6 @@ ignore = ["E501"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+
+[tool.ty.environment]
+extra-paths = ["."]
