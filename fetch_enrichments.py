@@ -14,7 +14,6 @@ import argparse
 import contextlib
 import hashlib
 import json
-import subprocess
 import tempfile
 import tomllib
 import urllib.parse
@@ -25,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+import terrio
 
 ENRICHMENTS_PATH = Path("enrichments.toml")
 SNAPSHOTS_INDEX_PATH = Path("enrichment_snapshots.json")
@@ -253,10 +253,7 @@ def _union_parquets(parquets: list[Path], output_path: Path) -> None:
 
 
 def _convert_gpkg_layer(src_path: Path, layer: str, output_path: Path) -> None:
-    subprocess.run(
-        ["terrio", "convert", str(src_path), str(output_path), "-l", layer],
-        check=True,
-    )
+    terrio.convert(str(src_path), str(output_path), layers=[layer])
 
 
 def _fetch_featureserver_chunks(
@@ -298,10 +295,7 @@ def _fetch_featureserver_chunks(
             with urllib.request.urlopen(f"{url}?{params}", timeout=120) as r:
                 gj_path.write_bytes(r.read())
         if force or not pq_path.exists():
-            subprocess.run(
-                ["terrio", "convert", str(gj_path), str(pq_path), "--a-srs", "EPSG:27700"],
-                check=True,
-            )
+            terrio.convert(str(gj_path), str(pq_path), a_srs="EPSG:27700")
         chunk_pqs.append(pq_path)
     return chunk_pqs
 

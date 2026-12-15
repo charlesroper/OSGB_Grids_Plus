@@ -4,6 +4,7 @@ Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial
 
 ## Navigation Pointers
 - **Domain vocabulary & canonical terms:** read `GLOSSARY.md`.
+- **Architecture decisions (ADRs):** read `docs/adr/`.
 - **Spatial joins, subdivision, `curl` / large GitHub Release uploads, or UK upstream URLs:** read `docs/RUNBOOK.md`.
 - **Code review standards (judgement calls):** read `CODING_STANDARDS.md`.
 - **Milestone engineering journal:** append telemetry-backed entries to `docs/FIELD_NOTES.md`.
@@ -21,7 +22,7 @@ Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial
   SET geometry_always_xy = true;
   SET geometry_minimum_shredding_size = 0;
   ```
-- **Spatial Sorting:** Sort exported grid layers and subdivided boundary caches using native `ST_Hilbert(geom, bounds::BOX_2D)` from `spatial`. Skip Hilbert sorting on tiny (3-row) raw country tables.
+- **Spatial Sorting:** Sort exported grid layers and subdivided boundary caches using native `ST_Hilbert(geom, ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000)))` from `spatial`. Skip Hilbert sorting on tiny (3-row) raw country tables.
 - **CRS Tagging:** Apply `ST_SetCRS(geometry, 'EPSG:27700')` before every GeoParquet write and assert in verification that the Parquet `geo` footer contains `EPSG:27700` PROJJSON (`id == {"authority": "EPSG", "code": 27700}`).
 - **Sliver-Proof 2D Predicate:** Use `ST_Intersects(tile.geometry, b.geom)` with areal overlap `>= 1.0` m² for both core country flags and administrative bridge rows.
 
@@ -33,7 +34,7 @@ Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial
 - Use static CDN-hosted OS Boundary-Line, direct FeatureServer ObjectID chunking, or static mirrors (see `docs/RUNBOOK.md`), and cache subdivided boundaries on the `boundaries-cache` GitHub Release tag.
 
 ## Issue Completion Gate
-An issue is complete only when:
+Every issue requires gate 1; end-to-end pipeline/release issues (or epic completion) require all four gates:
 1. `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check`, and `uv run pytest` pass.
 2. `uv run verify_pipeline.py` exits 0 with all parity, CRS, schema, and invariant checks green.
 3. `manifest.json` reflects the exact inputs, outputs, versions, and SHA-256 hashes.

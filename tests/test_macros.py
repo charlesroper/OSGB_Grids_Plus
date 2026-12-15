@@ -101,6 +101,8 @@ def test_mechanical_guardrails_no_gdal_and_required_pragmas():
             assert "geometry_minimum_shredding_size = 0" in text, (
                 f"{script.name}: missing mandatory pragma geometry_minimum_shredding_size = 0"
             )
-            assert "geometry_minimum_shredding_size = 0" in text, (
-                f"{script.name}: missing mandatory pragma geometry_minimum_shredding_size = 0"
-            )
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if "# noqa" in line:
+                assert "shortcut:" in line, (
+                    f"{script.name}:{lineno}: '# noqa' suppression must include a 'shortcut:' explanation"
+                )
