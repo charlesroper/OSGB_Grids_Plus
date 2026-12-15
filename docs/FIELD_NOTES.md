@@ -166,7 +166,7 @@ Measured on DuckDB `2.0.1` (2.6 GiB container memory cap) and Terrio `0.14.0`:
 
 ### 1. The Engineering Problem & Why It Matters
 
-Adding Great Britain's 632 Westminster Parliamentary Constituencies (`westminster_const`) to `bng_admin_bridge` completes the core electoral geography layer for the Star Schema bridge. Because constituency boundaries follow detailed coastal, riverine, and ward-level geometry across 632 entities, unsubdivided spatial joins against 506,866 BNG grid tiles would exceed local container memory (`~2.6 GiB`); they must flow through the same `ST_Subdivide(geom, 256)` cache and declarative `enrichments.toml` registry as `country` and `county_unitary`.
+Adding Great Britain's 632 Westminster Parliamentary Constituencies (`westminster_const`) to `bng_admin_bridge` completes the core electoral geography domain for the Star Schema bridge. Because constituency boundaries follow detailed coastal, riverine, and ward-level geometry across 632 entities, unsubdivided spatial joins against 506,866 BNG grid tiles would exceed local container memory (`~2.6 GiB`); they must flow through the same `ST_Subdivide(geom, 256)` cache and declarative `enrichments.toml` registry as `country` and `county_unitary`.
 
 ### 2. Concept Primer
 

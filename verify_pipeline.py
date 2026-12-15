@@ -390,78 +390,44 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
             f"{BRIDGE_PARQUET}: domain={domain_name} present in {res_cnt}/{len(RESOLUTION_AREAS)} resolutions"
         )
 
-    itl1_stats = _one(
-        con,
-        f"""
-        SELECT
-            COUNT(DISTINCT entity_code),
-            COUNT(*) FILTER (WHERE entity_code = 'TLN')
-        FROM read_parquet('{BRIDGE_PARQUET}')
-        WHERE domain = 'itl1'
-        """,
-    )
-    assert itl1_stats == (11, 0), f"{BRIDGE_PARQUET}: itl1 stats {itl1_stats} != (11, 0)"
-    tq38_itl1 = con.execute(
-        f"""
-        SELECT entity_code, entity_name FROM read_parquet('{BRIDGE_PARQUET}')
-        WHERE domain = 'itl1' AND resolution = '10km' AND bng_ref = 'TQ38'
-        """
-    ).fetchall()
-    assert ("TLI", "London") in tq38_itl1, (
-        f"{BRIDGE_PARQUET}: TQ38 10km missing TLI London ({tq38_itl1})"
-    )
-
-    ctyua_stats = _one(
-        con,
-        f"""
-        SELECT
-            COUNT(DISTINCT entity_code),
-            COUNT(*) FILTER (WHERE entity_code = 'E61000001' OR entity_code LIKE 'E07%')
-        FROM read_parquet('{BRIDGE_PARQUET}')
-        WHERE domain = 'county_unitary'
-        """,
-    )
-    assert ctyua_stats == (207, 0), (
-        f"{BRIDGE_PARQUET}: county_unitary stats {ctyua_stats} != (207, 0)"
-    )
-    tq38_ctyua = {
-        r[0]
-        for r in con.execute(
+    domain_invariants = [
+        ("itl1", 11, "entity_code = 'TLN'", "TLI"),
+        (
+            "county_unitary",
+            207,
+            "entity_code = 'E61000001' OR entity_code LIKE 'E07%'",
+            "E09000001",
+        ),
+        ("westminster_const", 632, "entity_code LIKE 'N%'", "E14001172"),
+    ]
+    for domain_name, expected_count, excluded_sql, tq38_code in domain_invariants:
+        stats = _one(
+            con,
             f"""
-            SELECT entity_code FROM read_parquet('{BRIDGE_PARQUET}')
-            WHERE domain = 'county_unitary' AND resolution = '10km' AND bng_ref = 'TQ38'
-            """
-        ).fetchall()
-    }
-    assert "E09000001" in tq38_ctyua, (
-        f"{BRIDGE_PARQUET}: TQ38 10km missing E09000001 City of London ({tq38_ctyua})"
-    )
-
-    wmc_stats = _one(
-        con,
-        f"""
-        SELECT
-            COUNT(DISTINCT entity_code),
-            COUNT(*) FILTER (WHERE entity_code LIKE 'N%')
-        FROM read_parquet('{BRIDGE_PARQUET}')
-        WHERE domain = 'westminster_const'
-        """,
-    )
-    assert wmc_stats == (632, 0), (
-        f"{BRIDGE_PARQUET}: westminster_const stats {wmc_stats} != (632, 0)"
-    )
-    tq38_wmc = {
-        r[0]
-        for r in con.execute(
-            f"""
-            SELECT entity_code FROM read_parquet('{BRIDGE_PARQUET}')
-            WHERE domain = 'westminster_const' AND resolution = '10km' AND bng_ref = 'TQ38'
-            """
-        ).fetchall()
-    }
-    assert "E14001172" in tq38_wmc, (
-        f"{BRIDGE_PARQUET}: TQ38 10km missing E14001172 Cities of London and Westminster ({tq38_wmc})"
-    )
+            SELECT
+                COUNT(DISTINCT entity_code),
+                COUNT(*) FILTER (WHERE {excluded_sql})
+            FROM read_parquet('{BRIDGE_PARQUET}')
+            WHERE domain = ?
+            """,
+            [domain_name],
+        )
+        assert stats == (expected_count, 0), (
+            f"{BRIDGE_PARQUET}: {domain_name} stats {stats} != ({expected_count}, 0)"
+        )
+        tq38_codes = {
+            r[0]
+            for r in con.execute(
+                f"""
+                SELECT entity_code FROM read_parquet('{BRIDGE_PARQUET}')
+                WHERE domain = ? AND resolution = '10km' AND bng_ref = 'TQ38'
+                """,
+                [domain_name],
+            ).fetchall()
+        }
+        assert tq38_code in tq38_codes, (
+            f"{BRIDGE_PARQUET}: TQ38 10km missing {tq38_code} for {domain_name} ({tq38_codes})"
+        )
 
     with contextlib.closing(sqlite3.connect(GPKG_PATH)) as gcon:
         row = gcon.execute(
