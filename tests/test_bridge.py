@@ -288,6 +288,23 @@ code_column = "CODE"
 """,
             "missing required fields",
         ),
+        (
+            """
+[[enrichments]]
+domain = "comp_top_where"
+name = "Top-level Where"
+source_type = "composite"
+raw_parquet = "a.parquet"
+cache_parquet = "c.parquet"
+where = "CODE = '1'"
+
+[[enrichments.sources]]
+source = "https://services.arcgis.com/example/FeatureServer/0/query"
+code_column = "CODE"
+name_column = "NAME"
+""",
+            "does not support top-level 'where'",
+        ),
     ],
 )
 def test_load_enrichments_rejects_invalid_configs(tmp_path: Path, body: str, match: str):
@@ -677,21 +694,22 @@ def test_ensure_raw_parquet_multilayer_gpkg(tmp_path: Path):
         con.close()
 
 
+class _FakeResponse:
+    def __init__(self, payload: bytes):
+        self._payload = payload
+
+    def read(self) -> bytes:
+        return self._payload
+
+    def __enter__(self) -> _FakeResponse:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+
 def test_ensure_raw_parquet_featureserver_chunked(tmp_path: Path, monkeypatch):
     seen_urls: list[str] = []
-
-    class _FakeResponse:
-        def __init__(self, payload: bytes):
-            self._payload = payload
-
-        def read(self) -> bytes:
-            return self._payload
-
-        def __enter__(self) -> _FakeResponse:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
 
     geojson_by_oid = {
         "1": {
@@ -786,19 +804,6 @@ def test_ensure_raw_parquet_composite_featureserver_normalises_and_prefixes(
     tmp_path: Path, monkeypatch
 ):
     seen_wheres: list[tuple[str, str]] = []
-
-    class _FakeResponse:
-        def __init__(self, payload: bytes):
-            self._payload = payload
-
-        def read(self) -> bytes:
-            return self._payload
-
-        def __enter__(self) -> _FakeResponse:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
 
     england_url = "https://services.arcgis.com/example/England_AONB/FeatureServer/0/query"
     scotland_url = "https://maps.gov.scot/example/ProtectedSites/MapServer/3/query"

@@ -48,8 +48,7 @@ BNG_BOUNDS_SQL = "ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000))"
 
 VALID_SOURCE_TYPES = frozenset({"gpkg", "parquet", "featureserver", "composite"})
 BASE_REQUIRED_FIELDS = ("domain", "name", "source_type", "cache_parquet")
-SINGLE_SOURCE_REQUIRED_FIELDS = ("source", "code_column", "name_column")
-SUBSOURCE_REQUIRED_FIELDS = ("source", "code_column", "name_column")
+SOURCE_REQUIRED_FIELDS = ("source", "code_column", "name_column")
 
 
 @dataclass(frozen=True)
@@ -104,7 +103,7 @@ def load_enrichments(path: Path) -> list[Enrichment]:
                 f"(expected one of {sorted(VALID_SOURCE_TYPES)})"
             )
         if source_type != "composite":
-            missing_single = [k for k in SINGLE_SOURCE_REQUIRED_FIELDS if k not in item]
+            missing_single = [k for k in SOURCE_REQUIRED_FIELDS if k not in item]
             if missing_single:
                 raise ValueError(
                     f"{path}: enrichment[{idx}] missing required fields: {missing_single}"
@@ -131,6 +130,11 @@ def load_enrichments(path: Path) -> list[Enrichment]:
                     f"{path}: enrichment[{idx}] source_type='featureserver' requires an http(s):// URL"
                 )
         elif source_type == "composite":
+            if item.get("where"):
+                raise ValueError(
+                    f"{path}: enrichment[{idx}] source_type='composite' does not support top-level 'where'; "
+                    "set 'where' on each [[enrichments.sources]] entry"
+                )
             raw_sources = item.get("sources")
             if not isinstance(raw_sources, list) or not raw_sources:
                 raise ValueError(
@@ -138,7 +142,7 @@ def load_enrichments(path: Path) -> list[Enrichment]:
                 )
             parsed_sources: list[CompositeSource] = []
             for sub_idx, sub in enumerate(raw_sources):
-                missing_sub = [k for k in SUBSOURCE_REQUIRED_FIELDS if k not in sub]
+                missing_sub = [k for k in SOURCE_REQUIRED_FIELDS if k not in sub]
                 if missing_sub:
                     raise ValueError(
                         f"{path}: enrichment[{idx}].sources[{sub_idx}] missing required fields: {missing_sub}"
