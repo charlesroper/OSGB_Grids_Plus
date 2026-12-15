@@ -9,13 +9,12 @@ Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial
 - **Milestone engineering journal:** append telemetry-backed entries to `docs/FIELD_NOTES.md`.
 
 ## Scope & Licensing
-- **Geography:** Great Britain (`england`, `wales`, `scotland`) in `EPSG:27700` out to the 12 Nautical Mile (12NM) territorial sea limit. Exclude Northern Ireland, the Republic of Ireland, and the Isle of Man (including its 12NM territorial sea).
-- **Licence:** UK Open Government Licence v3.0 (OS/ONS/UKHO Crown copyright attribution lives in `README.md`).
+- **Geography & Licence:** Great Britain (`england`, `wales`, `scotland`) in `EPSG:27700` across the **Great Britain 12NM Extent** under UK Open Government Licence v3.0 (see `GLOSSARY.md` and `README.md`).
 
 ## Tooling & Runtime Rules
-- **Vector I/O:** Use `terrio` (`terrio convert` / Python API) for all vector format conversions (GeoPackage / GeoJSON / TopoJSON <-> GeoParquet). Register OGC non-spatial `attributes` tables (`bng_admin_bridge`) via `terrio` (see `docs/RUNBOOK.md`), with stdlib `sqlite3` fallback only if `terrio` fails.
-- **Compute:** Use DuckDB 2 native readers (`read_parquet()`, `read_json()`) and vectorised SQL Macros at full CPU/memory concurrency (no Python scalar UDFs, no artificial memory/thread caps).
-- **Dependencies:** Keep `pyproject.toml` minimal (`duckdb`, `terrio`; `osbng`, `pytest`, `ruff`, `ty` in `dev`). Add PEP 723 inline script metadata (`#!/usr/bin/env -S uv run`) to every standalone CLI script.
+- **Vector I/O:** Use `terrio` (`terrio convert` / Python API) for all vector format conversions and OGC non-spatial `attributes` tables (`bng_admin_bridge`, see `docs/RUNBOOK.md`), with stdlib `sqlite3` fallback only if `terrio` fails.
+- **Compute:** Use DuckDB 2 native readers (`read_parquet()`, `read_json()`) and vectorised SQL Macros at full CPU/memory concurrency.
+- **Dependencies:** Keep `pyproject.toml` minimal and add PEP 723 inline script metadata (`#!/usr/bin/env -S uv run`) to every standalone CLI script.
 - **DuckDB 2 Connection Pragmas (mandatory on every connection):**
   ```sql
   INSTALL spatial; LOAD spatial;
@@ -27,16 +26,11 @@ Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial
 - **Sliver-Proof 2D Predicate:** Use `ST_Intersects(tile.geometry, b.geom)` with areal overlap `>= 1.0` m² for both core country flags and administrative bridge rows.
 
 ## Data Model Invariants
-- **7 Core Layers (identical schema):** `bng_grid_100km`, `bng_grid_50km`, `bng_grid_20km`, `bng_grid_10km`, `bng_grid_5km`, `bng_grid_2km`, `bng_grid_1km`.
-  - Columns: `bng_ref` (VARCHAR PK, unspaced), `tile_100km` (VARCHAR), `tile_10km` (VARCHAR, NULL coarser than 10km), `england` (BOOLEAN), `wales` (BOOLEAN), `scotland` (BOOLEAN), `geometry` (GEOMETRY, `EPSG:27700`; `geom` in GPKG if required by driver).
-  - 20km `bng_ref`: SW-corner even-digit hectad (e.g. `TQ28`).
-  - 2km `bng_ref`: DINTY tetrad (`A`–`Z` omitting `O`, South-to-North then West-to-East, e.g. `TQ38A`).
-  - Default filter: ship only tiles where `england OR wales OR scotland` is `TRUE`.
-- **Star Schema Bridge (`bng_admin_bridge`):** `[bng_ref, resolution, domain, entity_code, entity_name, intersection_area_m2, coverage_pct]`. `resolution` uses lowercase strings (`'100km'`..`'1km'`); `coverage_pct = intersection_area_m2 / tile_area_m2 * 100`. Offshore tiles (Mean Low Water to 12NM) may have country flags `TRUE` with zero onshore bridge rows.
+- **7 Core Layers:** `bng_grid_100km`, `bng_grid_50km`, `bng_grid_20km`, `bng_grid_10km`, `bng_grid_5km`, `bng_grid_2km`, `bng_grid_1km` (`bng_ref` VARCHAR PK, `tile_100km` VARCHAR, `tile_10km` VARCHAR NULL coarser than 10km, `england` BOOLEAN, `wales` BOOLEAN, `scotland` BOOLEAN, `geometry` GEOMETRY `EPSG:27700`; shipped filtered to `england OR wales OR scotland`). See `GLOSSARY.md` for hectad and DINTY tetrad naming.
+- **Star Schema Bridge (`bng_admin_bridge`):** `[bng_ref, resolution, domain, entity_code, entity_name, intersection_area_m2, coverage_pct]`, with lowercase `resolution` (`'100km'`..`'1km'`). See `GLOSSARY.md` for `coverage_pct` and **Offshore Tile** semantics.
 
 ## Upstream Ingestion & Cache
-- Query static CDN-hosted OS Boundary-Line, direct FeatureServer ObjectID chunking, or static mirrors (see `docs/RUNBOOK.md`). Never use ArcGIS Hub `/api/download/` dynamic queues.
-- Cache pre-subdivided, coordinate-shredded boundaries on the `boundaries-cache` GitHub Release tag so rebuilds do not depend on live government APIs.
+- Use static CDN-hosted OS Boundary-Line, direct FeatureServer ObjectID chunking, or static mirrors (see `docs/RUNBOOK.md`), and cache subdivided boundaries on the `boundaries-cache` GitHub Release tag.
 
 ## Issue Completion Gate
 An issue is complete only when:

@@ -29,6 +29,7 @@ import duckdb
 
 ENRICHMENTS_PATH = Path("enrichments.toml")
 DIST_DIR = Path("dist")
+BRIDGE_CACHE_DIR = Path("data/cache/bridge")
 BRIDGE_PARQUET = DIST_DIR / "bng_admin_bridge.parquet"
 GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
 MANIFEST_PATH = Path("manifest.json")
@@ -331,17 +332,14 @@ def ensure_subdivided_cache(
     }
 
 
-def build_bridge_parquet(
+def _join_domain_bridge(
     con: duckdb.DuckDBPyConnection,
-    enrichments: list[Enrichment],
-    *,
-    grids_dir: Path,
-    output_path: Path,
-    resolutions: list[tuple[str, int]] = RESOLUTIONS,
-    force: bool = False,
-) -> dict:
+    enrichment: Enrichment,
+    grid_paths: list[tuple[str, int, Path]],
+    domain_bridge_pq: Path,
+) -> tuple[int, float]:
     con.execute("""
-        CREATE OR REPLACE TEMP TABLE bridge_rows (
+        CREATE OR REPLACE TEMP TABLE domain_bridge_rows (
             bng_ref VARCHAR,
             resolution VARCHAR,
             domain VARCHAR,
@@ -351,73 +349,54 @@ def build_bridge_parquet(
             coverage_pct DOUBLE
         )
     """)
+    con.execute(f"""
+        CREATE OR REPLACE TEMP TABLE active_domain_geoms AS
+        SELECT entity_code, entity_name, geom
+        FROM read_parquet('{enrichment.cache_parquet}')
+    """)
 
-    domain_telemetry: dict[str, dict] = {}
-    for enrichment in enrichments:
-        cache_meta = ensure_subdivided_cache(con, enrichment, force=force)
-        con.execute(f"""
-            CREATE OR REPLACE TEMP TABLE active_domain_geoms AS
-            SELECT entity_code, entity_name, geom
-            FROM read_parquet('{enrichment.cache_parquet}')
-        """)
-
-        domain_rows = 0
-        t_join = time.perf_counter()
-        print(
-            f"  Joining {enrichment.domain} across {len(resolutions)} resolutions...",
-            flush=True,
-        )
-        for res_label, size in resolutions:
-            grid_pq = grids_dir / f"bng_grid_{res_label}.parquet"
-            if not grid_pq.exists():
-                raise FileNotFoundError(f"Missing grid layer: {grid_pq}")
-            tile_area = float(size * size)
-            con.execute(
-                f"""
-                INSERT INTO bridge_rows
-                WITH agg AS (
-                    SELECT
-                        t.bng_ref,
-                        b.entity_code,
-                        b.entity_name,
-                        -- shortcut: assumes source polygons sharing an entity_code are mutually disjoint; upgrade with per-entity ST_Union before subdivision if overlapping source parts are introduced
-                        SUM(
-                            CASE
-                                WHEN ST_Contains(b.geom, t.geometry) THEN {tile_area}::DOUBLE
-                                ELSE ST_Area(ST_Intersection(t.geometry, b.geom))
-                            END
-                        ) AS intersection_area_m2
-                    FROM read_parquet('{grid_pq}') t
-                    JOIN active_domain_geoms b ON ST_Intersects(t.geometry, b.geom)
-                    GROUP BY t.bng_ref, b.entity_code, b.entity_name
-                )
+    t_join = time.perf_counter()
+    print(
+        f"  Joining {enrichment.domain} across {len(grid_paths)} resolutions...",
+        flush=True,
+    )
+    for res_label, size, grid_pq in grid_paths:
+        tile_area = float(size * size)
+        con.execute(
+            f"""
+            INSERT INTO domain_bridge_rows
+            WITH agg AS (
                 SELECT
-                    bng_ref,
-                    ? AS resolution,
-                    ? AS domain,
-                    entity_code,
-                    entity_name,
-                    intersection_area_m2,
-                    intersection_area_m2 / {tile_area}::DOUBLE * 100.0 AS coverage_pct
-                FROM agg
-                WHERE intersection_area_m2 >= 1.0
-                """,
-                [res_label, enrichment.domain],
+                    t.bng_ref,
+                    b.entity_code,
+                    b.entity_name,
+                    -- shortcut: assumes source polygons sharing an entity_code are mutually disjoint; upgrade with per-entity ST_Union before subdivision if overlapping source parts are introduced
+                    SUM(
+                        CASE
+                            WHEN ST_Contains(b.geom, t.geometry) THEN {tile_area}::DOUBLE
+                            ELSE ST_Area(ST_Intersection(t.geometry, b.geom))
+                        END
+                    ) AS intersection_area_m2
+                FROM read_parquet('{grid_pq}') t
+                JOIN active_domain_geoms b ON ST_Intersects(t.geometry, b.geom)
+                GROUP BY t.bng_ref, b.entity_code, b.entity_name
             )
-            res_row = con.execute(
-                "SELECT COUNT(*) FROM bridge_rows WHERE domain = ? AND resolution = ?",
-                [enrichment.domain, res_label],
-            ).fetchone()
-            assert res_row is not None
-            domain_rows += res_row[0]
+            SELECT
+                bng_ref,
+                ? AS resolution,
+                ? AS domain,
+                entity_code,
+                entity_name,
+                intersection_area_m2,
+                intersection_area_m2 / {tile_area}::DOUBLE * 100.0 AS coverage_pct
+            FROM agg
+            WHERE intersection_area_m2 >= 1.0
+            """,
+            [res_label, enrichment.domain],
+        )
 
-        domain_telemetry[enrichment.domain] = {
-            **cache_meta,
-            "bridge_rows": domain_rows,
-            "join_seconds": round(time.perf_counter() - t_join, 3),
-        }
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
+    domain_bridge_pq.parent.mkdir(parents=True, exist_ok=True)
+    tmp_pq = domain_bridge_pq.with_suffix(".tmp.parquet")
     con.execute(f"""
         COPY (
             SELECT
@@ -428,12 +407,94 @@ def build_bridge_parquet(
                 entity_name,
                 intersection_area_m2,
                 coverage_pct
-            FROM bridge_rows
-            ORDER BY domain, resolution, bng_ref, entity_code
+            FROM domain_bridge_rows
+            ORDER BY resolution, bng_ref, entity_code
         )
-        TO '{output_path}'
+        TO '{tmp_pq}'
         (FORMAT PARQUET, COMPRESSION ZSTD)
     """)
+    tmp_pq.replace(domain_bridge_pq)
+
+    row = con.execute(f"SELECT COUNT(*) FROM read_parquet('{domain_bridge_pq}')").fetchone()
+    assert row is not None
+    return row[0], time.perf_counter() - t_join
+
+
+def build_bridge_parquet(
+    con: duckdb.DuckDBPyConnection,
+    enrichments: list[Enrichment],
+    *,
+    grids_dir: Path,
+    output_path: Path,
+    resolutions: list[tuple[str, int]] = RESOLUTIONS,
+    bridge_cache_dir: Path | None = None,
+    force: bool = False,
+) -> dict:
+    grid_paths: list[tuple[str, int, Path]] = []
+    for res_label, size in resolutions:
+        grid_pq = grids_dir / f"bng_grid_{res_label}.parquet"
+        if not grid_pq.exists():
+            raise FileNotFoundError(f"Missing grid layer: {grid_pq}")
+        grid_paths.append((res_label, size, grid_pq))
+
+    max_grid_mtime = max(p.stat().st_mtime for _, _, p in grid_paths)
+    domain_telemetry: dict[str, dict] = {}
+    domain_pqs: list[Path] = []
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        cache_dir = bridge_cache_dir if bridge_cache_dir is not None else Path(tmpdir)
+        for enrichment in enrichments:
+            cache_meta = ensure_subdivided_cache(con, enrichment, force=force)
+            domain_bridge_pq = cache_dir / f"{enrichment.domain}.parquet"
+            input_mtime = max(enrichment.cache_parquet.stat().st_mtime, max_grid_mtime)
+
+            if (
+                bridge_cache_dir is not None
+                and not force
+                and domain_bridge_pq.exists()
+                and domain_bridge_pq.stat().st_mtime >= input_mtime
+            ):
+                row = con.execute(
+                    f"SELECT COUNT(*) FROM read_parquet('{domain_bridge_pq}')"
+                ).fetchone()
+                assert row is not None
+                domain_rows = row[0]
+                join_elapsed = 0.0
+                print(
+                    f"  Using cached bridge for {enrichment.domain} ({domain_rows:,} rows)",
+                    flush=True,
+                )
+            else:
+                domain_rows, join_elapsed = _join_domain_bridge(
+                    con, enrichment, grid_paths, domain_bridge_pq
+                )
+
+            domain_pqs.append(domain_bridge_pq)
+            domain_telemetry[enrichment.domain] = {
+                **cache_meta,
+                "bridge_rows": domain_rows,
+                "join_seconds": round(join_elapsed, 3),
+            }
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        sources_sql = ", ".join(f"'{p}'" for p in domain_pqs)
+        con.execute(f"""
+            COPY (
+                SELECT
+                    bng_ref,
+                    resolution,
+                    domain,
+                    entity_code,
+                    entity_name,
+                    intersection_area_m2,
+                    coverage_pct
+                FROM read_parquet([{sources_sql}])
+                ORDER BY domain, resolution, bng_ref, entity_code
+            )
+            TO '{output_path}'
+            (FORMAT PARQUET, COMPRESSION ZSTD)
+        """)
+
     total_row = con.execute(f"SELECT COUNT(*) FROM read_parquet('{output_path}')").fetchone()
     assert total_row is not None
     total_rows = total_row[0]
@@ -576,6 +637,7 @@ def main() -> None:
             enrichments,
             grids_dir=DIST_DIR,
             output_path=BRIDGE_PARQUET,
+            bridge_cache_dir=BRIDGE_CACHE_DIR,
             force=args.force,
         )
 

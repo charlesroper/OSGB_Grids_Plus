@@ -15,12 +15,14 @@ import hashlib
 import json
 import sqlite3
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
 import duckdb
 import osbng
 
+ENRICHMENTS_PATH = Path("enrichments.toml")
 BOUNDARY_CACHE = Path("data/cache/gb_12nm_subdivided.parquet")
 ENRICHMENT_CACHE_DIR = Path("data/cache/enrichments")
 DIST_DIR = Path("dist")
@@ -377,7 +379,10 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     assert offshore_1km > 0, "Expected offshore 1km tiles with zero onshore country bridge rows"
 
     # Domain coverage & spot-check invariants
-    for domain_name in ("country", "county_unitary", "itl1", "westminster_const"):
+    configured_domains = [
+        entry["domain"] for entry in tomllib.loads(ENRICHMENTS_PATH.read_text())["enrichments"]
+    ]
+    for domain_name in configured_domains:
         res_cnt = _one(
             con,
             f"""

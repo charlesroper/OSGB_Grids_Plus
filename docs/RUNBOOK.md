@@ -38,11 +38,12 @@ Operational gotchas, verified commands, and authoritative UK geospatial endpoint
 
 Administrative enrichment endpoints are registered in `enrichments.toml`.
 
-| Layer / Domain | Source & Access Pattern | Licence |
+| Domain / Layer | Source & Access Pattern | Licence |
 | --- | --- | --- |
-| GB Onshore (`country_region`, `county`, `district_borough_unitary`, `westminster_const` — sharing `Census_Code`, `Name`, `Area_Code`) | OS OpenData Boundary-Line API (unauthenticated): `https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage` (`bdline_gpkg_gb.zip` -> `Data/bdline_gb.gpkg`) | OGL v3.0 |
+| `country` (`country_region`), `county_unitary` (`county` + `district_borough_unitary`), `westminster_const` (`westminster_const`) — sharing `Census_Code`, `Name`, `Area_Code` | OS OpenData Boundary-Line API (unauthenticated): `https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage` (`bdline_gpkg_gb.zip` -> `Data/bdline_gb.gpkg`) | OGL v3.0 |
 | England 0–12NM Inshore | MMO FeatureServer (`regionref LIKE '%_i'`, `outSR=27700`): `https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/MMO_Marine_Plan_Areas/FeatureServer/0/query` | OGL v3.0 |
 | Wales 0–12NM Inshore | Welsh National Marine Plan FeatureServer (`name = 'Inshore Region'`, `outSR=27700`): `https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/Welsh_National_Marine_Plan_Areas/FeatureServer/0/query` | OGL v3.0 |
 | Scotland 0–12NM Inshore | Marine Scotland `S41` FeatureServer (**requires 2-step ObjectID chunking**, single request stalls): `https://services5.arcgis.com/lxSAUdLBzqpQJnUP/arcgis/rest/services/Scottish_Marine_Regions/FeatureServer/1/query` | OGL v3.0 |
-| ONS Statistical Layers (ITL1, etc.) | Direct `services1.arcgis.com` FeatureServer via 2-step ObjectID chunker (`returnIdsOnly=true`, then `objectIds=...&outSR=27700&f=geojson`) | OGL v3.0 |
-| Watsonian Vice-Counties | Static BRC / NBN GitHub mirrors (fixed 112 polygons) | OGL v3.0 |
+| `itl1` (ONS Statistical Layers) | Direct `services1.arcgis.com` FeatureServer via 2-step ObjectID chunker (`returnIdsOnly=true`, then `objectIds=...&outSR=27700&f=geojson`) | OGL v3.0 |
+| `vice_county` (Watsonian Vice-Counties) | Static BRC / NBN GitHub mirrors (fixed 112 polygons) | OGL v3.0 |
+| `national_park`, `national_landscape` (Conservation Designations) | Natural England / NRW / NatureScot static FeatureServers or mirrors across England, Wales, and Scotland | OGL v3.0 |

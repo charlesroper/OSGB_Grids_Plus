@@ -307,6 +307,99 @@ def test_build_domain_bridge_sliver_filter_coverage_and_offshore(tmp_path: Path)
         con.close()
 
 
+def test_build_bridge_parquet_reuses_per_domain_cache(tmp_path: Path):
+    con = build_bridge.open_duckdb()
+    try:
+        grids_dir = tmp_path / "dist"
+        grids_dir.mkdir()
+        bridge_cache = tmp_path / "bridge_cache"
+        raw_a = tmp_path / "raw_a.parquet"
+        raw_b = tmp_path / "raw_b.parquet"
+        grid_1km = grids_dir / "bng_grid_1km.parquet"
+
+        con.execute(f"""
+            COPY (
+                SELECT 'A01' AS code, 'Alpha' AS label,
+                       ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
+            ) TO '{raw_a}' (FORMAT PARQUET)
+        """)
+        con.execute(f"""
+            COPY (
+                SELECT 'B01' AS code, 'Beta' AS label,
+                       ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
+            ) TO '{raw_b}' (FORMAT PARQUET)
+        """)
+        con.execute(f"""
+            COPY (
+                SELECT 'T1' AS bng_ref,
+                       ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
+            ) TO '{grid_1km}' (FORMAT PARQUET)
+        """)
+
+        dom_a = build_bridge.Enrichment(
+            domain="dom_a",
+            name="Domain A",
+            source_type="parquet",
+            source=str(raw_a),
+            raw_parquet=raw_a,
+            cache_parquet=tmp_path / "cache_a.parquet",
+            code_column="code",
+            name_column="label",
+        )
+        dom_b = build_bridge.Enrichment(
+            domain="dom_b",
+            name="Domain B",
+            source_type="parquet",
+            source=str(raw_b),
+            raw_parquet=raw_b,
+            cache_parquet=tmp_path / "cache_b.parquet",
+            code_column="code",
+            name_column="label",
+        )
+
+        out_pq = tmp_path / "bridge.parquet"
+        t1 = build_bridge.build_bridge_parquet(
+            con,
+            [dom_a],
+            grids_dir=grids_dir,
+            output_path=out_pq,
+            resolutions=[("1km", 1_000)],
+            bridge_cache_dir=bridge_cache,
+        )
+        assert t1["total_rows"] == 1
+        cached_a = bridge_cache / "dom_a.parquet"
+        assert cached_a.exists()
+        mtime_a = cached_a.stat().st_mtime_ns
+
+        # Adding dom_b reuses dom_a's cached bridge rows without re-joining
+        t2 = build_bridge.build_bridge_parquet(
+            con,
+            [dom_a, dom_b],
+            grids_dir=grids_dir,
+            output_path=out_pq,
+            resolutions=[("1km", 1_000)],
+            bridge_cache_dir=bridge_cache,
+        )
+        assert t2["total_rows"] == 2
+        assert t2["domains"]["dom_a"]["join_seconds"] == 0.0
+        assert cached_a.stat().st_mtime_ns == mtime_a
+
+        # force=True rebuilds the cached per-domain parquet
+        t3 = build_bridge.build_bridge_parquet(
+            con,
+            [dom_a, dom_b],
+            grids_dir=grids_dir,
+            output_path=out_pq,
+            resolutions=[("1km", 1_000)],
+            bridge_cache_dir=bridge_cache,
+            force=True,
+        )
+        assert t3["total_rows"] == 2
+        assert cached_a.stat().st_mtime_ns > mtime_a
+    finally:
+        con.close()
+
+
 def _make_sample_gpkg_and_bridge(tmp_path: Path) -> tuple[Path, Path]:
     con = build_bridge.open_duckdb()
     try:
