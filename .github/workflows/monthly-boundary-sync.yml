@@ -136,6 +136,9 @@ jobs:
 
           Path("/tmp/sync/failures.json").write_text(json.dumps(failures))
           Path("/tmp/sync/alert_urls.json").write_text(json.dumps(alerts))
+          if failures and not probe["has_changes"]:
+              with open("/tmp/sync/state.env", "a") as sf:
+                  sf.write("STATUS=partial_failure\n")
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"has_changes={'true' if probe['has_changes'] else 'false'}\n")
@@ -296,6 +299,10 @@ jobs:
           echo "::group::Rebuild core grids, Administrative Bridge, and SVGs"
           uv run build_grids.py
           uv run build_bridge.py
+          if [ ! -f data/cache/enrichments/country.parquet ]; then
+            mkdir -p data/cache/enrichments
+            curl -fsSL -o data/cache/enrichments/country.parquet "${BASE_URL}/country.parquet"
+          fi
           uv run build_cartography.py
           echo "::endgroup::"
 
@@ -310,12 +317,27 @@ jobs:
           if [ "$VP_RC" -ne 0 ]; then
             echo "VERIFY_STATUS=failed" >> /tmp/sync/state.env
             echo "STATUS=failed" >> /tmp/sync/state.env
+            uv run python - <<'PY' > /tmp/sync/verify_diff.md
+          import json
+          from pathlib import Path
+          import ci_sync
+
+          print(
+              ci_sync.render_data_diff_markdown(
+                  json.loads(Path("/tmp/baseline/manifest.json").read_text()),
+                  json.loads(Path("manifest.json").read_text()),
+                  json.loads(Path("/tmp/baseline/enrichment_snapshots.json").read_text()),
+                  json.loads(Path("enrichment_snapshots.json").read_text()),
+              )
+          )
+          PY
             ALERT_URL=$(uv run ci_sync.py alert \
               --repo "$REPO" \
               --alert-key "stage:verify_pipeline" \
               --title "[pipeline-alert] Pipeline verification failed during monthly sync" \
               --stage "verify_pipeline" \
               --error-file /tmp/sync/verify.log \
+              --diff-file /tmp/sync/verify_diff.md \
               --run-url "$RUN_URL")
             uv run python - "$ALERT_URL" <<'PY'
           import json
@@ -339,6 +361,14 @@ jobs:
           echo "VERIFY_STATUS=passed" >> /tmp/sync/state.env
 
           if git diff --quiet -- enrichment_snapshots.json manifest.json docs/assets/; then
+            echo "STATUS=no_diff" >> /tmp/sync/state.env
+            exit 0
+          fi
+          if ! uv run ci_sync.py has-data-diff \
+            --old-manifest /tmp/baseline/manifest.json \
+            --new-manifest manifest.json \
+            --old-snapshots /tmp/baseline/enrichment_snapshots.json \
+            --new-snapshots enrichment_snapshots.json; then
             echo "STATUS=no_diff" >> /tmp/sync/state.env
             exit 0
           fi

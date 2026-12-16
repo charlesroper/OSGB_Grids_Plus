@@ -333,3 +333,140 @@ def test_workflows_contain_required_triggers_permissions_and_safeguards():
     assert "verify_pipeline.py" in release_yml
     assert "GITHUB_STEP_SUMMARY" in release_yml
     assert "::group::" in release_yml
+
+
+def test_has_meaningful_data_diff_and_fetch_boundaries_alert_command():
+    m_old = _manifest(boundary_sha="1111")
+    m_same_hash = _manifest(boundary_sha="1111")
+    m_same_hash["built_at"] = "2027-01-01T00:00:00+00:00"
+    s_old = _snapshots(park_sha="aaaa")
+    s_same_hash = _snapshots(park_sha="aaaa")
+    s_same_hash["domains"]["national_park"]["fetched_at"] = "2027-01-01T00:00:00+00:00"
+    assert ci_sync.has_meaningful_data_diff(m_old, m_same_hash, s_old, s_same_hash) is False
+
+    s_new = _snapshots(park_sha="bbbb")
+    assert ci_sync.has_meaningful_data_diff(m_old, m_same_hash, s_old, s_new) is True
+
+    alert_md = ci_sync.render_alert_body(
+        alert_key="stage:fetch_boundaries",
+        title="[pipeline-alert] Core 12NM boundary fetch failed",
+        domain="gb_12nm_boundaries",
+        stage="fetch_boundaries",
+        error="HTTP 502",
+        diff_text="old -> new",
+    )
+    assert "uv run fetch_boundaries.py --force --publish" in alert_md
+    assert "--domain gb_12nm_boundaries" not in alert_md
+    assert "old -> new" in alert_md
+
+
+def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
+    tmp_path: Path, capsys, monkeypatch
+):
+    m_old = tmp_path / "old_m.json"
+    m_new = tmp_path / "new_m.json"
+    s_old = tmp_path / "old_s.json"
+    s_new = tmp_path / "new_s.json"
+    m_old.write_text(json.dumps(_manifest(boundary_sha="1111")))
+    m_new.write_text(json.dumps(_manifest(boundary_sha="1111")))
+    s_old.write_text(json.dumps(_snapshots(park_sha="aaaa")))
+    s_new.write_text(json.dumps(_snapshots(park_sha="aaaa")))
+    assert (
+        ci_sync.main(
+            [
+                "has-data-diff",
+                "--old-manifest",
+                str(m_old),
+                "--new-manifest",
+                str(m_new),
+                "--old-snapshots",
+                str(s_old),
+                "--new-snapshots",
+                str(s_new),
+            ]
+        )
+        == 1
+    )
+
+    err_file = tmp_path / "err.log"
+    err_file.write_text("assert 15 == 16")
+    diff_file = tmp_path / "diff.md"
+    diff_file.write_text("| national_park | 15 -> 16 |")
+    seen_alert: dict[str, Any] = {}
+
+    def _fake_upsert(**kwargs):
+        seen_alert.update(kwargs)
+        return "https://github.com/owner/repo/issues/99"
+
+    monkeypatch.setattr(ci_sync, "upsert_pipeline_alert", _fake_upsert)
+    assert (
+        ci_sync.main(
+            [
+                "alert",
+                "--repo",
+                "owner/repo",
+                "--alert-key",
+                "stage:verify_pipeline",
+                "--title",
+                "Verify failed",
+                "--stage",
+                "verify_pipeline",
+                "--error-file",
+                str(err_file),
+                "--diff-file",
+                str(diff_file),
+                "--run-url",
+                "https://github.com/owner/repo/actions/runs/5",
+            ]
+        )
+        == 0
+    )
+    assert "assert 15 == 16" in seen_alert["body"]
+    assert "| national_park | 15 -> 16 |" in seen_alert["body"]
+    assert "https://github.com/owner/repo/issues/99" in capsys.readouterr().out
+
+    promote_out = tmp_path / "promote.json"
+    monkeypatch.setattr(
+        ci_sync,
+        "promote_staging_assets",
+        lambda **kw: {"status": "ok", "promoted": ["a.parquet"], "skipped": []},
+    )
+    assert (
+        ci_sync.main(
+            [
+                "promote-staging",
+                "--repo",
+                "owner/repo",
+                "--staging-tag",
+                "boundaries-cache-staging",
+                "--target-tag",
+                "boundaries-cache",
+                "--json-out",
+                str(promote_out),
+            ]
+        )
+        == 0
+    )
+    assert json.loads(promote_out.read_text())["promoted"] == ["a.parquet"]
+
+    rel_out = tmp_path / "release.json"
+    monkeypatch.setattr(
+        ci_sync,
+        "publish_calver_release",
+        lambda **kw: f"https://github.com/{kw['repo']}/releases/tag/{kw['tag']}",
+    )
+    assert (
+        ci_sync.main(
+            [
+                "publish-release",
+                "--tag",
+                "2026.12.0",
+                "--repo",
+                "owner/repo",
+                "--json-out",
+                str(rel_out),
+            ]
+        )
+        == 0
+    )
+    assert json.loads(rel_out.read_text())["tag"] == "2026.12.0"

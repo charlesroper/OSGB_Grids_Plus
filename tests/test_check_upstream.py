@@ -375,3 +375,23 @@ def test_cli_main_writes_json_out(tmp_path: Path, monkeypatch):
     assert payload["has_changes"] is False
     assert payload["changed_domains"] == []
     assert datetime.fromisoformat(payload["checked_at"]).tzinfo == timezone.utc
+
+    forced_out = tmp_path / "forced.json"
+    rc_force = check_upstream.main(
+        [
+            "--force",
+            "--manifest",
+            str(manifest_path),
+            "--registry",
+            str(toml_path),
+            "--snapshots-index",
+            str(snapshots_path),
+            "--json-out",
+            str(forced_out),
+        ]
+    )
+    assert rc_force == 0
+    forced_payload = json.loads(forced_out.read_text())
+    assert forced_payload["forced"] is True
+    assert forced_payload["boundaries_changed"] is True
+    assert forced_payload["changed_domains"] == [e.domain for e in _sample_enrichments()]

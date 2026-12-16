@@ -68,6 +68,41 @@ def _fmt_sha_change(old_sha: str | None, new_sha: str | None) -> str:
     return f"`{old_short} -> {new_short}`"
 
 
+def _format_failure_lines(failures: list[dict[str, str]]) -> list[str]:
+    return [
+        f"- `{item.get('domain', 'unknown')}` (`{item.get('stage', 'unknown')}`): "
+        f"`{item.get('error', 'unknown error')}`"
+        for item in failures
+    ]
+
+
+def has_meaningful_data_diff(
+    old_manifest: dict[str, Any],
+    new_manifest: dict[str, Any],
+    old_snapshots: dict[str, Any],
+    new_snapshots: dict[str, Any],
+) -> bool:
+    """Return True if boundary cache or any Domain snapshot SHA-256 changed."""
+    if old_manifest.get("boundary_cache", {}).get("sha256") != new_manifest.get(
+        "boundary_cache", {}
+    ).get("sha256"):
+        return True
+    old_domains = old_snapshots.get("domains", {})
+    new_domains = new_snapshots.get("domains", {})
+    if set(old_domains) != set(new_domains):
+        return True
+    for domain in old_domains:
+        if old_domains[domain].get("intact", {}).get("sha256") != new_domains[domain].get(
+            "intact", {}
+        ).get("sha256"):
+            return True
+        if old_domains[domain].get("subdivided", {}).get("sha256") != new_domains[domain].get(
+            "subdivided", {}
+        ).get("sha256"):
+            return True
+    return False
+
+
 def render_data_diff_markdown(
     old_manifest: dict[str, Any],
     new_manifest: dict[str, Any],
@@ -189,14 +224,10 @@ def render_pr_body(
                 "> One or more upstream sources failed during this run.",
                 "> The pipeline kept the previous valid **Boundary Snapshot** for each failed **Domain** and opened a `pipeline-alert` issue.",
                 "",
+                *_format_failure_lines(failures),
+                "",
             ]
         )
-        for item in failures:
-            lines.append(
-                f"- `{item.get('domain', 'unknown')}` (`{item.get('stage', 'unknown')}`): "
-                f"`{item.get('error', 'unknown error')}`"
-            )
-        lines.append("")
 
     lines.append(
         render_data_diff_markdown(old_manifest, new_manifest, old_snapshots, new_snapshots)
@@ -311,9 +342,17 @@ def render_alert_body(
     if stage == "verify_pipeline":
         lines.extend(
             [
-                "1. Inspect the error output above to find changed **Entity** counts or invariant rules.",
+                "1. Inspect the error output and verification diff above to find changed **Entity** counts or invariant rules.",
                 "2. If the upstream UK change is intentional, update `DOMAIN_INVARIANTS` in `verify_pipeline.py`.",
                 "3. Re-run `Monthly Boundary Sync` via `workflow_dispatch`.",
+            ]
+        )
+    elif stage == "fetch_boundaries":
+        lines.extend(
+            [
+                "1. Check the external OS or marine endpoint log in the workflow run.",
+                "2. Run a manual refresh after the endpoint recovers: `uv run fetch_boundaries.py --force --publish`.",
+                "3. Close this issue once the next run succeeds.",
             ]
         )
     else:
@@ -365,6 +404,7 @@ def upsert_pipeline_alert(
             text=True,
         )
 
+    # shortcut: caps open pipeline-alert lookup at 100 issues; paginate via gh api if >100 open alerts ever accumulate
     list_res = runner(
         [
             "gh",
@@ -433,7 +473,6 @@ def render_step_summary(
     mode: str,
     status: str,
     probe_report: dict[str, Any] | None = None,
-    uploaded_assets: list[str] | None = None,
     promoted_assets: list[str] | None = None,
     skipped_assets: list[str] | None = None,
     failures: list[dict[str, str]] | None = None,
@@ -493,19 +532,7 @@ def render_step_summary(
         lines.append("")
 
     if failures:
-        lines.extend(["### Failures", ""])
-        for item in failures:
-            lines.append(
-                f"- `{item.get('domain', 'unknown')}` (`{item.get('stage', 'unknown')}`): "
-                f"`{item.get('error', 'unknown error')}`"
-            )
-        lines.append("")
-
-    if uploaded_assets:
-        lines.extend(["### Staged Uploads (`boundaries-cache-staging`)", ""])
-        for name in uploaded_assets:
-            lines.append(f"- `{name}`")
-        lines.append("")
+        lines.extend(["### Failures", "", *_format_failure_lines(failures), ""])
 
     if promoted_assets is not None or skipped_assets is not None:
         lines.extend(
@@ -540,6 +567,7 @@ def compute_next_calver(existing_tags: list[str], now: datetime | None = None) -
 
 def list_release_tags(repo: str = DEFAULT_REPO) -> list[str]:
     """List existing GitHub Release tag names via gh CLI."""
+    # shortcut: caps release tag lookup at 100 most recent releases; paginate via gh api if >100 releases exist in history
     res = subprocess.run(
         ["gh", "release", "list", "--repo", repo, "--limit", "100", "--json", "tagName"],
         check=True,
@@ -718,7 +746,16 @@ def main(argv: list[str] | None = None) -> int:
     alert_p.add_argument("--stage", required=True)
     alert_p.add_argument("--error-file", type=Path, default=None)
     alert_p.add_argument("--error", default="")
+    alert_p.add_argument("--diff-file", type=Path, default=None)
     alert_p.add_argument("--run-url", default="")
+
+    check_diff_p = sub.add_parser(
+        "has-data-diff", help="Exit 0 if snapshot or boundary SHA-256 hashes changed, else 1."
+    )
+    check_diff_p.add_argument("--old-manifest", type=Path, required=True)
+    check_diff_p.add_argument("--new-manifest", type=Path, required=True)
+    check_diff_p.add_argument("--old-snapshots", type=Path, required=True)
+    check_diff_p.add_argument("--new-snapshots", type=Path, required=True)
 
     cal_p = sub.add_parser("next-calver", help="Compute next bare CalVer YYYY.0M.MICRO tag.")
     cal_p.add_argument("--repo", default=DEFAULT_REPO)
@@ -791,12 +828,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "alert":
         err_text = args.error_file.read_text() if args.error_file else args.error
+        diff_text = args.diff_file.read_text() if args.diff_file and args.diff_file.exists() else ""
         body = render_alert_body(
             alert_key=args.alert_key,
             title=args.title,
             domain=args.domain,
             stage=args.stage,
             error=err_text or "No error detail captured.",
+            diff_text=diff_text,
             run_url=args.run_url,
             repo=args.repo,
         )
@@ -808,6 +847,15 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(url, flush=True)
         return 0
+
+    if args.command == "has-data-diff":
+        changed = has_meaningful_data_diff(
+            json.loads(args.old_manifest.read_text()),
+            json.loads(args.new_manifest.read_text()),
+            json.loads(args.old_snapshots.read_text()),
+            json.loads(args.new_snapshots.read_text()),
+        )
+        return 0 if changed else 1
 
     if args.command == "next-calver":
         tag = compute_next_calver(list_release_tags(args.repo))
