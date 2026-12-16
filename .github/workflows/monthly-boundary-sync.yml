@@ -60,7 +60,7 @@ jobs:
             --resolutions 100km 50km 20km 10km | tee /tmp/bench.md
           echo "::endgroup::"
 
-          uv run ci_sync.py step-summary \
+          uv run python ci_sync.py step-summary \
             --mode benchmark \
             --status benchmark_done \
             --extra-md-file /tmp/bench.md \
@@ -97,7 +97,7 @@ jobs:
           fi
 
           echo "::group::Probe upstream UK agencies"
-          uv run check_upstream.py $FORCE_FLAG --json-out /tmp/sync/probe.json
+          uv run python check_upstream.py $FORCE_FLAG --json-out /tmp/sync/probe.json
           echo "::endgroup::"
 
           uv run python - <<'PY'
@@ -118,7 +118,7 @@ jobs:
               failures.append({"domain": target, "stage": "probe", "error": err})
               res = subprocess.run(
                   [
-                      "uv", "run", "ci_sync.py", "alert",
+                      "uv", "run", "python", "ci_sync.py", "alert",
                       "--repo", repo,
                       "--alert-key", f"probe:{target}",
                       "--title", f"[pipeline-alert] Upstream probe failed for {target}",
@@ -173,7 +173,7 @@ jobs:
             if [ "$FB_RC" -eq 0 ]; then
               BOUNDARIES_OK="true"
             else
-              ALERT_URL=$(uv run ci_sync.py alert \
+              ALERT_URL=$(uv run python ci_sync.py alert \
                 --repo "$REPO" \
                 --alert-key "stage:fetch_boundaries" \
                 --title "[pipeline-alert] Core 12NM boundary fetch failed" \
@@ -264,7 +264,7 @@ jobs:
                   failures.append({"domain": dom, "stage": stage, "error": err})
                   res = subprocess.run(
                       [
-                          "uv", "run", "ci_sync.py", "alert",
+                          "uv", "run", "python", "ci_sync.py", "alert",
                           "--repo", repo,
                           "--alert-key", f"domain:{dom}",
                           "--title", f"[pipeline-alert] Enrichment sync failed for {dom}",
@@ -331,7 +331,7 @@ jobs:
               )
           )
           PY
-            ALERT_URL=$(uv run ci_sync.py alert \
+            ALERT_URL=$(uv run python ci_sync.py alert \
               --repo "$REPO" \
               --alert-key "stage:verify_pipeline" \
               --title "[pipeline-alert] Pipeline verification failed during monthly sync" \
@@ -364,7 +364,7 @@ jobs:
             echo "STATUS=no_diff" >> /tmp/sync/state.env
             exit 0
           fi
-          if ! uv run ci_sync.py has-data-diff \
+          if ! uv run python ci_sync.py has-data-diff \
             --old-manifest /tmp/baseline/manifest.json \
             --new-manifest manifest.json \
             --old-snapshots /tmp/baseline/enrichment_snapshots.json \
@@ -382,7 +382,7 @@ jobs:
           git push --force-with-lease origin "HEAD:${BRANCH}"
           echo "::endgroup::"
 
-          uv run ci_sync.py diff-summary \
+          uv run python ci_sync.py diff-summary \
             --old-manifest /tmp/baseline/manifest.json \
             --new-manifest manifest.json \
             --old-snapshots /tmp/baseline/enrichment_snapshots.json \
@@ -444,4 +444,4 @@ jobs:
           [ -n "$VERIFY_STATUS" ] && ARGS+=(--verify-status "$VERIFY_STATUS")
           [ -n "$PR_URL" ] && ARGS+=(--pr-url "$PR_URL")
           # shellcheck disable=SC2086
-          uv run ci_sync.py step-summary "${ARGS[@]}" $ALERT_ARGS
+          uv run python ci_sync.py step-summary "${ARGS[@]}" $ALERT_ARGS
