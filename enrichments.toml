@@ -90,3 +90,16 @@ source = "https://maps.gov.scot/server/rest/services/ScotGov/ProtectedSites/MapS
 code_column = "nsacode"
 name_column = "nsaname"
 code_prefix = "SNSA-"
+
+[[enrichments]]
+domain = "vice_county"
+name = "Watsonian Vice-Counties (BRC / NBN MLWM)"
+source_type = "shapefile"
+source = "https://raw.githubusercontent.com/BiologicalRecordsCentre/vice-counties/7f5da04052ea5179e8b24bec896eebe7dd368db3/MLWM/County_Coastal_Terrestrial_region.shp"
+raw_parquet = "data/raw/vice_county.parquet"
+cache_parquet = "data/cache/enrichments/vice_county_subdivided.parquet"
+code_column = "VCNUMBER"
+name_column = "VCNAME"
+where = "VCNUMBER <> 71"
+licence = "GPL-3.0"
+attribution = "Watsonian Vice-County boundaries maintained by the Biological Records Centre (BRC) from NBN shapefiles (GPL-3.0)."

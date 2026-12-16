@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-15T20:27:38.198922+00:00",
+  "updated_at": "2026-12-16T01:35:08.663643+00:00",
   "domains": {
     "country": {
       "name": "GB Countries (Onshore \u2014 OS Boundary-Line)",
@@ -186,6 +186,34 @@
         "path": "data/cache/enrichments/itl1_subdivided.parquet",
         "size_bytes": 29254093,
         "sha256": "0d11d9e49cdf9e563eb5c2e8004ab96e01a3a60cc5bc5490860778dd5fd39f3d"
+      }
+    },
+    "vice_county": {
+      "name": "Watsonian Vice-Counties (BRC / NBN MLWM)",
+      "source_type": "shapefile",
+      "fetched_at": "2026-12-16T01:35:08.382199+00:00",
+      "sources": [
+        {
+          "source": "https://raw.githubusercontent.com/BiologicalRecordsCentre/vice-counties/7f5da04052ea5179e8b24bec896eebe7dd368db3/MLWM/County_Coastal_Terrestrial_region.shp",
+          "where": "VCNUMBER <> 71"
+        }
+      ],
+      "licence": "GPL-3.0",
+      "attribution": "Watsonian Vice-County boundaries maintained by the Biological Records Centre (BRC) from NBN shapefiles (GPL-3.0).",
+      "entity_count": 111,
+      "fragments": 37089,
+      "max_vertices": 256,
+      "intact": {
+        "filename": "vice_county.parquet",
+        "path": "data/cache/enrichments/vice_county.parquet",
+        "size_bytes": 48525097,
+        "sha256": "e87402c45c98e639923cc565c5d7d906b95d188769192226dfc876ee0763424e"
+      },
+      "subdivided": {
+        "filename": "vice_county_subdivided.parquet",
+        "path": "data/cache/enrichments/vice_county_subdivided.parquet",
+        "size_bytes": 43706158,
+        "sha256": "6370f992dfcae4a9617c356fd12a461abd84aabb7dd2c6701451cc4e0e0fd955"
       }
     }
   }

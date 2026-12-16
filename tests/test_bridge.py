@@ -34,6 +34,7 @@ def test_real_enrichments_toml_is_valid():
         "westminster_const",
         "national_park",
         "national_landscape",
+        "vice_county",
     } <= {e.domain for e in entries}
 
 
@@ -165,8 +166,8 @@ code_prefix = "WNL-"
 [[enrichments]]
 domain = "bad"
 name = "Bad"
-source_type = "shapefile"
-source = "a.shp"
+source_type = "wfs"
+source = "https://example.com/wfs"
 raw_parquet = "a.parquet"
 cache_parquet = "c.parquet"
 code_column = "code"

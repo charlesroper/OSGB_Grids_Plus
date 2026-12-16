@@ -45,7 +45,7 @@ Administrative enrichment endpoints are registered in `enrichments.toml`.
 | Wales 0–12NM Inshore | Welsh National Marine Plan FeatureServer (`name = 'Inshore Region'`, `outSR=27700`): `https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/Welsh_National_Marine_Plan_Areas/FeatureServer/0/query` | OGL v3.0 |
 | Scotland 0–12NM Inshore | Marine Scotland `S41` FeatureServer (**requires 2-step ObjectID chunking**, single request stalls): `https://services5.arcgis.com/lxSAUdLBzqpQJnUP/arcgis/rest/services/Scottish_Marine_Regions/FeatureServer/1/query` | OGL v3.0 |
 | `itl1` (ONS Statistical Layers) | Direct `services1.arcgis.com` FeatureServer via 2-step ObjectID chunker (`returnIdsOnly=true`, then `objectIds=...&outSR=27700&f=geojson`) | OGL v3.0 |
-| `vice_county` (Watsonian Vice-Counties) | Static BRC / NBN GitHub mirrors (fixed 112 polygons) | OGL v3.0 |
+| `vice_county` (111 GB Watsonian Vice-Counties) | BRC / NBN GitHub mirror (`BiologicalRecordsCentre/vice-counties` commit `7f5da04052`, `MLWM/County_Coastal_Terrestrial_region.shp`, `VCNUMBER <> 71` omitting Isle of Man) | GPL-3.0 |
 | `national_park` (15 GB National Parks) | ONS Open Geography Portal FeatureServer (`National_Parks_December_2022_Boundaries_GB_BFC_V4/FeatureServer/0/query`, `NPARK22CD`/`NPARK22NM`, `outSR=27700`) | OGL v3.0 |
 | `national_landscape` (34 England + 4 Wales-only AONBs + 40 Scottish NSAs) | Composite `[[enrichments.sources]]`: Natural England `Areas_of_Outstanding_Natural_Beauty_England/FeatureServer/0` (`ENL-`), NRW `Area_of_Outstanding_Natural_Beauty/FeatureServer/0` filtered `AONB_NAME NOT LIKE 'WYE VALLEY%'` (`WNL-`), Scottish Government `ScotGov/ProtectedSites/MapServer/3` (`SNSA-`) | OGL v3.0 |
 
@@ -66,7 +66,7 @@ Boundary ingestion is decoupled from the **Administrative Bridge** build per [AD
    ```
    - Builds dual `EPSG:27700` GeoParquets per **Domain** inside temporary staging (`<domain>.parquet` intact + `<domain>_subdivided.parquet` `<= 256` vertices/fragment), repairs invalid MultiPolygons via `ST_MakeValid` *before* `ST_Dump`, checks `EPSG:27700` CRS and BNG bounds, and atomically replaces snapshots and `enrichment_snapshots.json` only after validation passes.
    - A failing upstream agency never overwrites prior snapshots or index entries (`0`-exit only when every requested **Domain** succeeds; partial failures exit `1` and emit `FAILURE_SUMMARY_JSON`).
-   - Assets `<= 50 MB` upload via `gh release upload boundaries-cache ... --clobber`; assets `> 50 MB` delete any existing asset ID and stream via `curl --http1.1 -fsSL` with Bearer tokens redacted from error messages.
+   - Assets `<= 25 MiB` upload via `gh release upload boundaries-cache ... --clobber`; assets `> 25 MiB` delete any existing asset ID and stream via `curl --http1.1 -fsSL` with Bearer tokens redacted from error messages.
 2. **Build the offline bridge (`build_bridge.py`):**
    ```bash
    # Hydrate any missing subdivided Boundary Snapshots from boundaries-cache, verify SHA-256, and join
@@ -81,7 +81,7 @@ Boundary ingestion is decoupled from the **Administrative Bridge** build per [AD
    ```bash
    uv run verify_pipeline.py
    ```
-   - Validates `EPSG:27700` CRS, `<= 256` vertices/fragment, and SHA-256 parity between on-disk **Boundary Snapshots** and `enrichment_snapshots.json` across all 6 configured **Domains**, plus all 7 core grid layers, GeoPackage row parity, bridge schema/FK/offshore invariants, and `manifest.json` output & index hashes.
+   - Validates `EPSG:27700` CRS, `<= 256` vertices/fragment, and SHA-256 parity between on-disk **Boundary Snapshots** and `enrichment_snapshots.json` across all 7 configured **Domains**, plus all 7 core grid layers, GeoPackage row parity, bridge schema/FK/offshore invariants, and `manifest.json` output & index hashes.
 
 ## UK Open-Data Endpoint Discovery Recipe
 

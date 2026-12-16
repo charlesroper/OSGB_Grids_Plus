@@ -456,6 +456,12 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
             "entity_code = 'WNL-2456'",
             [("SO50", "ENL-37"), ("SS48", "WNL-2455"), ("HU34", "SNSA-1")],
         ),
+        (
+            "vice_county",
+            111,
+            "entity_code = '71'",
+            [("TQ38", "21"), ("TQ38", "17"), ("SH65", "49"), ("NT27", "83")],
+        ),
     ]
     for domain_name, expected_count, excluded_sql, spot_checks in domain_invariants:
         stats = _one(

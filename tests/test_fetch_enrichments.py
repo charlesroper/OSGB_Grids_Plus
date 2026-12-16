@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import math
 import subprocess
@@ -47,9 +48,13 @@ def test_real_enrichments_toml_passes_strict_validation():
         "westminster_const",
         "national_park",
         "national_landscape",
+        "vice_county",
     ]
     for entry in entries:
-        assert entry.attribution == fetch_enrichments.DEFAULT_OGL_ATTRIBUTION
+        if entry.licence == "OGL v3.0":
+            assert entry.attribution == fetch_enrichments.DEFAULT_OGL_ATTRIBUTION
+        else:
+            assert entry.attribution
         assert entry.intact_parquet == entry.cache_parquet.parent / f"{entry.domain}.parquet"
 
 
@@ -74,6 +79,40 @@ attribution = "Contains Ordnance Survey data (c) Crown copyright."
     assert len(entries) == 1
     assert entries[0].attribution == "Contains Ordnance Survey data (c) Crown copyright."
     assert entries[0].intact_parquet == Path("data/cache/enrichments/custom.parquet")
+
+
+def test_load_enrichments_parses_shapefile_entry(tmp_path: Path):
+    toml_path = tmp_path / "enrichments.toml"
+    toml_path.write_text(
+        """
+[[enrichments]]
+domain = "vice_county"
+name = "Watsonian Vice-Counties (BRC / NBN MLWM)"
+source_type = "shapefile"
+source = "https://raw.githubusercontent.com/BiologicalRecordsCentre/vice-counties/7f5da04052ea5179e8b24bec896eebe7dd368db3/MLWM/County_Coastal_Terrestrial_region.shp"
+raw_parquet = "data/raw/vice_county.parquet"
+cache_parquet = "data/cache/enrichments/vice_county_subdivided.parquet"
+code_column = "VCNUMBER"
+name_column = "VCNAME"
+where = "VCNUMBER <> 71"
+licence = "GPL-3.0"
+attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
+""".strip()
+        + "\n"
+    )
+    entries = fetch_enrichments.load_enrichments(toml_path)
+    assert len(entries) == 1
+    vc = entries[0]
+    assert vc.domain == "vice_county"
+    assert vc.source_type == "shapefile"
+    assert vc.source.endswith(".shp")
+    assert vc.raw_parquet == Path("data/raw/vice_county.parquet")
+    assert vc.cache_parquet == Path("data/cache/enrichments/vice_county_subdivided.parquet")
+    assert vc.code_column == "VCNUMBER"
+    assert vc.name_column == "VCNAME"
+    assert vc.where == "VCNUMBER <> 71"
+    assert vc.licence == "GPL-3.0"
+    assert vc.attribution == "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
 
 
 @pytest.mark.parametrize(
@@ -157,6 +196,48 @@ name_column = "NAME"
 licence = "OGL v3.0"
 """,
             "sources\\[0\\] has unsupported keys: \\['licence'\\]",
+        ),
+        (
+            """
+[[enrichments]]
+domain = "bad_shp_key"
+name = "Shapefile With Layer"
+source_type = "shapefile"
+source = "https://example.com/layer.shp"
+layer = "should_not_exist"
+raw_parquet = "a.parquet"
+cache_parquet = "c.parquet"
+code_column = "code"
+name_column = "name"
+""",
+            "unsupported keys: \\['layer'\\]",
+        ),
+        (
+            """
+[[enrichments]]
+domain = "bad_shp_ext"
+name = "Shapefile Without .shp"
+source_type = "shapefile"
+source = "https://example.com/layer.geojson"
+raw_parquet = "a.parquet"
+cache_parquet = "c.parquet"
+code_column = "code"
+name_column = "name"
+""",
+            "source_type='shapefile' requires a \\.shp path or URL",
+        ),
+        (
+            """
+[[enrichments]]
+domain = "bad_shp_raw"
+name = "Shapefile Without raw_parquet"
+source_type = "shapefile"
+source = "https://example.com/layer.shp"
+cache_parquet = "c.parquet"
+code_column = "code"
+name_column = "name"
+""",
+            "source_type='shapefile' requires 'raw_parquet'",
         ),
     ],
 )
@@ -319,10 +400,10 @@ licence = "OGL v3.0"
 
 class _FakeResponse:
     def __init__(self, payload: bytes):
-        self._payload = payload
+        self._buf = io.BytesIO(payload)
 
-    def read(self) -> bytes:
-        return self._payload
+    def read(self, size: int = -1) -> bytes:
+        return self._buf.read(size)
 
     def __enter__(self) -> _FakeResponse:
         return self
@@ -474,6 +555,81 @@ code_prefix = "SNSA-"
     _assert_epsg_27700_crs(con, snapshots_dir / "itl1_subdivided.parquet")
     _assert_epsg_27700_crs(con, snapshots_dir / "national_landscape.parquet")
     _assert_epsg_27700_crs(con, snapshots_dir / "national_landscape_subdivided.parquet")
+
+
+def test_ingest_remote_shapefile_downloads_sidecars_and_filters_where(
+    con, tmp_path: Path, monkeypatch
+):
+    src_pq = tmp_path / "vc_src.parquet"
+    shp_dir = tmp_path / "remote_shp"
+    shp_dir.mkdir()
+    shp_path = shp_dir / "County_Coastal_Terrestrial_region.shp"
+    con.execute(f"""
+        COPY (
+            SELECT 21 AS VCNUMBER, 'Middlesex' AS VCNAME,
+                   ST_SetCRS(ST_MakeEnvelope(520000, 180000, 535000, 195000), 'EPSG:27700') AS geometry
+            UNION ALL
+            SELECT 71 AS VCNUMBER, 'Isle of Man' AS VCNAME,
+                   ST_SetCRS(ST_MakeEnvelope(220000, 470000, 240000, 490000), 'EPSG:27700') AS geometry
+        ) TO '{src_pq}' (FORMAT PARQUET)
+    """)
+    terrio.convert(str(src_pq), str(shp_path))
+
+    base_url = "https://raw.githubusercontent.com/BiologicalRecordsCentre/vice-counties/deadbeef/MLWM/County_Coastal_Terrestrial_region"
+    sidecars = {
+        f"{base_url}{ext}": shp_path.with_suffix(ext).read_bytes()
+        for ext in (".shp", ".shx", ".dbf", ".prj")
+    }
+    fetched_urls: list[str] = []
+
+    def fake_urlopen(url: str, timeout: int = 30) -> _FakeResponse:
+        fetched_urls.append(url)
+        if url in sidecars:
+            return _FakeResponse(sidecars[url])
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    monkeypatch.setattr(fetch_enrichments.urllib.request, "urlopen", fake_urlopen)
+
+    snapshots_dir = tmp_path / "snapshots"
+    index_path = tmp_path / "enrichment_snapshots.json"
+    toml_path = tmp_path / "enrichments.toml"
+    toml_path.write_text(
+        f"""
+[[enrichments]]
+domain = "vice_county"
+name = "Watsonian Vice-Counties (BRC / NBN MLWM)"
+source_type = "shapefile"
+source = "{base_url}.shp"
+raw_parquet = "{tmp_path / "raw_vc.parquet"}"
+cache_parquet = "{snapshots_dir / "vice_county_subdivided.parquet"}"
+code_column = "VCNUMBER"
+name_column = "VCNAME"
+where = "VCNUMBER <> 71"
+licence = "GPL-3.0"
+attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
+""".strip()
+        + "\n"
+    )
+
+    enrichments = fetch_enrichments.load_enrichments(toml_path)
+    index = fetch_enrichments.ingest_enrichments(enrichments, snapshots_index_path=index_path)
+
+    assert fetched_urls == [f"{base_url}{ext}" for ext in (".shp", ".shx", ".dbf", ".prj")]
+    intact_pq = snapshots_dir / "vice_county.parquet"
+    sub_pq = snapshots_dir / "vice_county_subdivided.parquet"
+    _assert_epsg_27700_crs(con, intact_pq)
+    _assert_epsg_27700_crs(con, sub_pq)
+
+    rows = con.execute(
+        f"SELECT entity_code, entity_name FROM read_parquet('{intact_pq}') ORDER BY entity_code"
+    ).fetchall()
+    assert rows == [("21", "Middlesex")]
+
+    vc_meta = index["domains"]["vice_county"]
+    assert vc_meta["entity_count"] == 1
+    assert vc_meta["licence"] == "GPL-3.0"
+    assert vc_meta["attribution"] == "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
+    assert vc_meta["sources"] == [{"source": f"{base_url}.shp", "where": "VCNUMBER <> 71"}]
 
 
 def test_ingest_repairs_invalid_multipolygon_enclave_before_dump(con, tmp_path: Path):

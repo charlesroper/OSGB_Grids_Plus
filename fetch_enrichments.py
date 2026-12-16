@@ -37,9 +37,10 @@ DEFAULT_OGL_ATTRIBUTION = (
 )
 RELEASE_TAG = "boundaries-cache"
 DEFAULT_REPO = "charlesroper/OSGB_Grids_Plus"
-LARGE_ASSET_THRESHOLD_BYTES = 50 * 1024 * 1024
+LARGE_ASSET_THRESHOLD_BYTES = 25 * 1024 * 1024
+SHAPEFILE_SIDECAR_EXTS = (".shp", ".shx", ".dbf", ".prj")
 
-VALID_SOURCE_TYPES = frozenset({"gpkg", "parquet", "featureserver", "composite"})
+VALID_SOURCE_TYPES = frozenset({"gpkg", "parquet", "featureserver", "composite", "shapefile"})
 BASE_REQUIRED_FIELDS = ("domain", "name", "source_type", "cache_parquet")
 SOURCE_REQUIRED_FIELDS = ("source", "code_column", "name_column")
 
@@ -50,6 +51,8 @@ ALLOWED_KEYS_BY_SOURCE_TYPE: dict[str, frozenset[str]] = {
     "gpkg": BASE_ALLOWED_KEYS
     | {"source", "raw_parquet", "code_column", "name_column", "layer", "layers", "where"},
     "featureserver": BASE_ALLOWED_KEYS
+    | {"source", "raw_parquet", "code_column", "name_column", "where"},
+    "shapefile": BASE_ALLOWED_KEYS
     | {"source", "raw_parquet", "code_column", "name_column", "where"},
     "parquet": BASE_ALLOWED_KEYS | {"source", "code_column", "name_column", "where"},
     "composite": BASE_ALLOWED_KEYS | {"raw_parquet", "sources"},
@@ -132,7 +135,9 @@ def load_enrichments(path: Path) -> list[Enrichment]:
                 raise ValueError(
                     f"{path}: enrichment[{idx}] missing required fields: {missing_single}"
                 )
-        if source_type in ("gpkg", "featureserver", "composite") and not item.get("raw_parquet"):
+        if source_type in ("gpkg", "featureserver", "composite", "shapefile") and not item.get(
+            "raw_parquet"
+        ):
             raise ValueError(
                 f"{path}: enrichment[{idx}] source_type={source_type!r} requires 'raw_parquet'"
             )
@@ -148,6 +153,11 @@ def load_enrichments(path: Path) -> list[Enrichment]:
                     f"{path}: enrichment[{idx}] source_type='gpkg' requires exactly one of 'layer' or 'layers'"
                 )
             layers = tuple(raw_layers) if has_layers else ()
+        elif source_type == "shapefile":
+            if not str(item["source"]).lower().endswith(".shp"):
+                raise ValueError(
+                    f"{path}: enrichment[{idx}] source_type='shapefile' requires a .shp path or URL"
+                )
         elif source_type == "featureserver":
             if not str(item["source"]).startswith(("http://", "https://")):
                 raise ValueError(
@@ -394,6 +404,37 @@ def ensure_raw_parquet(
                         _convert_gpkg_layer(src_path, layer, layer_pq)
                         layer_pqs.append(layer_pq)
                     _union_parquets(layer_pqs, enrichment.raw_parquet, con=con)
+        return enrichment.raw_parquet
+
+    if enrichment.source_type == "shapefile":
+        if force or not enrichment.raw_parquet.exists():
+            enrichment.raw_parquet.parent.mkdir(parents=True, exist_ok=True)
+            tmp_raw = enrichment.raw_parquet.with_suffix(".tmp.parquet")
+            try:
+                with contextlib.ExitStack() as stack:
+                    if enrichment.source.startswith(("http://", "https://")):
+                        tmpdir = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+                        base_url = enrichment.source[:-4]
+                        local_shp = tmpdir / f"{enrichment.domain}.shp"
+                        for ext in SHAPEFILE_SIDECAR_EXTS:
+                            sidecar_url = f"{base_url}{ext}"
+                            sidecar_path = local_shp.with_suffix(ext)
+                            print(f"  Downloading {sidecar_url}...", flush=True)
+                            with (
+                                urllib.request.urlopen(sidecar_url, timeout=120) as resp,
+                                sidecar_path.open("wb") as dst,
+                            ):
+                                while chunk := resp.read(1 << 20):
+                                    dst.write(chunk)
+                    else:
+                        local_shp = Path(enrichment.source)
+                        if not local_shp.exists():
+                            raise FileNotFoundError(f"Missing source Shapefile: {local_shp}")
+                    terrio.convert(str(local_shp), str(tmp_raw), a_srs="EPSG:27700")
+                tmp_raw.replace(enrichment.raw_parquet)
+            except Exception:
+                tmp_raw.unlink(missing_ok=True)
+                raise
         return enrichment.raw_parquet
 
     if enrichment.source_type == "composite":

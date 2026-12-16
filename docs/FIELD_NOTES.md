@@ -292,3 +292,44 @@ All 6 registered OGL v3.0 **Domains** verified on DuckDB `2.0.1` and Terrio `0.1
 1. **HTTP/1.1 Replacement for `> 50 MB` GitHub Release Assets:** `westminster_const.parquet` (`65.6 MB`) and `westminster_const_subdivided.parquet` (`59.4 MB`) exceed `gh release upload` HTTP/2 reliability thresholds, and `uploads.github.com` rejects duplicate asset filenames with HTTP 422. Fetching asset IDs and issuing `gh api -X DELETE` before streaming via `curl --http1.1 -fsSL` handles idempotent asset replacement reliably, while sanitising any Bearer token from `CalledProcessError` output.
 2. **Transient Upstream Failure Preservation:** During live `boundaries-cache` upload runs, intermittent DNS timeouts occurred on 2 of 6 uploads (`county_unitary`, `itl1`); staging snapshots locally and updating `enrichment_snapshots.json` per verified **Domain** preserved the 4 succeeded domains and allowed targeted `--domain county_unitary --domain itl1 --publish` recovery with zero corrupted state.
 3. **Fail-Fast Validation Before Replacing Caches:** Validating `snapshot_index` hashes before joining *and* asserting `MAX(coverage_pct) <= 100.0001` / `MIN(intersection_area_m2) >= 1.0` before atomically replacing `data/cache/bridge/<domain>.parquet` ensures neither tampered release assets nor invalid overlapping polygons can overwrite last-known-good build caches.
+
+---
+
+## Issue #5 — Enrichment: Watsonian Vice-Counties
+
+### 1. Engineering Problem
+
+Ecological and biological recording schemes across Great Britain aggregate species observations by Watsonian Vice-Counties rather than modern administrative authorities. Adding `vice_county` to `bng_admin_bridge` requires ingesting a static GitHub-hosted ESRI Shapefile bundle (`.shp`, `.shx`, `.dbf`, `.prj`) with `EPSG:27700` CRS integrity, excluding the non-GB Isle of Man (`VC71`), repairing coastline self-intersections, subdividing multi-hundred-thousand-vertex island archipelagos, and joining all 111 GB vice-counties across all seven BNG resolutions under strict `<= 100%` coverage invariants.
+
+### 2. Concept Primer
+
+- **Watsonian Vice-Counties (`vice_county`):** Fixed 1852 biological recording divisions (`VCNUMBER` `1`–`112`) maintained by the Biological Records Centre (BRC) from NBN shapefiles under `GPL-3.0`. Selecting the Mean Low Water Mark (`MLWM`) layer aligns the **Domain** with Great Britain's **Onshore Extent** (matching `country`, `county_unitary`, `itl1`, and `westminster_const`), and filtering `VCNUMBER <> 71` excludes Isle of Man to match the **Great Britain 12NM Extent** (`111` **Entities**).
+- **Remote Shapefile Sidecars (`source_type = "shapefile"`):** An ESRI Shapefile is a multi-file dataset whose geometry (`.shp`), spatial index (`.shx`), attribute table (`.dbf`), and CRS projection (`.prj`) live as sibling sidecar URLs. `fetch_enrichments.py` streams all four sidecars into an isolated temporary staging directory before converting to `EPSG:27700` GeoParquet via `terrio`.
+
+### 3. Implementation & Tradeoffs
+
+- **Immutable Commit Pinning & Attribution (`enrichments.toml`):** `vice_county` pins `BiologicalRecordsCentre/vice-counties` at commit `7f5da04052ea5179e8b24bec896eebe7dd368db3` (`MLWM/County_Coastal_Terrestrial_region.shp`) with `code_column = "VCNUMBER"`, `name_column = "VCNAME"`, `where = "VCNUMBER <> 71"`, `licence = "GPL-3.0"`, and explicit BRC/NBN attribution. Raw `VCNUMBER` strings (`"1"`..`"112"`, omitting `"71"`) serve as `entity_code`.
+- **Shapefile Ingestion Support (`fetch_enrichments.py`):** `VALID_SOURCE_TYPES` and `ALLOWED_KEYS_BY_SOURCE_TYPE` validate `source_type = "shapefile"` entries (requiring `raw_parquet` and a `.shp` path or URL), and `ensure_raw_parquet()` handles both local `.shp` files and remote `http(s)://` `.shp` URLs by downloading `SHAPEFILE_SIDECAR_EXTS` (`.shp`, `.shx`, `.dbf`, `.prj`) into a temporary directory and converting atomically via `terrio.convert(..., a_srs="EPSG:27700")`.
+- **HTTP/1.1 Release Threshold (`LARGE_ASSET_THRESHOLD_BYTES`):** Lowered the HTTP/1.1 `curl` upload threshold in `fetch_enrichments.py` from `50 MiB` to `25 MiB` so `30–50 MiB` GeoParquet snapshots stream over HTTP/1.1 instead of stalling on `gh release upload` HTTP/2 transfers.
+- **Verification Invariants (`verify_pipeline.py`):** Registered `vice_county` in `domain_invariants` verifying `111` distinct `entity_code` values, zero `entity_code = '71'`, and `10km` spot-checks in England (`TQ38` → `'21'` Middlesex and `'17'` Surrey), Wales (`SH65` → `'49'` Caernarvonshire), and Scotland (`NT27` → `'83'` Midlothian).
+
+### 4. Empirical Telemetry
+
+Measured on DuckDB `2.0.1` and Terrio `0.14.0` (incremental rebuild reusing cached `data/cache/bridge/` Parquets for the 6 existing **Domains**):
+
+| Metric | Measured Value |
+| --- | --- |
+| Raw shapefile (`data/raw/vice_county.parquet`) | `112` rows (`111` post-`where`), `3,540,840` vertices (`3` invalid geometries pre-repair) |
+| Intact snapshot (`vice_county.parquet`) | `111` entities, `48,525,097 B` (`46.28 MB`), `EPSG:27700` |
+| Subdivided snapshot (`vice_county_subdivided.parquet`) | `37,089` fragments, max `256` vertices, `43,706,158 B` (`41.68 MB`) |
+| `vice_county` 7-resolution join (`build_bridge.py`) | `36.61 s`, `346,955` bridge rows (`max coverage_pct <= 100.0001`) |
+| Full `build_bridge.py` rebuild + Terrio GPKG registration | `63.99 s` total (`23.81 s` Terrio `attributes` write) |
+| `dist/bng_admin_bridge.parquet` (all 7 **Domains**) | `1,811,561` rows, `9,923,301 B` (`9.46 MB`) |
+| `dist/osgb_grids.gpkg` | `238,489,600 B` (`227.44 MB`), all 7 grid layers + `bng_admin_bridge` |
+| `verify_pipeline.py` | Exited `0` — all 7 **Domains**, 7 grid layers, `144,918` offshore 1km tiles, and `manifest.json` SHA-256 hashes verified |
+
+### 5. Gotchas & Edge Cases
+
+1. **Invalid Geometries & Huge Archipelagos:** Three polygons in the raw BRC MLWM shapefile failed `ST_IsValid`, and Scottish island vice-counties (`Outer Hebrides` `371,706` vertices / `1,921` parts, `Shetland` `265,029` vertices / `2,458` parts, `Orkney` `164,515` vertices) are dense multi-part geometries. Running `ST_MakeValid` before `ST_Dump` and `ST_Subdivide(geom, 256)` kept peak fragment complexity at `256` vertices (`37,089` fragments) with zero `> 100%` overlap rows.
+2. **DBF Integer Column Type (`VCNUMBER`):** `terrio.convert` preserved `VCNUMBER` from the DBF schema as DuckDB `INTEGER` rather than `DOUBLE`, so `TRIM(CAST("VCNUMBER" AS VARCHAR))` cleanly produced `"1"`..`"112"` with no `.0` decimal suffix.
+3. **Sub-50 MiB HTTP/2 Upload Stalls:** `vice_county.parquet` (`46.28 MB` / `48.5 MB` decimal) fell just under the original `50 MiB` threshold and stalled indefinitely on `gh release upload` HTTP/2, requiring `LARGE_ASSET_THRESHOLD_BYTES` to be lowered to `25 MiB`.

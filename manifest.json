@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "built_at": "2026-12-16T00:01:58.990831+00:00",
+  "built_at": "2026-12-16T01:36:13.749815+00:00",
   "versions": {
     "duckdb": "2.0.1",
     "terrio": "0.14.0"
@@ -137,21 +137,21 @@
     },
     "osgb_grids_gpkg": {
       "path": "dist/osgb_grids.gpkg",
-      "size_bytes": 215277568,
-      "sha256": "346ebfdc9eb7fbdc19773a168c4a671eb39e2d43d0e787848d495e6d98f3e0c9"
+      "size_bytes": 238489600,
+      "sha256": "e1e6a31220b6968bd23cf21376ef58ab3f7be3ffda21fdffe988d8cb6d724ec8"
     },
     "bng_admin_bridge": {
       "path": "dist/bng_admin_bridge.parquet",
-      "rows": 1464606,
-      "size_bytes": 7765543,
-      "sha256": "2cff178db787674774f47b33d249f529574e20b5be252b95e6878d321f5f0e3c",
+      "rows": 1811561,
+      "size_bytes": 9923301,
+      "sha256": "b48eff91087255dbd7372a8dd2a5a2b3737e43ff52496376490a15e457fa2d41",
       "gpkg_registration_method": "terrio",
-      "gpkg_registration_seconds": 39.663
+      "gpkg_registration_seconds": 23.812
     }
   },
   "enrichments": {
     "registry": "enrichments.toml",
-    "registry_sha256": "0b0b83c4b94cdad6076e106a2239845a8ab173b465b221ca3c1f7fb44a7761c0",
+    "registry_sha256": "7c1f7eb58246e8f5874e3435f87559b84dfb1fcfaddf42b27ac963f97fa3882f",
     "domains": {
       "country": {
         "domain": "country",
@@ -162,7 +162,7 @@
         "hydrated": false,
         "hydrate_seconds": 0.0,
         "bridge_rows": 320845,
-        "join_seconds": 32.855
+        "join_seconds": 0.0
       },
       "county_unitary": {
         "domain": "county_unitary",
@@ -173,7 +173,7 @@
         "hydrated": false,
         "hydrate_seconds": 0.0,
         "bridge_rows": 349898,
-        "join_seconds": 50.317
+        "join_seconds": 0.0
       },
       "itl1": {
         "domain": "itl1",
@@ -184,7 +184,7 @@
         "hydrated": false,
         "hydrate_seconds": 0.0,
         "bridge_rows": 322016,
-        "join_seconds": 30.816
+        "join_seconds": 0.0
       },
       "westminster_const": {
         "domain": "westminster_const",
@@ -195,7 +195,7 @@
         "hydrated": false,
         "hydrate_seconds": 0.0,
         "bridge_rows": 380071,
-        "join_seconds": 69.44
+        "join_seconds": 0.0
       },
       "national_park": {
         "domain": "national_park",
@@ -206,7 +206,7 @@
         "hydrated": false,
         "hydrate_seconds": 0.0,
         "bridge_rows": 34989,
-        "join_seconds": 5.328
+        "join_seconds": 0.0
       },
       "national_landscape": {
         "domain": "national_landscape",
@@ -217,10 +217,21 @@
         "hydrated": false,
         "hydrate_seconds": 0.0,
         "bridge_rows": 56787,
-        "join_seconds": 17.829
+        "join_seconds": 0.0
+      },
+      "vice_county": {
+        "domain": "vice_county",
+        "cache_parquet": "data/cache/enrichments/vice_county_subdivided.parquet",
+        "cache_sha256": "6370f992dfcae4a9617c356fd12a461abd84aabb7dd2c6701451cc4e0e0fd955",
+        "fragments": 37089,
+        "max_vertices": 256,
+        "hydrated": false,
+        "hydrate_seconds": 0.0,
+        "bridge_rows": 346955,
+        "join_seconds": 36.61
       }
     },
     "snapshot_index": "enrichment_snapshots.json",
-    "snapshot_index_sha256": "edab9d0f45dd678c918e98ff8c122e3a7b532f872df52430949e18918b9f4d90"
+    "snapshot_index_sha256": "b9340eeb71786ce6fe56504b5063e69bf053450dd58aedbee0330ee0a54f39d7"
   }
 }
