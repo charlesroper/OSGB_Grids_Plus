@@ -6,7 +6,7 @@ Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial
 - **Domain vocabulary & canonical terms:** read `GLOSSARY.md`.
 - **Schemas, DuckDB 2 pragmas, CRS & spatial predicates:** read `docs/DATA_MODEL.md` (mechanical rules enforced by `tests/test_macros.py`).
 - **Architecture decisions (ADRs):** read `docs/adr/`.
-- **Spatial joins, subdivision, `curl` / large GitHub Release uploads, or UK upstream URLs:** read `docs/RUNBOOK.md`.
+- **DuckDB spatial gotchas, spatial joins, subdivision, SVG inspection, `curl` / GitHub Release uploads, or UK upstream URLs:** read `docs/RUNBOOK.md`.
 - **Code review standards (judgement calls):** read `CODING_STANDARDS.md`.
 - **Milestone engineering journal:** append telemetry-backed entries to `docs/FIELD_NOTES.md`.
 

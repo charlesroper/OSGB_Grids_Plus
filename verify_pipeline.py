@@ -126,6 +126,10 @@ def check_manifest_hashes() -> None:
     if not MANIFEST_PATH.exists():
         return
     manifest = json.loads(MANIFEST_PATH.read_text())
+    extent = manifest.get("extent", "gb_12nm")
+    assert extent == "gb_12nm", (
+        f"manifest.json extent={extent!r}; rebuild default GB 12NM extent before verify_pipeline.py"
+    )
     for name, entry in manifest.get("outputs", {}).items():
         _assert_sha256(Path(entry["path"]), entry["sha256"], f"manifest.json output {name}")
     if "enrichments" in manifest:

@@ -28,6 +28,7 @@ ignore = ["E501"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+filterwarnings = ["error::ResourceWarning"]
 
 [tool.ty.environment]
 extra-paths = ["."]

@@ -12,6 +12,8 @@ Operational gotchas, verified commands, and authoritative UK geospatial endpoint
    SQL evaluates every aggregate in `HAVING` before short-circuiting `OR` predicates, forcing DuckDB to re-union thousands of subdivided fragments per coarse tile. Use `SUM(CASE WHEN ST_Contains(b.geom, tile.geometry) THEN tile_area ELSE ST_Area(ST_Intersection(tile.geometry, b.geom)) END) >= 1.0`.
 4. **Local container memory ceiling (~2.6 GiB):**
    Never run unsubdivided GB coastline joins finer than `100km` locally (`50km`+ OOMs when replicating multi-million-vertex polygons across candidate tiles). Use `flush=True` on long-running CLI progress lines.
+5. **`ST_AsSVG` precision & `ST_ReducePrecision`:**
+   `ST_AsSVG(geom, relative, precision)` requires all 3 arguments and does **not** truncate IEEE-754 float tails after `ST_Scale`. Always call `ST_ReducePrecision` *before* `ST_Scale` when exporting compact SVGs.
 
 ## GeoPackage Non-Spatial `attributes` Tables
 
@@ -94,9 +96,9 @@ When onboarding a new UK ArcGIS FeatureServer/MapServer or WFS source to `enrich
 
 ## Visual SVG Inspection
 
-After regenerating `docs/assets/*.svg` via `uv run build_cartography.py`, rasterise to scratch PNGs with ImageMagick and inspect directly via `read_file` to catch renderer or label-overlap quirks:
+After regenerating `docs/assets/*.svg` via `uv run build_cartography.py`, rasterise to scratch PNGs with `sharp-img` (`libvips` + `librsvg`) and inspect directly via `read_file` to catch label overlaps or clipping (use `npx --yes sharp-cli` if `sharp-img` is not on `PATH`; avoid `magick` here because its internal `MSVG` renderer lacks `librsvg` and misparses CSS-only fills and `<g transform>`):
 
 ```bash
-magick docs/assets/gb_overview.svg /tmp/gb_overview.png
-magick docs/assets/coastal_hectad_inset.svg /tmp/coastal_hectad_inset.png
+sharp-img docs/assets/gb_overview.svg /tmp/gb_overview.png --lossless
+sharp-img docs/assets/coastal_hectad_inset.svg /tmp/coastal_hectad_inset.png --lossless
 ```
