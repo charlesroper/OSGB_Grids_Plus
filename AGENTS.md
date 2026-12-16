@@ -17,7 +17,7 @@ Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial
 - During TDD iterations, target individual tests with `uv run pytest -k <test>` (stays under 10s); run `uv run pytest` in full before completing a change.
 
 ## Issue Completion Gate
-Every issue requires gate 1; epic completion or changes to `dist/` outputs, `build_grids.py`, `build_bridge.py`, or `verify_pipeline.py` require all four gates:
+Every issue requires gate 1 (and all `- [ ]` tasks checked off on the GitHub issue before closing); epic completion or changes to `dist/` outputs, `build_grids.py`, `build_bridge.py`, or `verify_pipeline.py` require all four gates:
 1. `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check`, and `uv run pytest` pass.
 2. `uv run verify_pipeline.py` exits 0 with all parity, CRS, schema, and invariant checks green.
 3. `manifest.json` reflects the exact inputs, outputs, versions, and SHA-256 hashes.

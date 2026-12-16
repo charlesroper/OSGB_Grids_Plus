@@ -1,0 +1,39 @@
+name: Issue Task Gate
+
+on:
+  issues:
+    types: [closed]
+
+permissions:
+  issues: write
+
+jobs:
+  check-tasks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reopen if unchecked tasks remain
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          body = os.environ.get("ISSUE_BODY", "")
+          unchecked = re.findall(r"^\s*-\s*\[\s\]\s*(.+)$", body, re.M)
+          if not unchecked:
+              sys.exit(0)
+
+          num = os.environ["ISSUE_NUMBER"]
+          items = "\n".join(f"- [ ] {item}" for item in unchecked)
+          comment = (
+              f"Reopening #{num}: issues cannot be closed with unchecked tasks:\n\n{items}"
+          )
+          subprocess.run(["gh", "issue", "reopen", num], check=True)
+          subprocess.run(["gh", "issue", "comment", num, "--body", comment], check=True)
+          sys.exit(1)
+          PY
