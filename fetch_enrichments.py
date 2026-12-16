@@ -326,8 +326,15 @@ def _union_parquets(
         )
 
 
-def _convert_gpkg_layer(src_path: Path, layer: str, output_path: Path) -> None:
-    terrio.convert(str(src_path), str(output_path), layers=[layer])
+def _atomic_terrio_convert(src_path: Path, output_path: Path, **convert_kwargs: Any) -> None:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_raw = output_path.with_suffix(".tmp.parquet")
+    try:
+        terrio.convert(str(src_path), str(tmp_raw), **convert_kwargs)
+        tmp_raw.replace(output_path)
+    except Exception:
+        tmp_raw.unlink(missing_ok=True)
+        raise
 
 
 def _fetch_featureserver_chunks(
@@ -385,121 +392,110 @@ def ensure_raw_parquet(
             raise FileNotFoundError(f"Missing raw Parquet: {src_path}")
         return src_path
 
+    if not force and enrichment.raw_parquet.exists():
+        return enrichment.raw_parquet
+
     if enrichment.source_type == "gpkg":
-        if force or not enrichment.raw_parquet.exists():
-            src_path = Path(enrichment.source)
-            if not src_path.exists():
-                raise FileNotFoundError(f"Missing source GeoPackage: {src_path}")
-            enrichment.raw_parquet.parent.mkdir(parents=True, exist_ok=True)
-            layers = enrichment.gpkg_layers
-            if len(layers) == 1:
-                tmp_raw = enrichment.raw_parquet.with_suffix(".tmp.parquet")
-                _convert_gpkg_layer(src_path, layers[0], tmp_raw)
-                tmp_raw.replace(enrichment.raw_parquet)
-            else:
-                with tempfile.TemporaryDirectory() as tmpdir:
-                    layer_pqs: list[Path] = []
-                    for layer in layers:
-                        layer_pq = Path(tmpdir) / f"{layer}.parquet"
-                        _convert_gpkg_layer(src_path, layer, layer_pq)
-                        layer_pqs.append(layer_pq)
-                    _union_parquets(layer_pqs, enrichment.raw_parquet, con=con)
+        src_path = Path(enrichment.source)
+        if not src_path.exists():
+            raise FileNotFoundError(f"Missing source GeoPackage: {src_path}")
+        layers = enrichment.gpkg_layers
+        if len(layers) == 1:
+            _atomic_terrio_convert(src_path, enrichment.raw_parquet, layers=[layers[0]])
+        else:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                layer_pqs: list[Path] = []
+                for layer in layers:
+                    layer_pq = Path(tmpdir) / f"{layer}.parquet"
+                    terrio.convert(str(src_path), str(layer_pq), layers=[layer])
+                    layer_pqs.append(layer_pq)
+                _union_parquets(layer_pqs, enrichment.raw_parquet, con=con)
         return enrichment.raw_parquet
 
     if enrichment.source_type == "shapefile":
-        if force or not enrichment.raw_parquet.exists():
-            enrichment.raw_parquet.parent.mkdir(parents=True, exist_ok=True)
-            tmp_raw = enrichment.raw_parquet.with_suffix(".tmp.parquet")
-            try:
-                with contextlib.ExitStack() as stack:
-                    if enrichment.source.startswith(("http://", "https://")):
-                        tmpdir = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-                        base_url = enrichment.source[:-4]
-                        local_shp = tmpdir / f"{enrichment.domain}.shp"
-                        for ext in SHAPEFILE_SIDECAR_EXTS:
-                            sidecar_url = f"{base_url}{ext}"
-                            sidecar_path = local_shp.with_suffix(ext)
-                            print(f"  Downloading {sidecar_url}...", flush=True)
-                            with (
-                                urllib.request.urlopen(sidecar_url, timeout=120) as resp,
-                                sidecar_path.open("wb") as dst,
-                            ):
-                                while chunk := resp.read(1 << 20):
-                                    dst.write(chunk)
-                    else:
-                        local_shp = Path(enrichment.source)
-                        if not local_shp.exists():
-                            raise FileNotFoundError(f"Missing source Shapefile: {local_shp}")
-                    terrio.convert(str(local_shp), str(tmp_raw), a_srs="EPSG:27700")
-                tmp_raw.replace(enrichment.raw_parquet)
-            except Exception:
-                tmp_raw.unlink(missing_ok=True)
-                raise
+        with contextlib.ExitStack() as stack:
+            if enrichment.source.startswith(("http://", "https://")):
+                tmpdir = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+                base_url = enrichment.source[:-4]
+                local_shp = tmpdir / f"{enrichment.domain}.shp"
+                for ext in SHAPEFILE_SIDECAR_EXTS:
+                    sidecar_url = f"{base_url}{ext}"
+                    sidecar_path = local_shp.with_suffix(ext)
+                    print(f"  Downloading {sidecar_url}...", flush=True)
+                    with (
+                        urllib.request.urlopen(sidecar_url, timeout=120) as resp,
+                        sidecar_path.open("wb") as dst,
+                    ):
+                        while chunk := resp.read(1 << 20):
+                            dst.write(chunk)
+            else:
+                local_shp = Path(enrichment.source)
+                if not local_shp.exists():
+                    raise FileNotFoundError(f"Missing source Shapefile: {local_shp}")
+            _atomic_terrio_convert(local_shp, enrichment.raw_parquet, a_srs="EPSG:27700")
         return enrichment.raw_parquet
 
     if enrichment.source_type == "composite":
-        if force or not enrichment.raw_parquet.exists():
-            with tempfile.TemporaryDirectory() as tmpdir:
-                tmp_path = Path(tmpdir)
-                chunk_root = (
-                    tmp_path / "chunks"
-                    if force
-                    else enrichment.raw_parquet.parent / f"{enrichment.domain}_chunks"
-                )
-                norm_pqs: list[Path] = []
-                with contextlib.ExitStack() as stack:
-                    active_con = (
-                        con
-                        if con is not None
-                        else stack.enter_context(contextlib.closing(open_duckdb()))
-                    )
-                    for src_idx, sub in enumerate(enrichment.sources):
-                        chunk_pqs = _fetch_featureserver_chunks(
-                            f"{enrichment.domain}_src{src_idx}",
-                            sub.source,
-                            sub.code_column,
-                            sub.name_column,
-                            sub.where,
-                            chunk_root / f"src_{src_idx}",
-                            force=force,
-                        )
-                        paths_sql = ", ".join(f"'{p}'" for p in chunk_pqs)
-                        norm_pq = tmp_path / f"norm_{src_idx}.parquet"
-                        active_con.execute(
-                            f"""
-                            COPY (
-                                SELECT
-                                    ? || TRIM(CAST("{sub.code_column}" AS VARCHAR)) AS entity_code,
-                                    TRIM(CAST("{sub.name_column}" AS VARCHAR)) AS entity_name,
-                                    ST_SetCRS(geometry, 'EPSG:27700') AS geometry
-                                FROM read_parquet([{paths_sql}], union_by_name=true)
-                            )
-                            TO '{norm_pq}'
-                            (FORMAT PARQUET, COMPRESSION ZSTD)
-                            """,
-                            [sub.code_prefix],
-                        )
-                        norm_pqs.append(norm_pq)
-                    _union_parquets(norm_pqs, enrichment.raw_parquet, con=active_con)
-        return enrichment.raw_parquet
-
-    if force or not enrichment.raw_parquet.exists():
-        with contextlib.ExitStack() as stack:
-            chunk_dir = (
-                Path(stack.enter_context(tempfile.TemporaryDirectory())) / "chunks"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            chunk_root = (
+                tmp_path / "chunks"
                 if force
                 else enrichment.raw_parquet.parent / f"{enrichment.domain}_chunks"
             )
-            chunk_pqs = _fetch_featureserver_chunks(
-                enrichment.domain,
-                enrichment.source,
-                enrichment.code_column,
-                enrichment.name_column,
-                enrichment.where,
-                chunk_dir,
-                force=force,
-            )
-            _union_parquets(chunk_pqs, enrichment.raw_parquet, con=con)
+            norm_pqs: list[Path] = []
+            with contextlib.ExitStack() as stack:
+                active_con = (
+                    con
+                    if con is not None
+                    else stack.enter_context(contextlib.closing(open_duckdb()))
+                )
+                for src_idx, sub in enumerate(enrichment.sources):
+                    chunk_pqs = _fetch_featureserver_chunks(
+                        f"{enrichment.domain}_src{src_idx}",
+                        sub.source,
+                        sub.code_column,
+                        sub.name_column,
+                        sub.where,
+                        chunk_root / f"src_{src_idx}",
+                        force=force,
+                    )
+                    paths_sql = ", ".join(f"'{p}'" for p in chunk_pqs)
+                    norm_pq = tmp_path / f"norm_{src_idx}.parquet"
+                    active_con.execute(
+                        f"""
+                        COPY (
+                            SELECT
+                                ? || TRIM(CAST("{sub.code_column}" AS VARCHAR)) AS entity_code,
+                                TRIM(CAST("{sub.name_column}" AS VARCHAR)) AS entity_name,
+                                ST_SetCRS(geometry, 'EPSG:27700') AS geometry
+                            FROM read_parquet([{paths_sql}], union_by_name=true)
+                        )
+                        TO '{norm_pq}'
+                        (FORMAT PARQUET, COMPRESSION ZSTD)
+                        """,
+                        [sub.code_prefix],
+                    )
+                    norm_pqs.append(norm_pq)
+                _union_parquets(norm_pqs, enrichment.raw_parquet, con=active_con)
+        return enrichment.raw_parquet
+
+    with contextlib.ExitStack() as stack:
+        chunk_dir = (
+            Path(stack.enter_context(tempfile.TemporaryDirectory())) / "chunks"
+            if force
+            else enrichment.raw_parquet.parent / f"{enrichment.domain}_chunks"
+        )
+        chunk_pqs = _fetch_featureserver_chunks(
+            enrichment.domain,
+            enrichment.source,
+            enrichment.code_column,
+            enrichment.name_column,
+            enrichment.where,
+            chunk_dir,
+            force=force,
+        )
+        _union_parquets(chunk_pqs, enrichment.raw_parquet, con=con)
     return enrichment.raw_parquet
 
 
