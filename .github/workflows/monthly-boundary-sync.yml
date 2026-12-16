@@ -41,10 +41,10 @@ jobs:
           BASE_URL="https://github.com/${{ github.repository }}/releases/download/boundaries-cache"
           echo "::group::Hydrate boundary cache from boundaries-cache"
           mkdir -p data/cache data/cache/enrichments
-          curl -fsSL -o data/cache/gb_12nm_subdivided.parquet "${BASE_URL}/gb_12nm_subdivided.parquet"
-          curl -fsSL -o data/cache/boundary_sources.json "${BASE_URL}/boundary_sources.json"
-          curl -fsSL -o data/cache/enrichments/country.parquet "${BASE_URL}/country.parquet"
-          curl -fsSL -o data/cache/enrichments/country_subdivided.parquet "${BASE_URL}/country_subdivided.parquet"
+          curl -fsSL --retry 3 --retry-delay 5 -o data/cache/gb_12nm_subdivided.parquet "${BASE_URL}/gb_12nm_subdivided.parquet"
+          curl -fsSL --retry 3 --retry-delay 5 -o data/cache/boundary_sources.json "${BASE_URL}/boundary_sources.json"
+          curl -fsSL --retry 3 --retry-delay 5 -o data/cache/enrichments/country.parquet "${BASE_URL}/country.parquet"
+          curl -fsSL --retry 3 --retry-delay 5 -o data/cache/enrichments/country_subdivided.parquet "${BASE_URL}/country_subdivided.parquet"
           echo "::endgroup::"
 
           echo "::group::Build core BNG grid layers"
@@ -157,8 +157,8 @@ jobs:
 
           hydrate_boundaries_cache() {
             mkdir -p data/cache
-            curl -fsSL -o data/cache/gb_12nm_subdivided.parquet "${BASE_URL}/gb_12nm_subdivided.parquet"
-            curl -fsSL -o data/cache/boundary_sources.json "${BASE_URL}/boundary_sources.json"
+            curl -fsSL --retry 3 --retry-delay 5 -o data/cache/gb_12nm_subdivided.parquet "${BASE_URL}/gb_12nm_subdivided.parquet"
+            curl -fsSL --retry 3 --retry-delay 5 -o data/cache/boundary_sources.json "${BASE_URL}/boundary_sources.json"
           }
 
           if [ "${{ steps.probe.outputs.boundaries_changed }}" = "true" ]; then
@@ -301,7 +301,7 @@ jobs:
           uv run build_bridge.py
           if [ ! -f data/cache/enrichments/country.parquet ]; then
             mkdir -p data/cache/enrichments
-            curl -fsSL -o data/cache/enrichments/country.parquet "${BASE_URL}/country.parquet"
+            curl -fsSL --retry 3 --retry-delay 5 -o data/cache/enrichments/country.parquet "${BASE_URL}/country.parquet"
           fi
           uv run build_cartography.py
           echo "::endgroup::"
