@@ -1167,6 +1167,14 @@ def test_publish_release_assets_uses_gh_and_http11_curl_for_large_assets(
         "curl",
         "--http1.1",
         "-fsSL",
+        "--retry",
+        "3",
+        "--retry-delay",
+        "5",
+        "--speed-time",
+        "60",
+        "--speed-limit",
+        "1024",
         "-X",
         "POST",
         "-H",
@@ -1177,6 +1185,67 @@ def test_publish_release_assets_uses_gh_and_http11_curl_for_large_assets(
         f"@{large_pq}",
         "https://uploads.github.com/repos/charlesroper/OSGB_Grids_Plus/releases/12345/assets?name=westminster_const.parquet",
     ] in recorded_cmds
+
+
+def test_publish_release_assets_skips_upload_when_remote_digest_matches(
+    tmp_path: Path, monkeypatch
+):
+    large_pq = tmp_path / "vice_county.parquet"
+    large_pq.write_bytes(b"PAR1" + b"\x00" * 512)
+    monkeypatch.setattr(fetch_enrichments, "LARGE_ASSET_THRESHOLD_BYTES", 10)
+    expected_digest = f"sha256:{_sha256(large_pq)}"
+
+    recorded_cmds: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **kwargs):
+        recorded_cmds.append(list(cmd))
+        if cmd[:3] == [
+            "gh",
+            "api",
+            "repos/charlesroper/OSGB_Grids_Plus/releases/tags/boundaries-cache",
+        ]:
+            payload = {
+                "id": 12345,
+                "assets": [{"id": 777, "name": "vice_county.parquet", "digest": expected_digest}],
+            }
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+        if cmd[:3] == ["gh", "auth", "token"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="secret-test-token\n", stderr="")
+        raise AssertionError(f"Unexpected upload/delete command: {cmd}")
+
+    monkeypatch.setattr(fetch_enrichments.subprocess, "run", _fake_run)
+
+    fetch_enrichments.publish_release_assets([large_pq])
+    assert all(cmd[0] != "curl" and "-X" not in cmd for cmd in recorded_cmds)
+
+
+def test_build_domain_snapshots_prunes_stale_stage_dirs(con, tmp_path: Path):
+    raw_pq = tmp_path / "src.parquet"
+    snapshots_dir = tmp_path / "snapshots"
+    snapshots_dir.mkdir()
+    stale_dir = snapshots_dir / "stage_dom_a_leftover"
+    stale_dir.mkdir()
+    (stale_dir / "partial.parquet").write_bytes(b"partial")
+
+    con.execute(f"""
+        COPY (
+            SELECT 'E1' AS code, 'Entity 1' AS name,
+                   ST_SetCRS(ST_MakeEnvelope(530000, 180000, 531000, 181000), 'EPSG:27700') AS geometry
+        ) TO '{raw_pq}' (FORMAT PARQUET)
+    """)
+
+    enrichment = fetch_enrichments.Enrichment(
+        domain="dom_a",
+        name="Domain A",
+        source_type="parquet",
+        source=str(raw_pq),
+        raw_parquet=raw_pq,
+        cache_parquet=snapshots_dir / "dom_a_subdivided.parquet",
+        code_column="code",
+        name_column="name",
+    )
+    fetch_enrichments.build_domain_snapshots(con, enrichment)
+    assert not stale_dir.exists()
 
 
 def test_publish_skips_failed_domains_and_publishes_succeeded_plus_index(

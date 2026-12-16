@@ -24,7 +24,7 @@ Operational gotchas, verified commands, and authoritative UK geospatial endpoint
 ## HTTP Transfers & Large GitHub Release Uploads
 
 - **Silent `curl`:** Always use `curl -fsSL` (suppresses progress-bar `\r` floods while preserving errors).
-- **Release assets >50 MB:** `gh release create` can hit `HTTP 408` timeouts over HTTP/2 on large files (e.g. `gb_12nm_subdivided.parquet`, 70 MB). Create the release with small metadata files first, then upload large assets over HTTP/1.1:
+- **Large release assets (`> LARGE_ASSET_THRESHOLD_BYTES` in `fetch_enrichments.py`):** `gh release create` / `gh release upload` can hit `HTTP 408` timeouts or stall over HTTP/2 on large files (e.g. `gb_12nm_subdivided.parquet`, 70 MB). Create the release with small metadata files first, then upload large assets over HTTP/1.1:
   ```bash
   REL_ID=$(gh api repos/charlesroper/OSGB_Grids_Plus/releases/tags/boundaries-cache -q .id)
   curl --http1.1 -fsSL \
@@ -66,7 +66,7 @@ Boundary ingestion is decoupled from the **Administrative Bridge** build per [AD
    ```
    - Builds dual `EPSG:27700` GeoParquets per **Domain** inside temporary staging (`<domain>.parquet` intact + `<domain>_subdivided.parquet` `<= 256` vertices/fragment), repairs invalid MultiPolygons via `ST_MakeValid` *before* `ST_Dump`, checks `EPSG:27700` CRS and BNG bounds, and atomically replaces snapshots and `enrichment_snapshots.json` only after validation passes.
    - A failing upstream agency never overwrites prior snapshots or index entries (`0`-exit only when every requested **Domain** succeeds; partial failures exit `1` and emit `FAILURE_SUMMARY_JSON`).
-   - Assets `<= 25 MiB` upload via `gh release upload boundaries-cache ... --clobber`; assets `> 25 MiB` delete any existing asset ID and stream via `curl --http1.1 -fsSL` with Bearer tokens redacted from error messages.
+   - Assets `<= LARGE_ASSET_THRESHOLD_BYTES` (see `fetch_enrichments.py`) upload via `gh release upload boundaries-cache ... --clobber`; larger assets skip upload when the remote asset `digest` already matches SHA-256, otherwise delete the stale asset ID and stream via `curl --http1.1 -fsSL` with retries and Bearer tokens redacted from error messages.
 2. **Build the offline bridge (`build_bridge.py`):**
    ```bash
    # Hydrate any missing subdivided Boundary Snapshots from boundaries-cache, verify SHA-256, and join

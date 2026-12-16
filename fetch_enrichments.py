@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import urllib.parse
 import urllib.request
@@ -540,7 +541,12 @@ def build_domain_snapshots(
     needs_intact = force or not intact_pq.exists()
     needs_sub = force or needs_intact or not cache_pq.exists()
 
-    with tempfile.TemporaryDirectory(dir=cache_pq.parent) as stage_dir:
+    stage_prefix = f"stage_{enrichment.domain}_"
+    for stale_dir in cache_pq.parent.glob(f"{stage_prefix}*"):
+        if stale_dir.is_dir():
+            shutil.rmtree(stale_dir, ignore_errors=True)
+
+    with tempfile.TemporaryDirectory(dir=cache_pq.parent, prefix=stage_prefix) as stage_dir:
         stage_root = Path(stage_dir)
         staged_intact = stage_root / intact_pq.name
         staged_sub = stage_root / cache_pq.name
@@ -717,7 +723,7 @@ def publish_release_assets(
     has_large = any(p.stat().st_size > threshold for p in paths)
 
     release_id: int | None = None
-    existing_assets: dict[str, int] = {}
+    existing_assets: dict[str, tuple[int, str | None]] = {}
     token: str | None = None
     if has_large:
         rel_res = subprocess.run(
@@ -729,7 +735,8 @@ def publish_release_assets(
         release_data = json.loads(rel_res.stdout)
         release_id = int(release_data["id"])
         existing_assets = {
-            asset["name"]: int(asset["id"]) for asset in release_data.get("assets", [])
+            asset["name"]: (int(asset["id"]), asset.get("digest"))
+            for asset in release_data.get("assets", [])
         }
         tok_res = subprocess.run(
             ["gh", "auth", "token"],
@@ -750,13 +757,20 @@ def publish_release_assets(
 
         assert release_id is not None and token is not None
         if path.name in existing_assets:
+            asset_id, remote_digest = existing_assets[path.name]
+            if remote_digest == f"sha256:{sha256_file(path)}":
+                print(
+                    f"  {path.name} already up-to-date on {release_tag} (SHA-256 match); skipping upload.",
+                    flush=True,
+                )
+                continue
             subprocess.run(
                 [
                     "gh",
                     "api",
                     "-X",
                     "DELETE",
-                    f"repos/{repo}/releases/assets/{existing_assets[path.name]}",
+                    f"repos/{repo}/releases/assets/{asset_id}",
                 ],
                 check=True,
                 capture_output=True,
@@ -772,12 +786,21 @@ def publish_release_assets(
             f"  Uploading {path.name} ({size_mb:.1f} MB) to {release_tag} via HTTP/1.1...",
             flush=True,
         )
+        t0 = time.perf_counter()
         try:
             subprocess.run(
                 [
                     "curl",
                     "--http1.1",
                     "-fsSL",
+                    "--retry",
+                    "3",
+                    "--retry-delay",
+                    "5",
+                    "--speed-time",
+                    "60",
+                    "--speed-limit",
+                    "1024",
                     "-X",
                     "POST",
                     "-H",
@@ -797,6 +820,7 @@ def publish_release_assets(
             raise RuntimeError(
                 f"HTTP/1.1 upload failed for {path.name} (exit {exc.returncode}): {stderr}"
             ) from None
+        print(f"  Uploaded {path.name} in {time.perf_counter() - t0:.1f}s", flush=True)
 
 
 def run_ingestion(

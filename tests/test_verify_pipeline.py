@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -123,3 +124,21 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
     manifest_path.write_text(json.dumps(manifest_data))
     with pytest.raises(AssertionError, match="missing snapshot_index_sha256"):
         verify_pipeline.check_manifest_hashes()
+
+
+def test_configured_domains_indexed_and_covered_by_verify_invariants():
+    repo_root = Path(__file__).resolve().parent.parent
+    configured = [
+        entry["domain"]
+        for entry in tomllib.loads((repo_root / "enrichments.toml").read_text())["enrichments"]
+    ]
+    snapshots = json.loads((repo_root / "enrichment_snapshots.json").read_text())["domains"]
+    assert set(configured) == set(snapshots), (
+        "enrichments.toml domains and enrichment_snapshots.json domains must match"
+    )
+
+    covered = {"country"} | {domain for domain, *_ in verify_pipeline.DOMAIN_INVARIANTS}
+    missing_invariants = sorted(set(configured) - covered)
+    assert not missing_invariants, (
+        f"Configured domains missing from verify_pipeline.DOMAIN_INVARIANTS: {missing_invariants}"
+    )

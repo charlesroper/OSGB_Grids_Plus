@@ -2,6 +2,15 @@
 
 An engineering journal documenting the greenfield construction of `OSGB_Grids_Plus` with DuckDB 2, Terrio, and GitHub Actions. Each milestone entry captures the problem, core geospatial/database concepts, implementation tradeoffs, empirical telemetry, and edge cases encountered.
 
+<!--
+Entry Template (5 sections — describe the architecture as built, not diffs against earlier versions):
+1. Engineering Problem
+2. Concept Primer
+3. Implementation & Tradeoffs
+4. Empirical Telemetry
+5. Gotchas & Edge Cases
+-->
+
 ---
 
 ## Issue #1 — Greenfield Foundation, 12NM Boundary Ingestion & MVP Core Grids

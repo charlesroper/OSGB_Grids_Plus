@@ -64,6 +64,35 @@ RESOLUTION_AREAS: dict[str, float] = {
     layer_name.removeprefix("bng_grid_"): float(size * size) for layer_name, size, _ in LAYERS
 }
 
+DOMAIN_INVARIANTS: list[tuple[str, int, str, list[tuple[str, str]]]] = [
+    ("itl1", 11, "entity_code = 'TLN'", [("TQ38", "TLI")]),
+    (
+        "county_unitary",
+        207,
+        "entity_code = 'E61000001' OR entity_code LIKE 'E07%'",
+        [("TQ38", "E09000001")],
+    ),
+    ("westminster_const", 632, "entity_code LIKE 'N%'", [("TQ38", "E14001172")]),
+    (
+        "national_park",
+        15,
+        "entity_code LIKE 'N%'",
+        [("NY20", "E26000011"), ("SH65", "W18000003"), ("NN99", "S21000003")],
+    ),
+    (
+        "national_landscape",
+        78,
+        "entity_code = 'WNL-2456'",
+        [("SO50", "ENL-37"), ("SS48", "WNL-2455"), ("HU34", "SNSA-1")],
+    ),
+    (
+        "vice_county",
+        111,
+        "entity_code = '71'",
+        [("TQ38", "21"), ("TQ38", "17"), ("SH65", "49"), ("NT27", "83")],
+    ),
+]
+
 
 def _one(
     con: duckdb.DuckDBPyConnection, sql: str, params: list[Any] | None = None
@@ -435,35 +464,7 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
             f"{BRIDGE_PARQUET}: domain={domain_name} present in {res_cnt}/{len(RESOLUTION_AREAS)} resolutions"
         )
 
-    domain_invariants: list[tuple[str, int, str, list[tuple[str, str]]]] = [
-        ("itl1", 11, "entity_code = 'TLN'", [("TQ38", "TLI")]),
-        (
-            "county_unitary",
-            207,
-            "entity_code = 'E61000001' OR entity_code LIKE 'E07%'",
-            [("TQ38", "E09000001")],
-        ),
-        ("westminster_const", 632, "entity_code LIKE 'N%'", [("TQ38", "E14001172")]),
-        (
-            "national_park",
-            15,
-            "entity_code LIKE 'N%'",
-            [("NY20", "E26000011"), ("SH65", "W18000003"), ("NN99", "S21000003")],
-        ),
-        (
-            "national_landscape",
-            78,
-            "entity_code = 'WNL-2456'",
-            [("SO50", "ENL-37"), ("SS48", "WNL-2455"), ("HU34", "SNSA-1")],
-        ),
-        (
-            "vice_county",
-            111,
-            "entity_code = '71'",
-            [("TQ38", "21"), ("TQ38", "17"), ("SH65", "49"), ("NT27", "83")],
-        ),
-    ]
-    for domain_name, expected_count, excluded_sql, spot_checks in domain_invariants:
+    for domain_name, expected_count, excluded_sql, spot_checks in DOMAIN_INVARIANTS:
         stats = _one(
             con,
             f"""

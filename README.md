@@ -29,8 +29,9 @@ Outputs are written to `dist/*.parquet` (GeoParquet with `EPSG:27700` PROJJSON m
 
 ## Licence & Attribution
 
-This dataset and pipeline are released under the **UK Open Government Licence v3.0 (OGL v3.0)**.
+The core BNG grid datasets, pipeline code, and Crown/ONS enrichments are released under the **UK Open Government Licence v3.0 (OGL v3.0)**. Third-party enrichment **Domains** carry their upstream licence and attribution per entry in `enrichments.toml` and `enrichment_snapshots.json` (for example, BRC/NBN Watsonian Vice-Counties under `GPL-3.0`).
 
 - Contains OS data © Crown copyright and database right 2026.
 - Contains Office for National Statistics (ONS) data © Crown copyright and database right 2026.
 - Contains UK Hydrographic Office / JNCC / devolved administration maritime boundary data © Crown copyright and database right 2026.
+- Watsonian Vice-County boundaries maintained by the Biological Records Centre (BRC) from NBN shapefiles (`GPL-3.0`).

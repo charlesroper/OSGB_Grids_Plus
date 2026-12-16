@@ -11,7 +11,7 @@ Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial
 - **Milestone engineering journal:** append telemetry-backed entries to `docs/FIELD_NOTES.md`.
 
 ## Scope & Licensing
-- **Geography & Licence:** Great Britain (`england`, `wales`, `scotland`) in `EPSG:27700` across the **Great Britain 12NM Extent** under UK Open Government Licence v3.0 (see `GLOSSARY.md` and `README.md`).
+- **Geography & Licence:** Great Britain (`england`, `wales`, `scotland`) in `EPSG:27700` across the **Great Britain 12NM Extent**. Core grids and Crown/ONS domains are `OGL v3.0`; third-party domains declare per-entry `licence` and `attribution` in `enrichments.toml` (see `README.md`).
 
 ## Testing Loop
 - During TDD iterations, target individual tests with `uv run pytest -k <test>` (stays under 10s); run `uv run pytest` in full before completing a change.
@@ -21,4 +21,4 @@ Every issue requires gate 1; epic completion or changes to `dist/` outputs, `bui
 1. `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check`, and `uv run pytest` pass.
 2. `uv run verify_pipeline.py` exits 0 with all parity, CRS, schema, and invariant checks green.
 3. `manifest.json` reflects the exact inputs, outputs, versions, and SHA-256 hashes.
-4. `docs/FIELD_NOTES.md` has the milestone's telemetry-backed entry appended (5 sections: Engineering Problem, Concept Primer, Implementation & Tradeoffs, Empirical Telemetry, Gotchas & Edge Cases — describe the architecture as built, not diffs against earlier versions).
+4. `docs/FIELD_NOTES.md` has the milestone's telemetry-backed entry appended (see the entry template at the top of `docs/FIELD_NOTES.md`).
