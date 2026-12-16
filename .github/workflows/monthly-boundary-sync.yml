@@ -1,0 +1,417 @@
+name: Monthly Boundary Sync
+
+on:
+  schedule:
+    - cron: '0 6 1 * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Force full re-fetch of boundaries and all Domains'
+        required: false
+        type: boolean
+        default: false
+      run_benchmark:
+        description: 'Run 100km-10km spatial join benchmark instead of boundary sync'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: monthly-boundary-sync
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    if: inputs.run_benchmark == true
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+      - name: Run 100km-10km subdivision benchmark
+        run: |
+          set -euo pipefail
+          BASE_URL="https://github.com/${{ github.repository }}/releases/download/boundaries-cache"
+          echo "::group::Hydrate boundary cache from boundaries-cache"
+          mkdir -p data/cache data/cache/enrichments
+          curl -fsSL -o data/cache/gb_12nm_subdivided.parquet "${BASE_URL}/gb_12nm_subdivided.parquet"
+          curl -fsSL -o data/cache/boundary_sources.json "${BASE_URL}/boundary_sources.json"
+          curl -fsSL -o data/cache/enrichments/country.parquet "${BASE_URL}/country.parquet"
+          curl -fsSL -o data/cache/enrichments/country_subdivided.parquet "${BASE_URL}/country_subdivided.parquet"
+          echo "::endgroup::"
+
+          echo "::group::Build core BNG grid layers"
+          uv run build_grids.py
+          echo "::endgroup::"
+
+          echo "::group::Benchmark raw vs ST_Subdivide(256) (100km-10km)"
+          uv run benchmark_subdivide.py \
+            --raw data/cache/enrichments/country.parquet \
+            --subdivided data/cache/enrichments/country_subdivided.parquet \
+            --code-col entity_code \
+            --where "" \
+            --resolutions 100km 50km 20km 10km | tee /tmp/bench.md
+          echo "::endgroup::"
+
+          uv run ci_sync.py step-summary \
+            --mode benchmark \
+            --status benchmark_done \
+            --extra-md-file /tmp/bench.md \
+            --repo "${{ github.repository }}" \
+            --out "$GITHUB_STEP_SUMMARY"
+
+  sync:
+    if: inputs.run_benchmark != true
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+
+      - name: Probe upstream UK endpoints
+        id: probe
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/baseline /tmp/sync
+          cp manifest.json /tmp/baseline/manifest.json
+          cp enrichment_snapshots.json /tmp/baseline/enrichment_snapshots.json
+          echo '[]' > /tmp/sync/failures.json
+          echo '[]' > /tmp/sync/alert_urls.json
+          echo "STATUS=no_changes" >> /tmp/sync/state.env
+
+          FORCE_FLAG=""
+          if [ "${{ inputs.force }}" = "true" ]; then
+            FORCE_FLAG="--force"
+          fi
+
+          echo "::group::Probe upstream UK agencies"
+          uv run check_upstream.py $FORCE_FLAG --json-out /tmp/sync/probe.json
+          echo "::endgroup::"
+
+          uv run python - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          probe = json.loads(Path("/tmp/sync/probe.json").read_text())
+          repo = os.environ["GITHUB_REPOSITORY"]
+          run_url = os.environ["RUN_URL"]
+          alerts = json.loads(Path("/tmp/sync/alert_urls.json").read_text())
+          failures = json.loads(Path("/tmp/sync/failures.json").read_text())
+
+          for item in probe.get("probe_errors", []):
+              target = item["target"]
+              err = item["error"]
+              failures.append({"domain": target, "stage": "probe", "error": err})
+              res = subprocess.run(
+                  [
+                      "uv", "run", "ci_sync.py", "alert",
+                      "--repo", repo,
+                      "--alert-key", f"probe:{target}",
+                      "--title", f"[pipeline-alert] Upstream probe failed for {target}",
+                      "--domain", target,
+                      "--stage", "probe",
+                      "--error", err,
+                      "--run-url", run_url,
+                  ],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              )
+              if res.stdout.strip():
+                  alerts.append(res.stdout.strip())
+
+          Path("/tmp/sync/failures.json").write_text(json.dumps(failures))
+          Path("/tmp/sync/alert_urls.json").write_text(json.dumps(alerts))
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"has_changes={'true' if probe['has_changes'] else 'false'}\n")
+              out.write(f"boundaries_changed={'true' if probe['boundaries_changed'] else 'false'}\n")
+          PY
+
+      - name: Fetch changed boundaries, rebuild datasets, verify, and update PR
+        if: steps.probe.outputs.has_changes == 'true'
+        run: |
+          set -euo pipefail
+          REPO="${{ github.repository }}"
+          BASE_URL="https://github.com/${REPO}/releases/download/boundaries-cache"
+          BRANCH="sync/monthly-boundaries"
+          STAGING_TAG="boundaries-cache-staging"
+          BOUNDARIES_OK="false"
+
+          hydrate_boundaries_cache() {
+            mkdir -p data/cache
+            curl -fsSL -o data/cache/gb_12nm_subdivided.parquet "${BASE_URL}/gb_12nm_subdivided.parquet"
+            curl -fsSL -o data/cache/boundary_sources.json "${BASE_URL}/boundary_sources.json"
+          }
+
+          if [ "${{ steps.probe.outputs.boundaries_changed }}" = "true" ]; then
+            echo "::group::Fetch and stage core 12NM boundaries"
+            set +e
+            uv run fetch_boundaries.py --force --publish --release-tag "$STAGING_TAG" --repo "$REPO" > /tmp/sync/fetch_boundaries.log 2>&1
+            FB_RC=$?
+            cat /tmp/sync/fetch_boundaries.log
+            set -e
+            echo "::endgroup::"
+
+            if [ "$FB_RC" -eq 0 ]; then
+              BOUNDARIES_OK="true"
+            else
+              ALERT_URL=$(uv run ci_sync.py alert \
+                --repo "$REPO" \
+                --alert-key "stage:fetch_boundaries" \
+                --title "[pipeline-alert] Core 12NM boundary fetch failed" \
+                --domain "gb_12nm_boundaries" \
+                --stage "fetch_boundaries" \
+                --error-file /tmp/sync/fetch_boundaries.log \
+                --run-url "$RUN_URL")
+              uv run python - "$ALERT_URL" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          failures = json.loads(Path("/tmp/sync/failures.json").read_text())
+          failures.append({
+              "domain": "gb_12nm_boundaries",
+              "stage": "fetch_boundaries",
+              "error": "Core 12NM boundary fetch failed; see workflow log.",
+          })
+          Path("/tmp/sync/failures.json").write_text(json.dumps(failures))
+          alerts = json.loads(Path("/tmp/sync/alert_urls.json").read_text())
+          if sys.argv[1]:
+              alerts.append(sys.argv[1])
+          Path("/tmp/sync/alert_urls.json").write_text(json.dumps(alerts))
+          PY
+              hydrate_boundaries_cache
+            fi
+          else
+            echo "::group::Hydrate unchanged 12NM boundary cache from boundaries-cache"
+            hydrate_boundaries_cache
+            echo "::endgroup::"
+          fi
+
+          DOMAIN_ARGS=$(uv run python - "$BOUNDARIES_OK" "${{ steps.probe.outputs.boundaries_changed }}" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          boundaries_ok = sys.argv[1] == "true"
+          boundaries_changed = sys.argv[2] == "true"
+          probe = json.loads(Path("/tmp/sync/probe.json").read_text())
+          domains = list(probe.get("changed_domains") or [])
+          if boundaries_changed and not boundaries_ok:
+              os_domains = {"country", "county_unitary", "westminster_const"}
+              domains = [d for d in domains if d not in os_domains]
+          print(" ".join(f"--domain {d}" for d in domains))
+          PY
+          )
+
+          SUCCEEDED_COUNT=0
+          if [ -n "$DOMAIN_ARGS" ]; then
+            echo "::group::Fetch and stage changed enrichment Domains ($DOMAIN_ARGS)"
+            set +e
+            # shellcheck disable=SC2086
+            uv run fetch_enrichments.py $DOMAIN_ARGS --force --publish --release-tag "$STAGING_TAG" --repo "$REPO" 2>/tmp/sync/fetch_enrichments.stderr
+            FE_RC=$?
+            cat /tmp/sync/fetch_enrichments.stderr >&2
+            set -e
+            echo "::endgroup::"
+
+            SUCCEEDED_COUNT=$(uv run python - "$FE_RC" <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          fe_rc = int(sys.argv[1])
+          repo = os.environ["GITHUB_REPOSITORY"]
+          run_url = os.environ["RUN_URL"]
+          stderr_text = Path("/tmp/sync/fetch_enrichments.stderr").read_text() if Path("/tmp/sync/fetch_enrichments.stderr").exists() else ""
+
+          summary_payload = None
+          for line in stderr_text.splitlines():
+              if line.startswith("FAILURE_SUMMARY_JSON="):
+                  summary_payload = json.loads(line.removeprefix("FAILURE_SUMMARY_JSON="))
+                  break
+
+          failures = json.loads(Path("/tmp/sync/failures.json").read_text())
+          alerts = json.loads(Path("/tmp/sync/alert_urls.json").read_text())
+          succeeded_count = 0
+
+          if summary_payload is not None:
+              succeeded_count = len(summary_payload.get("succeeded") or [])
+              for item in summary_payload.get("failed") or []:
+                  dom = item.get("domain", "unknown")
+                  stage = item.get("stage", "ingest")
+                  err = item.get("error", "Unknown failure")
+                  failures.append({"domain": dom, "stage": stage, "error": err})
+                  res = subprocess.run(
+                      [
+                          "uv", "run", "ci_sync.py", "alert",
+                          "--repo", repo,
+                          "--alert-key", f"domain:{dom}",
+                          "--title", f"[pipeline-alert] Enrichment sync failed for {dom}",
+                          "--domain", dom,
+                          "--stage", stage,
+                          "--error", err,
+                          "--run-url", run_url,
+                      ],
+                      check=True,
+                      capture_output=True,
+                      text=True,
+                  )
+                  if res.stdout.strip():
+                      alerts.append(res.stdout.strip())
+          elif fe_rc == 0:
+              probe = json.loads(Path("/tmp/sync/probe.json").read_text())
+              succeeded_count = len(probe.get("changed_domains") or [])
+
+          Path("/tmp/sync/failures.json").write_text(json.dumps(failures))
+          Path("/tmp/sync/alert_urls.json").write_text(json.dumps(alerts))
+          print(succeeded_count)
+          PY
+            )
+          fi
+
+          if [ "$BOUNDARIES_OK" != "true" ] && [ "$SUCCEEDED_COUNT" -eq 0 ]; then
+            echo "STATUS=failed" >> /tmp/sync/state.env
+            echo "All attempted boundary and Domain fetches failed; stopping before rebuild." >&2
+            exit 1
+          fi
+
+          echo "::group::Rebuild core grids, Administrative Bridge, and SVGs"
+          uv run build_grids.py
+          uv run build_bridge.py
+          uv run build_cartography.py
+          echo "::endgroup::"
+
+          echo "::group::Verify end-to-end invariants (verify_pipeline.py)"
+          set +e
+          uv run verify_pipeline.py > /tmp/sync/verify.log 2>&1
+          VP_RC=$?
+          cat /tmp/sync/verify.log
+          set -e
+          echo "::endgroup::"
+
+          if [ "$VP_RC" -ne 0 ]; then
+            echo "VERIFY_STATUS=failed" >> /tmp/sync/state.env
+            echo "STATUS=failed" >> /tmp/sync/state.env
+            ALERT_URL=$(uv run ci_sync.py alert \
+              --repo "$REPO" \
+              --alert-key "stage:verify_pipeline" \
+              --title "[pipeline-alert] Pipeline verification failed during monthly sync" \
+              --stage "verify_pipeline" \
+              --error-file /tmp/sync/verify.log \
+              --run-url "$RUN_URL")
+            uv run python - "$ALERT_URL" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          failures = json.loads(Path("/tmp/sync/failures.json").read_text())
+          failures.append({
+              "domain": "verify_pipeline",
+              "stage": "verify_pipeline",
+              "error": "verify_pipeline.py failed; pull request creation blocked.",
+          })
+          Path("/tmp/sync/failures.json").write_text(json.dumps(failures))
+          alerts = json.loads(Path("/tmp/sync/alert_urls.json").read_text())
+          if sys.argv[1]:
+              alerts.append(sys.argv[1])
+          Path("/tmp/sync/alert_urls.json").write_text(json.dumps(alerts))
+          PY
+            exit 1
+          fi
+          echo "VERIFY_STATUS=passed" >> /tmp/sync/state.env
+
+          if git diff --quiet -- enrichment_snapshots.json manifest.json docs/assets/; then
+            echo "STATUS=no_diff" >> /tmp/sync/state.env
+            exit 0
+          fi
+
+          echo "::group::Commit metadata and push rolling PR branch ($BRANCH)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add enrichment_snapshots.json manifest.json docs/assets/*.svg
+          git commit -m "chore(sync): update monthly boundary snapshots and manifest"
+          git fetch origin "$BRANCH" || true
+          git push --force-with-lease origin "HEAD:${BRANCH}"
+          echo "::endgroup::"
+
+          uv run ci_sync.py diff-summary \
+            --old-manifest /tmp/baseline/manifest.json \
+            --new-manifest manifest.json \
+            --old-snapshots /tmp/baseline/enrichment_snapshots.json \
+            --new-snapshots enrichment_snapshots.json \
+            --probe-json /tmp/sync/probe.json \
+            --failures-json /tmp/sync/failures.json \
+            --repo "$REPO" \
+            --branch "$BRANCH" \
+            --staging-tag "$STAGING_TAG" \
+            --out /tmp/sync/pr_body.md
+
+          echo "::group::Create or update rolling pull request"
+          EXISTING_PR=$(gh pr list --repo "$REPO" --head "$BRANCH" --state open --json url -q '.[0].url // ""')
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr edit "$BRANCH" \
+              --repo "$REPO" \
+              --title "chore(sync): monthly boundary and enrichment update" \
+              --body-file /tmp/sync/pr_body.md
+            PR_URL="$EXISTING_PR"
+          else
+            PR_URL=$(gh pr create \
+              --repo "$REPO" \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore(sync): monthly boundary and enrichment update" \
+              --body-file /tmp/sync/pr_body.md)
+          fi
+          echo "PR_URL=${PR_URL}" >> /tmp/sync/state.env
+          echo "::endgroup::"
+
+          FAIL_COUNT=$(uv run python -c 'import json; print(len(json.loads(open("/tmp/sync/failures.json").read())))')
+          if [ "$FAIL_COUNT" -gt 0 ]; then
+            echo "STATUS=partial_failure" >> /tmp/sync/state.env
+          else
+            echo "STATUS=pr_updated" >> /tmp/sync/state.env
+          fi
+
+      - name: Write rich STE-80 step summary
+        if: always()
+        run: |
+          set -euo pipefail
+          STATUS="no_changes"
+          VERIFY_STATUS=""
+          PR_URL=""
+          if [ -f /tmp/sync/state.env ]; then
+            # shellcheck disable=SC1091
+            source /tmp/sync/state.env
+          fi
+
+          ALERT_ARGS=$(uv run python -c 'import json; urls = json.loads(open("/tmp/sync/alert_urls.json").read()) if __import__("pathlib").Path("/tmp/sync/alert_urls.json").exists() else []; print(" ".join(f"--alert-url {u}" for u in urls))')
+          ARGS=(
+            --mode monthly-sync
+            --status "$STATUS"
+            --repo "${{ github.repository }}"
+            --out "$GITHUB_STEP_SUMMARY"
+          )
+          [ -f /tmp/sync/probe.json ] && ARGS+=(--probe-json /tmp/sync/probe.json)
+          [ -f /tmp/sync/failures.json ] && ARGS+=(--failures-json /tmp/sync/failures.json)
+          [ -n "$VERIFY_STATUS" ] && ARGS+=(--verify-status "$VERIFY_STATUS")
+          [ -n "$PR_URL" ] && ARGS+=(--pr-url "$PR_URL")
+          # shellcheck disable=SC2086
+          uv run ci_sync.py step-summary "${ARGS[@]}" $ALERT_ARGS

@@ -1,0 +1,96 @@
+name: CalVer Dataset Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'manifest.json'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync
+
+      - name: Promote staged Boundary Snapshots to boundaries-cache
+        run: |
+          set -euo pipefail
+          echo "::group::Promote changed assets from boundaries-cache-staging"
+          uv run ci_sync.py promote-staging \
+            --repo "${{ github.repository }}" \
+            --json-out /tmp/promote.json
+          echo "::endgroup::"
+
+      - name: Hydrate boundary cache and rebuild datasets from boundaries-cache
+        run: |
+          set -euo pipefail
+          BASE_URL="https://github.com/${{ github.repository }}/releases/download/boundaries-cache"
+
+          echo "::group::Hydrate gb_12nm_subdivided.parquet and metadata from boundaries-cache"
+          mkdir -p data/cache
+          curl -fsSL -o data/cache/gb_12nm_subdivided.parquet "${BASE_URL}/gb_12nm_subdivided.parquet"
+          curl -fsSL -o data/cache/boundary_sources.json "${BASE_URL}/boundary_sources.json"
+          echo "::endgroup::"
+
+          echo "::group::Rebuild core BNG grid layers"
+          uv run build_grids.py
+          echo "::endgroup::"
+
+          echo "::group::Rebuild Administrative Bridge from saved Boundary Snapshots"
+          uv run build_bridge.py
+          echo "::endgroup::"
+
+      - name: Verify datasets and invariants
+        id: verify
+        run: |
+          set -euo pipefail
+          echo "::group::Run verify_pipeline.py"
+          uv run verify_pipeline.py
+          echo "::endgroup::"
+          echo "status=passed" >> "$GITHUB_OUTPUT"
+
+      - name: Publish bare CalVer GitHub Release marked Latest
+        id: publish
+        run: |
+          set -euo pipefail
+          echo "::group::Compute bare CalVer tag and publish Release"
+          CALVER_TAG=$(uv run ci_sync.py next-calver --repo "${{ github.repository }}")
+          RELEASE_URL=$(uv run ci_sync.py publish-release \
+            --tag "$CALVER_TAG" \
+            --repo "${{ github.repository }}" \
+            --json-out /tmp/release.json)
+          echo "tag=${CALVER_TAG}" >> "$GITHUB_OUTPUT"
+          echo "url=${RELEASE_URL}" >> "$GITHUB_OUTPUT"
+          echo "::endgroup::"
+
+      - name: Write rich STE-80 step summary
+        if: always()
+        run: |
+          set -euo pipefail
+          STATUS="failed"
+          if [ "${{ steps.publish.outcome }}" = "success" ]; then
+            STATUS="published"
+          fi
+          ARGS=(
+            --mode release
+            --status "$STATUS"
+            --repo "${{ github.repository }}"
+            --out "$GITHUB_STEP_SUMMARY"
+          )
+          [ -f /tmp/promote.json ] && ARGS+=(--promote-json /tmp/promote.json)
+          [ -n "${{ steps.verify.outputs.status }}" ] && ARGS+=(--verify-status "${{ steps.verify.outputs.status }}")
+          [ -n "${{ steps.publish.outputs.tag }}" ] && ARGS+=(--release-tag "${{ steps.publish.outputs.tag }}")
+          [ -n "${{ steps.publish.outputs.url }}" ] && ARGS+=(--release-url "${{ steps.publish.outputs.url }}")
+          uv run ci_sync.py step-summary "${ARGS[@]}"

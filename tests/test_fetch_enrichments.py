@@ -1341,3 +1341,39 @@ def test_publish_release_assets_never_leaks_auth_token_on_curl_failure(tmp_path:
         fetch_enrichments.publish_release_assets([large_pq])
 
     assert secret_token not in str(exc_info.value)
+
+
+def test_ensure_release_exists_creates_prerelease_only_when_missing(monkeypatch):
+    recorded_cmds: list[list[str]] = []
+    missing_state = True
+
+    def _fake_run(cmd: list[str], **kwargs):
+        recorded_cmds.append(list(cmd))
+        if cmd[:3] == ["gh", "release", "view"]:
+            return subprocess.CompletedProcess(
+                cmd,
+                1 if missing_state else 0,
+                stdout="",
+                stderr="release not found" if missing_state else "",
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(fetch_enrichments.subprocess, "run", _fake_run)
+
+    fetch_enrichments.ensure_release_exists(
+        "boundaries-cache-staging", repo="owner/repo", prerelease=True
+    )
+    assert any(
+        cmd[:4] == ["gh", "release", "create", "boundaries-cache-staging"]
+        and "--prerelease" in cmd
+        and "--latest=false" in cmd
+        for cmd in recorded_cmds
+    )
+
+    recorded_cmds.clear()
+    missing_state = False
+    fetch_enrichments.ensure_release_exists(
+        "boundaries-cache-staging", repo="owner/repo", prerelease=True
+    )
+    assert len(recorded_cmds) == 1
+    assert recorded_cmds[0][:4] == ["gh", "release", "view", "boundaries-cache-staging"]

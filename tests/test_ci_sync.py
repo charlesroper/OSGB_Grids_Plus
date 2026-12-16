@@ -1,0 +1,335 @@
+"""Unit tests for ci_sync.py STE-80 reporting, alert deduplication, staging promotion, and CalVer."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import ci_sync
+
+
+def _manifest(
+    *,
+    boundary_sha: str = "11111111aaaa",
+    fragments: int = 75000,
+    tile_100_rows: int = 60,
+    bridge_country_rows: int = 320000,
+    grid_100_sha: str = "22222222bbbb",
+) -> dict[str, Any]:
+    return {
+        "schema_version": "1.0",
+        "extent": "gb_12nm",
+        "built_at": "2026-12-16T01:00:00+00:00",
+        "boundary_cache": {
+            "path": "data/cache/gb_12nm_subdivided.parquet",
+            "subdivided_fragments": fragments,
+            "sha256": boundary_sha,
+        },
+        "outputs": {
+            "bng_grid_100km": {
+                "path": "dist/bng_grid_100km.parquet",
+                "rows": tile_100_rows,
+                "sha256": grid_100_sha,
+            },
+            "bng_grid_50km": {
+                "path": "dist/bng_grid_50km.parquet",
+                "rows": 204,
+                "sha256": "33333333cccc",
+            },
+            "bng_grid_20km": {
+                "path": "dist/bng_grid_20km.parquet",
+                "rows": 1106,
+                "sha256": "44444444dddd",
+            },
+            "bng_grid_10km": {
+                "path": "dist/bng_grid_10km.parquet",
+                "rows": 4130,
+                "sha256": "55555555eeee",
+            },
+            "bng_grid_5km": {
+                "path": "dist/bng_grid_5km.parquet",
+                "rows": 15971,
+                "sha256": "66666666ffff",
+            },
+            "bng_grid_2km": {
+                "path": "dist/bng_grid_2km.parquet",
+                "rows": 97680,
+                "sha256": "777777770000",
+            },
+            "bng_grid_1km": {
+                "path": "dist/bng_grid_1km.parquet",
+                "rows": 387715,
+                "sha256": "888888881111",
+            },
+            "bng_admin_bridge": {
+                "path": "dist/bng_admin_bridge.parquet",
+                "rows": bridge_country_rows,
+                "sha256": "999999992222",
+            },
+            "osgb_grids_gpkg": {
+                "path": "dist/osgb_grids.gpkg",
+                "size_bytes": 1000,
+                "sha256": "aaaa11112222",
+            },
+        },
+        "enrichments": {
+            "domains": {
+                "country": {"bridge_rows": bridge_country_rows},
+                "national_park": {"bridge_rows": 35000},
+            }
+        },
+    }
+
+
+def _snapshots(*, park_entities: int = 15, park_sha: str = "aaaa00001111") -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "domains": {
+            "country": {
+                "entity_count": 3,
+                "subdivided": {"sha256": "cccc00001111"},
+            },
+            "national_park": {
+                "entity_count": park_entities,
+                "subdivided": {"sha256": park_sha},
+            },
+        },
+    }
+
+
+def test_render_data_diff_and_pr_body_ste80_clarity():
+    old_m = _manifest(tile_100_rows=60, bridge_country_rows=320000, grid_100_sha="22222222bbbb")
+    new_m = _manifest(tile_100_rows=61, bridge_country_rows=320150, grid_100_sha="ffff99990000")
+    old_s = _snapshots(park_entities=15, park_sha="aaaa00001111")
+    new_s = _snapshots(park_entities=16, park_sha="bbbb99998888")
+
+    diff_md = ci_sync.render_data_diff_markdown(old_m, new_m, old_s, new_s)
+    assert "national_park" in diff_md
+    assert "15 -> 16" in diff_md
+    assert "320,000 -> 320,150" in diff_md
+    assert "60 -> 61" in diff_md
+    assert "aaaa0000 -> bbbb9999" in diff_md
+
+    body = ci_sync.render_pr_body(
+        old_m,
+        new_m,
+        old_s,
+        new_s,
+        failures=[{"domain": "itl1", "stage": "ingest", "error": "HTTP 503"}],
+        repo="charlesroper/OSGB_Grids_Plus",
+    )
+    assert "offline" not in body.lower()
+    for term in ("Domain", "Entity", "Boundary Snapshot", "Administrative Bridge", "Grid Tile"):
+        assert f"**{term}**" in body
+    assert "GLOSSARY.md" in body
+    assert "docs/RUNBOOK.md" in body
+    assert (
+        "--release-base-url https://github.com/charlesroper/OSGB_Grids_Plus/releases/download/boundaries-cache-staging"
+        in body
+    )
+    assert "itl1" in body
+    assert "pipeline-alert" in body
+    assert "YYYY.0M.MICRO" in body
+
+
+def test_upsert_pipeline_alert_creates_once_and_comments_on_repeat(monkeypatch):
+    cmds: list[list[str]] = []
+    existing_issues: list[dict[str, Any]] = []
+    has_label = False
+
+    def _fake_run(cmd: list[str], **kwargs):
+        nonlocal has_label
+        cmds.append(list(cmd))
+        if cmd[:3] == ["gh", "label", "list"]:
+            payload = [{"name": "pipeline-alert"}] if has_label else []
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+        if cmd[:3] == ["gh", "label", "create"]:
+            has_label = True
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:3] == ["gh", "issue", "list"]:
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=json.dumps(existing_issues), stderr=""
+            )
+        if cmd[:3] == ["gh", "issue", "create"]:
+            body_idx = cmd.index("--body") + 1
+            existing_issues.append(
+                {
+                    "number": 42,
+                    "url": "https://github.com/owner/repo/issues/42",
+                    "body": cmd[body_idx],
+                }
+            )
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout="https://github.com/owner/repo/issues/42\n", stderr=""
+            )
+        if cmd[:3] == ["gh", "issue", "comment"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"Unexpected gh call: {cmd}")
+
+    body = ci_sync.render_alert_body(
+        alert_key="domain:itl1",
+        title="[pipeline-alert] Upstream fetch failed for itl1",
+        domain="itl1",
+        stage="ingest",
+        error="URLError: HTTP 503",
+        run_url="https://github.com/owner/repo/actions/runs/1",
+        repo="owner/repo",
+    )
+    url1 = ci_sync.upsert_pipeline_alert(
+        repo="owner/repo",
+        alert_key="domain:itl1",
+        title="[pipeline-alert] Upstream fetch failed for itl1",
+        body=body,
+        run_cmd=_fake_run,
+    )
+    assert url1 == "https://github.com/owner/repo/issues/42"
+    assert any(c[:3] == ["gh", "label", "create"] for c in cmds)
+    assert sum(1 for c in cmds if c[:3] == ["gh", "issue", "create"]) == 1
+
+    url2 = ci_sync.upsert_pipeline_alert(
+        repo="owner/repo",
+        alert_key="domain:itl1",
+        title="[pipeline-alert] Upstream fetch failed for itl1",
+        body=body,
+        run_cmd=_fake_run,
+    )
+    assert url2 == "https://github.com/owner/repo/issues/42"
+    assert sum(1 for c in cmds if c[:3] == ["gh", "issue", "create"]) == 1
+    assert sum(1 for c in cmds if c[:3] == ["gh", "issue", "comment"]) == 1
+
+
+def test_compute_next_calver_increments_same_month_micro():
+    dec_16 = datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)
+    assert ci_sync.compute_next_calver([], now=dec_16) == "2026.12.0"
+    assert ci_sync.compute_next_calver(["boundaries-cache", "2026.11.3"], now=dec_16) == "2026.12.0"
+    assert ci_sync.compute_next_calver(["2026.12.0"], now=dec_16) == "2026.12.1"
+    assert (
+        ci_sync.compute_next_calver(
+            ["2026.12.0", "2026.12.9", "2026.12.10", "v2026.12.99"], now=dec_16
+        )
+        == "2026.12.11"
+    )
+
+
+def test_render_step_summary_handles_no_change_and_release_modes():
+    no_change = ci_sync.render_step_summary(
+        mode="monthly-sync",
+        status="no_changes",
+        probe_report={
+            "checked_at": "2026-12-16T06:00:00+00:00",
+            "has_changes": False,
+            "probes": [
+                {
+                    "target": "os_boundary_line",
+                    "changed": False,
+                    "status": "unchanged",
+                    "detail": "md5=abc",
+                }
+            ],
+            "probe_errors": [],
+        },
+    )
+    assert "No upstream changes" in no_change
+    assert "os_boundary_line" in no_change
+    assert "**Domain**" in no_change
+    assert "offline" not in no_change.lower()
+
+    rel_summary = ci_sync.render_step_summary(
+        mode="release",
+        status="published",
+        promoted_assets=["itl1.parquet", "itl1_subdivided.parquet"],
+        skipped_assets=["country.parquet"],
+        verify_status="passed",
+        release_tag="2026.12.0",
+        release_url="https://github.com/charlesroper/OSGB_Grids_Plus/releases/tag/2026.12.0",
+    )
+    assert "2026.12.0" in rel_summary
+    assert "itl1.parquet" in rel_summary
+    assert "country.parquet" in rel_summary
+    assert "offline" not in rel_summary.lower()
+
+
+def test_cli_main_dispatches_next_calver_and_diff_summary(tmp_path: Path, capsys, monkeypatch):
+    def _fake_run(cmd: list[str], **kwargs):
+        if cmd[:3] == ["gh", "release", "list"]:
+            payload = [{"tagName": "boundaries-cache"}, {"tagName": "2026.12.0"}]
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+        raise AssertionError(f"Unexpected cmd: {cmd}")
+
+    monkeypatch.setattr(ci_sync.subprocess, "run", _fake_run)
+    monkeypatch.setattr(
+        ci_sync, "_utc_now", lambda: datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
+    )
+    rc = ci_sync.main(["next-calver", "--repo", "owner/repo"])
+    assert rc == 0
+    assert capsys.readouterr().out.strip() == "2026.12.1"
+
+    old_m = tmp_path / "old_manifest.json"
+    new_m = tmp_path / "new_manifest.json"
+    old_s = tmp_path / "old_snapshots.json"
+    new_s = tmp_path / "new_snapshots.json"
+    out_md = tmp_path / "pr_body.md"
+    old_m.write_text(json.dumps(_manifest(tile_100_rows=60)))
+    new_m.write_text(json.dumps(_manifest(tile_100_rows=61)))
+    old_s.write_text(json.dumps(_snapshots(park_entities=15)))
+    new_s.write_text(json.dumps(_snapshots(park_entities=16)))
+
+    rc2 = ci_sync.main(
+        [
+            "diff-summary",
+            "--old-manifest",
+            str(old_m),
+            "--new-manifest",
+            str(new_m),
+            "--old-snapshots",
+            str(old_s),
+            "--new-snapshots",
+            str(new_s),
+            "--out",
+            str(out_md),
+        ]
+    )
+    assert rc2 == 0
+    assert "60 -> 61" in out_md.read_text()
+
+    sum_md = tmp_path / "step_summary.md"
+    rc3 = ci_sync.main(
+        [
+            "step-summary",
+            "--mode",
+            "monthly-sync",
+            "--status",
+            "no_changes",
+            "--out",
+            str(sum_md),
+        ]
+    )
+    assert rc3 == 0
+    assert "No upstream changes" in sum_md.read_text()
+
+
+def test_workflows_contain_required_triggers_permissions_and_safeguards():
+    repo_root = Path(__file__).resolve().parent.parent
+    sync_yml = (repo_root / ".github" / "workflows" / "monthly-boundary-sync.yml").read_text()
+    release_yml = (repo_root / ".github" / "workflows" / "release.yml").read_text()
+
+    assert "cron: '0 6 1 * *'" in sync_yml
+    assert "workflow_dispatch:" in sync_yml
+    assert "run_benchmark:" in sync_yml
+    assert "--resolutions 100km 50km 20km 10km" in sync_yml
+    assert "--force-with-lease" in sync_yml
+    assert "boundaries-cache-staging" in sync_yml
+    assert "GITHUB_STEP_SUMMARY" in sync_yml
+    assert "::group::" in sync_yml
+    assert "FIELD_NOTES.md" not in sync_yml
+
+    assert "paths:\n      - 'manifest.json'" in release_yml
+    assert "promote-staging" in release_yml
+    assert "next-calver" in release_yml
+    assert "publish-release" in release_yml
+    assert "verify_pipeline.py" in release_yml
+    assert "GITHUB_STEP_SUMMARY" in release_yml
+    assert "::group::" in release_yml

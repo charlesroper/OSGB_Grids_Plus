@@ -24,6 +24,8 @@ from typing import TypedDict
 
 import duckdb
 
+from fetch_enrichments import DEFAULT_REPO, RELEASE_TAG, publish_release_assets
+
 RAW_DIR = Path("data/raw")
 MARINE_DIR = RAW_DIR / "marine"
 CACHE_DIR = Path("data/cache")
@@ -293,14 +295,29 @@ def build_subdivided_cache(marine_parquets: list[tuple[str, Path]]) -> dict:
     }
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description="Fetch GB 12NM boundaries and build subdivided GeoParquet cache."
     )
     parser.add_argument(
         "--force", action="store_true", help="Re-download and reconvert all raw boundary files."
     )
-    args = parser.parse_args()
+    parser.add_argument(
+        "--publish",
+        action="store_true",
+        help="Publish subdivided boundary cache and source metadata to GitHub Release.",
+    )
+    parser.add_argument(
+        "--release-tag",
+        default=RELEASE_TAG,
+        help=f"GitHub Release tag for publishing (default: {RELEASE_TAG}).",
+    )
+    parser.add_argument(
+        "--repo",
+        default=DEFAULT_REPO,
+        help=f"GitHub repository slug owner/name (default: {DEFAULT_REPO}).",
+    )
+    args = parser.parse_args(argv)
 
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     os_meta = fetch_os_boundary_line(force=args.force)
@@ -320,6 +337,13 @@ def main() -> None:
         + "\n"
     )
     print(f"Wrote {META_JSON}")
+    if args.publish:
+        publish_release_assets(
+            [CACHE_PARQUET, META_JSON],
+            release_tag=args.release_tag,
+            repo=args.repo,
+            create_if_missing=(args.release_tag != RELEASE_TAG),
+        )
 
 
 if __name__ == "__main__":

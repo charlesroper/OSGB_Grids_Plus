@@ -37,6 +37,15 @@ Generated directly from DuckDB `ST_AsSVG` and `ST_SimplifyPreserveTopology` with
 | --- | --- |
 | ![Great Britain 12NM National Overview showing active 100 km grid tiles and onshore countries](docs/assets/gb_overview.svg) | ![Coastal Hectad Inset for SS48 showing 2 km DINTY tetrads and 1 km onshore/offshore tiles](docs/assets/coastal_hectad_inset.svg) |
 
+## How dataset releases are versioned
+
+Dataset releases use bare Calendar Versioning (**CalVer**) in `YYYY.0M.MICRO` format with no `v` prefix (eg `2026.12.0`).
+
+- **Monthly updates (`YYYY.0M`):** A new year-month release is published when monthly UK boundary checks merge into `main`.
+- **Same-month updates (`MICRO`):** Extra releases in the same UTC month increment the final number (`2026.12.1`, `2026.12.2`).
+- **What each release includes:** Every `Latest` release attaches all seven GeoParquet grid layers (`dist/bng_grid_*.parquet`), the administrative bridge (`dist/bng_admin_bridge.parquet`), the multi-layer GeoPackage (`dist/osgb_grids.gpkg`), `manifest.json` and `enrichment_snapshots.json`.
+- **Internal cache tag (`boundaries-cache`):** Stays non-latest and stores pre-processed UK boundary files used to rebuild datasets without calling external agency servers.
+
 ## Licence & Attribution
 
 The core BNG grid datasets, pipeline code, and Crown/ONS enrichments are released under the **UK Open Government Licence v3.0 (OGL v3.0)**. Third-party enrichment **Domains** carry their upstream licence and attribution per entry in `enrichments.toml` and `enrichment_snapshots.json` (for example, BRC/NBN Watsonian Vice-Counties under `GPL-3.0`).

@@ -708,15 +708,55 @@ class IngestionReport:
     failed: list[DomainFailure]
 
 
+def ensure_release_exists(
+    release_tag: str,
+    *,
+    repo: str = DEFAULT_REPO,
+    prerelease: bool = False,
+) -> None:
+    """Create the target GitHub Release if it does not already exist."""
+    view_res = subprocess.run(
+        ["gh", "release", "view", release_tag, "--repo", repo],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if view_res.returncode == 0:
+        return
+    cmd = [
+        "gh",
+        "release",
+        "create",
+        release_tag,
+        "--repo",
+        repo,
+        "--latest=false",
+        "--title",
+        release_tag,
+        "--notes",
+        "Automated staging cache for open monthly boundary sync PRs.",
+    ]
+    if prerelease:
+        cmd.append("--prerelease")
+    subprocess.run(cmd, check=True)
+
+
 def publish_release_assets(
     paths: list[Path],
     *,
     release_tag: str = RELEASE_TAG,
     repo: str = DEFAULT_REPO,
     large_asset_threshold: int | None = None,
+    create_if_missing: bool = False,
 ) -> None:
     if not paths:
         return
+    if create_if_missing:
+        ensure_release_exists(
+            release_tag,
+            repo=repo,
+            prerelease=(release_tag != RELEASE_TAG),
+        )
     threshold = (
         LARGE_ASSET_THRESHOLD_BYTES if large_asset_threshold is None else large_asset_threshold
     )
@@ -855,6 +895,7 @@ def run_ingestion(
                         release_tag=release_tag,
                         repo=repo,
                         large_asset_threshold=large_asset_threshold,
+                        create_if_missing=(release_tag != RELEASE_TAG),
                     )
                 domains_map[enrichment.domain] = meta
                 succeeded.append(enrichment.domain)
@@ -877,6 +918,7 @@ def run_ingestion(
                     release_tag=release_tag,
                     repo=repo,
                     large_asset_threshold=large_asset_threshold,
+                    create_if_missing=(release_tag != RELEASE_TAG),
                 )
             except Exception as exc:
                 failed.append(

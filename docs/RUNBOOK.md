@@ -57,17 +57,17 @@ Boundary ingestion is decoupled from the **Administrative Bridge** build per [AD
 
 1. **Ingest and validate upstream Domains (`fetch_enrichments.py`):**
    ```bash
-   # All registered Domains, publishing verified dual Boundary Snapshots + index to boundaries-cache
+   # All registered Domains, publishing verified dual Boundary Snapshots and index to boundaries-cache
    uv run fetch_enrichments.py --publish
 
-   # Re-fetch selected Domains only (e.g. recovering after an upstream agency outage)
+   # Re-fetch selected Domains only (eg recovering after an upstream agency outage)
    uv run fetch_enrichments.py --domain itl1 --domain national_park --force --publish
 
-   # CI / automation failure summary output
-   FAILURE_SUMMARY_JSON=enrichment_failures.json uv run fetch_enrichments.py --publish
+   # CI staging run (uploads to boundaries-cache-staging and prints FAILURE_SUMMARY_JSON={...} on stderr if any Domain fails)
+   uv run fetch_enrichments.py --domain itl1 --force --publish --release-tag boundaries-cache-staging
    ```
-   - Builds dual `EPSG:27700` GeoParquets per **Domain** inside temporary staging (`<domain>.parquet` intact + `<domain>_subdivided.parquet` `<= 256` vertices/fragment), repairs invalid MultiPolygons via `ST_MakeValid` *before* `ST_Dump`, checks `EPSG:27700` CRS and BNG bounds, and atomically replaces snapshots and `enrichment_snapshots.json` only after validation passes.
-   - A failing upstream agency never overwrites prior snapshots or index entries (`0`-exit only when every requested **Domain** succeeds; partial failures exit `1` and emit `FAILURE_SUMMARY_JSON`).
+   - Builds dual `EPSG:27700` GeoParquets per **Domain** inside temporary staging (`<domain>.parquet` intact and `<domain>_subdivided.parquet` `<= 256` vertices/fragment), repairs invalid MultiPolygons via `ST_MakeValid` *before* `ST_Dump`, checks `EPSG:27700` CRS and BNG bounds, and atomically replaces snapshots and `enrichment_snapshots.json` only after validation passes.
+   - A failing upstream agency never overwrites prior snapshots or index entries (`0`-exit only when every requested **Domain** succeeds; partial failures exit `1` and print `FAILURE_SUMMARY_JSON={...}` on `stderr`).
    - Assets `<= LARGE_ASSET_THRESHOLD_BYTES` (see `fetch_enrichments.py`) upload via `gh release upload boundaries-cache ... --clobber`; larger assets skip upload when the remote asset `digest` already matches SHA-256, otherwise delete the stale asset ID and stream via `curl --http1.1 -fsSL` with retries and Bearer tokens redacted from error messages.
 2. **Build the offline bridge (`build_bridge.py`):**
    ```bash
@@ -93,6 +93,49 @@ When onboarding a new UK ArcGIS FeatureServer/MapServer or WFS source to `enrich
 2. **Check statutory feature count (`?where=1=1&returnCountOnly=true&f=json`):** Cross-check returned counts against published UK statutory totals before indexing geometries (e.g. `administrative:nsareas` on `ogc.nature.scot` returns 5 NatureScot Operational Areas rather than all 40 Scottish National Scenic Areas on `ScotGov/ProtectedSites/MapServer/3`).
 3. **Request native BNG coordinates (`outSR=27700`):** Fetch ArcGIS REST services directly in `EPSG:27700` (`f=geojson`) via 2-step ObjectID chunking (`returnIdsOnly=true`, then `objectIds=...`) so `featureserver` and `composite` **Domains** resume cleanly per chunk without hitting server payload caps.
 4. **Prevent cross-border duplication and integer ID collisions:** Check cross-border extents visually/quantitatively (e.g. Natural England covers all of Wye Valley across the Wales border, so NRW requires `where = "AONB_NAME NOT LIKE 'WYE VALLEY%'"`) and namespace integer codes on `composite` sub-sources with `code_prefix` (`ENL-`, `WNL-`, `SNSA-`).
+
+## Automated Monthly Sync, Staging Promotion & CalVer Releases
+
+Automated CI/CD separates upstream checks from dataset release builds per [ADR 0002](adr/0002-staged-sync-and-calver-releases.md).
+
+### Upstream Probes (`check_upstream.py`)
+
+Run lightweight probes before full downloads start:
+
+```bash
+uv run check_upstream.py --json-out /tmp/probe.json
+```
+
+- Compares OS Boundary-Line API `md5` against `manifest.json` (`upstream_sources.os_boundary_line.upstream_md5`).
+- Checks ArcGIS `editingInfo.lastEditDate > fetched_at` and `returnCountOnly=true` counts against `entity_count` or `object_ids`.
+- Flags a **Domain** for SHA-256 verification if its ArcGIS server omits `editingInfo`.
+- Skips commit-pinned `vice_county` unless its URL commit SHA changes in `enrichments.toml`.
+- Pass `--force` to mark all boundaries and **Domains** for refresh without probes.
+
+### Monthly Sync Workflow (`.github/workflows/monthly-boundary-sync.yml`)
+
+Runs on the 1st of each UTC month at `06:00` (`schedule: '0 6 1 * *'`) and supports `workflow_dispatch`:
+
+- Leave `force` and `run_benchmark` set to `false` for normal upstream checks.
+- Set `force: true` to download boundaries and all **Domains** even when probes show zero changes.
+- Set `run_benchmark: true` to run `uv run benchmark_subdivide.py --resolutions 100km 50km 20km 10km` from `boundaries-cache` and skip the sync job.
+- During a sync with updates, the workflow uploads changed **Boundary Snapshots** (plus `gb_12nm_subdivided.parquet` and `boundary_sources.json` via `fetch_boundaries.py --publish --release-tag boundaries-cache-staging`) to the `boundaries-cache-staging` pre-release.
+- The workflow commits `enrichment_snapshots.json`, `manifest.json` and regenerated `docs/assets/*.svg` to `sync/monthly-boundaries` via `git push --force-with-lease` and creates or edits one rolling PR with an STE-80 Data Diff Summary and reviewer commands. It never modifies `docs/FIELD_NOTES.md`.
+
+### Failure Handling & `pipeline-alert` Deduplication
+
+- If an external **Domain** endpoint fails during download, the workflow keeps its previous valid **Boundary Snapshot**, opens healthy **Domain** updates in the PR and records a `pipeline-alert` issue.
+- If `verify_pipeline.py` or `DOMAIN_INVARIANTS` fails, the workflow blocks PR creation and opens or updates a `pipeline-alert` issue with the error diff.
+- `ci_sync.py alert` creates the `pipeline-alert` label if absent and checks `<!-- pipeline-alert-key: ... -->` markers on open issues so repeated failures add dated comments instead of duplicate issues.
+
+### Release Workflow (`.github/workflows/release.yml`)
+
+Triggers on `push` to `main` when `manifest.json` changes (or via `workflow_dispatch`):
+
+1. Promote changed assets from `boundaries-cache-staging` to `boundaries-cache` via `uv run ci_sync.py promote-staging` (skipping files with matching remote SHA-256 digests).
+2. Hydrate `gb_12nm_subdivided.parquet` and `boundary_sources.json` from `boundaries-cache`, then run `uv run build_grids.py` and `uv run build_bridge.py` using only saved boundary files from `boundaries-cache`, with no requests to external UK agency servers.
+3. Run `uv run verify_pipeline.py`.
+4. Compute the next bare CalVer tag (`YYYY.0M.MICRO`, eg `2026.12.0`) via `uv run ci_sync.py next-calver`, publish the release marked `Latest` with all `dist/*`, `manifest.json` and `enrichment_snapshots.json` assets via `uv run ci_sync.py publish-release` and mark `boundaries-cache` non-latest.
 
 ## Visual SVG Inspection
 
