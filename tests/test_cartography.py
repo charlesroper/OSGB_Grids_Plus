@@ -98,6 +98,18 @@ def _write_synthetic_cartography_inputs(tmp_path: Path) -> tuple[Path, Path]:
     return dist_dir, country_parquet
 
 
+def _parse_valid_svg(svg_path: Path) -> ET.Element:
+    assert svg_path.exists()
+    size = svg_path.stat().st_size
+    assert 0 < size < 100_000, f"{svg_path.name} size {size} bytes out of budget"
+    root = ET.fromstring(svg_path.read_text())
+    assert root.tag == f"{SVG_NS}svg"
+    assert root.attrib.get("viewBox")
+    paths = [el.attrib.get("d", "") for el in root.findall(f".//{SVG_NS}path")]
+    assert paths and all(d.strip() for d in paths)
+    return root
+
+
 def test_build_cartography_generates_valid_svgs_on_synthetic_data(tmp_path: Path) -> None:
     dist_dir, country_parquet = _write_synthetic_cartography_inputs(tmp_path)
     out_dir = tmp_path / "assets"
@@ -115,27 +127,12 @@ def test_build_cartography_generates_valid_svgs_on_synthetic_data(tmp_path: Path
         ]
     )
 
-    overview_path = out_dir / "gb_overview.svg"
-    inset_path = out_dir / "coastal_hectad_inset.svg"
-    assert overview_path.exists()
-    assert inset_path.exists()
-    assert overview_path.stat().st_size < 100_000
-    assert inset_path.stat().st_size < 100_000
-
-    overview_root = ET.fromstring(overview_path.read_text())
-    assert overview_root.tag == f"{SVG_NS}svg"
-    assert overview_root.attrib.get("viewBox")
-    overview_paths = [el.attrib.get("d", "") for el in overview_root.findall(f".//{SVG_NS}path")]
-    assert overview_paths and all(d.strip() for d in overview_paths)
+    overview_root = _parse_valid_svg(out_dir / "gb_overview.svg")
     overview_texts = {(el.text or "").strip() for el in overview_root.findall(f".//{SVG_NS}text")}
     assert "SS" in overview_texts
+    assert any("1 × 100 km Grid Tiles · 1 hectads" in t for t in overview_texts)
 
-    inset_root = ET.fromstring(inset_path.read_text())
-    assert inset_root.tag == f"{SVG_NS}svg"
-    assert inset_root.attrib.get("viewBox")
-    inset_paths = [el.attrib.get("d", "") for el in inset_root.findall(f".//{SVG_NS}path")]
-    assert inset_paths and all(d.strip() for d in inset_paths)
-
+    inset_root = _parse_valid_svg(out_dir / "coastal_hectad_inset.svg")
     tetrad_labels = {
         (el.text or "").strip()
         for el in inset_root.findall(f".//{SVG_NS}text")
@@ -160,10 +157,4 @@ def test_build_cartography_real_data_under_100kb(tmp_path: Path) -> None:
     build_cartography.main(["--output-dir", str(tmp_path)])
 
     for filename in ("gb_overview.svg", "coastal_hectad_inset.svg"):
-        svg_path = tmp_path / filename
-        assert svg_path.exists()
-        size = svg_path.stat().st_size
-        assert 1_000 < size < 100_000, f"{filename} size {size} bytes out of budget"
-        root = ET.fromstring(svg_path.read_text())
-        assert root.tag == f"{SVG_NS}svg"
-        assert root.attrib.get("viewBox")
+        _parse_valid_svg(tmp_path / filename)

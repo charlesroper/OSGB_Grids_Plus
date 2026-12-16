@@ -107,6 +107,10 @@ def generate_national_overview(
         WHERE ST_Area(geom) >= 4000000
     """).fetchall()
 
+    p10_count_row = con.execute(f"SELECT COUNT(*) FROM read_parquet('{p10}')").fetchone()
+    assert p10_count_row is not None
+    n_hectads = int(p10_count_row[0])
+
     tiles_100km = con.execute(f"""
         SELECT
             bng_ref,
@@ -115,6 +119,7 @@ def generate_national_overview(
         FROM read_parquet('{p100}')
         ORDER BY bng_ref
     """).fetchall()
+    n_100km = len(tiles_100km)
 
     parts: list[str] = [
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-40 -1385 780 1445" width="780" height="1445" role="img" aria-labelledby="title desc">',
@@ -135,7 +140,7 @@ def generate_national_overview(
         "    .attr { font-size: 11px; fill: #64748b; }",
         "  </style>",
         '  <text x="0" y="-1348" class="title">OSGB Grids Plus — Great Britain 12NM Overview</text>',
-        '  <text x="0" y="-1324" class="subtitle">British National Grid (EPSG:27700) · 700 × 1,300 km extent · 60 active 100 km tiles · 4,130 hectads</text>',
+        f'  <text x="0" y="-1324" class="subtitle">British National Grid (EPSG:27700) · 700 × 1,300 km extent · {n_100km:,} × 100 km Grid Tiles · {n_hectads:,} hectads</text>',
         '  <rect x="0" y="-1300" width="700" height="1300" class="bng-frame" />',
         '  <g id="extent-12nm">',
     ]
@@ -181,6 +186,10 @@ def generate_national_overview(
         ]
     )
 
+    return _write_svg(output_path, parts)
+
+
+def _write_svg(output_path: Path, parts: list[str]) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text("\n".join(parts) + "\n")
     return output_path
@@ -215,20 +224,22 @@ def generate_coastal_hectad_inset(
 
     # 1 SVG unit = 10 metres (so the 10 km x 10 km hectad spans 0..1000 x -1000..0)
     scale = 0.1
+    con.execute(
+        f"""
+        CREATE OR REPLACE TEMP TABLE _inset_land AS
+        SELECT (unnest(ST_Dump(ST_Intersection(c.geometry, ST_MakeEnvelope(?, ?, ?, ?))))).geom AS geom
+        FROM read_parquet('{country_parquet}') c
+        WHERE ST_Intersects(c.geometry, ST_MakeEnvelope(?, ?, ?, ?))
+        """,
+        [xmin, ymin, xmax, ymax, xmin, ymin, xmax, ymax],
+    )
+
     tiles_1km = con.execute(
         f"""
-        WITH env AS (
-            SELECT ST_MakeEnvelope(?, ?, ?, ?) AS box
-        ),
-        land AS (
-            SELECT ST_Intersection(c.geometry, env.box) AS geom
-            FROM read_parquet('{country_parquet}') c, env
-            WHERE ST_Intersects(c.geometry, env.box)
-        ),
-        onshore_1km AS (
+        WITH onshore_1km AS (
             SELECT DISTINCT t.bng_ref
             FROM read_parquet('{p1}') t
-            JOIN land l ON ST_Intersects(t.geometry, l.geom)
+            JOIN _inset_land l ON ST_Intersects(t.geometry, l.geom)
             WHERE t.tile_10km = ?
             GROUP BY t.bng_ref
             HAVING SUM(ST_Area(ST_Intersection(t.geometry, l.geom))) >= 1.0
@@ -243,21 +254,13 @@ def generate_coastal_hectad_inset(
         WHERE t.tile_10km = ?
         ORDER BY t.bng_ref
         """,
-        [xmin, ymin, xmax, ymax, hectad, xmin, ymin, hectad],
+        [hectad, xmin, ymin, hectad],
     ).fetchall()
 
     coast_paths = [
         row[0]
         for row in con.execute(
             f"""
-            WITH env AS (
-                SELECT ST_MakeEnvelope(?, ?, ?, ?) AS box
-            ),
-            clipped AS (
-                SELECT (unnest(ST_Dump(ST_Intersection(c.geometry, env.box)))).geom AS geom
-                FROM read_parquet('{country_parquet}') c, env
-                WHERE ST_Intersects(c.geometry, env.box)
-            )
             SELECT ST_AsSVG(
                 ST_Scale(
                     ST_Translate(ST_SimplifyPreserveTopology(geom, 25), ?, ?),
@@ -267,10 +270,10 @@ def generate_coastal_hectad_inset(
                 true,
                 0
             ) AS d
-            FROM clipped
+            FROM _inset_land
             WHERE ST_Area(geom) >= 1.0
             """,
-            [xmin, ymin, xmax, ymax, -xmin, -ymin],
+            [-xmin, -ymin],
         ).fetchall()
         if row[0]
     ]
@@ -278,7 +281,6 @@ def generate_coastal_hectad_inset(
     tetrads_2km = con.execute(
         f"""
         SELECT
-            bng_ref,
             right(bng_ref, 1) AS tetrad_letter,
             CAST(ROUND((ST_XMin(geometry) - ?) * {scale}) AS INTEGER) AS x_u,
             CAST(ROUND(-(ST_YMax(geometry) - ?) * {scale}) AS INTEGER) AS y_u
@@ -328,7 +330,7 @@ def generate_coastal_hectad_inset(
     parts.append("  </g>")
 
     parts.append('  <g id="tetrads-2km">')
-    for _, letter, x_u, y_u in tetrads_2km:
+    for letter, x_u, y_u in tetrads_2km:
         parts.append(
             f'    <rect x="{x_u}" y="{y_u}" width="200" height="200" class="tetrad-box" />'
         )
@@ -364,9 +366,7 @@ def generate_coastal_hectad_inset(
         ]
     )
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text("\n".join(parts) + "\n")
-    return output_path
+    return _write_svg(output_path, parts)
 
 
 def main(argv: list[str] | None = None) -> None:

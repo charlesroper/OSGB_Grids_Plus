@@ -182,7 +182,7 @@ def _run_build(con: duckdb.DuckDBPyConnection, *, full_extent: bool, t_total: fl
     n_active_100km = active_row[0]
     stage1_label = "Full extent" if full_extent else "Stage 1 pruning"
     print(
-        f"{stage1_label}: {n_active_100km}/91 active 100km squares ({time.perf_counter() - t0:.2f}s)"
+        f"{stage1_label}: {n_active_100km}/91 active 100km Grid Tiles ({time.perf_counter() - t0:.2f}s)"
     )
 
     outputs_meta: dict[str, dict] = {}

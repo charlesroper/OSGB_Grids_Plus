@@ -48,6 +48,15 @@ def synthetic_grid_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
+def _assert_crs_and_schema(con, parquet_path: Path) -> None:
+    verify_pipeline.check_geoparquet_crs(con, parquet_path)
+    cols = [
+        r[0]
+        for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{parquet_path}')").fetchall()
+    ]
+    assert cols == verify_pipeline.EXPECTED_COLUMNS
+
+
 def test_build_grids_default_filters_to_gb_12nm_extent(synthetic_grid_env: Path) -> None:
     build_grids.main([])
 
@@ -59,13 +68,8 @@ def test_build_grids_default_filters_to_gb_12nm_extent(synthetic_grid_env: Path)
     try:
         p100 = dist_dir / "bng_grid_100km.parquet"
         p50 = dist_dir / "bng_grid_50km.parquet"
-        verify_pipeline.check_geoparquet_crs(con, p100)
-        verify_pipeline.check_geoparquet_crs(con, p50)
-
-        cols = [
-            r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{p100}')").fetchall()
-        ]
-        assert cols == verify_pipeline.EXPECTED_COLUMNS
+        _assert_crs_and_schema(con, p100)
+        _assert_crs_and_schema(con, p50)
 
         rows_100 = con.execute(
             f"SELECT bng_ref, england, wales, scotland FROM read_parquet('{p100}')"
@@ -93,13 +97,8 @@ def test_build_grids_full_extent_emits_unfiltered_bng_rectangle(
     try:
         p100 = dist_dir / "bng_grid_100km.parquet"
         p50 = dist_dir / "bng_grid_50km.parquet"
-        verify_pipeline.check_geoparquet_crs(con, p100)
-        verify_pipeline.check_geoparquet_crs(con, p50)
-
-        cols = [
-            r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{p50}')").fetchall()
-        ]
-        assert cols == verify_pipeline.EXPECTED_COLUMNS
+        _assert_crs_and_schema(con, p100)
+        _assert_crs_and_schema(con, p50)
 
         count_100 = con.execute(f"SELECT COUNT(*) FROM read_parquet('{p100}')").fetchone()
         assert count_100 == (91,)
