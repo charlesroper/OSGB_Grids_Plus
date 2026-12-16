@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+import argparse
+import contextlib
 import hashlib
 import json
 import subprocess
@@ -102,7 +104,20 @@ def open_duckdb() -> duckdb.DuckDBPyConnection:
     return con
 
 
-def main() -> None:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Generate all 7 British National Grid (EPSG:27700) core layers."
+    )
+    parser.add_argument(
+        "--full-extent",
+        action="store_true",
+        help="Emit the unfiltered 700km x 1300km BNG rectangle instead of pruning to GB 12NM.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
     if not BOUNDARY_CACHE.exists():
         raise FileNotFoundError(
             f"Missing subdivided boundary cache at {BOUNDARY_CACHE}. Run fetch_boundaries.py first."
@@ -113,7 +128,12 @@ def main() -> None:
         GPKG_PATH.unlink()
 
     t_total = time.perf_counter()
-    con = open_duckdb()
+    with contextlib.closing(open_duckdb()) as con:
+        _run_build(con, full_extent=args.full_extent, t_total=t_total)
+
+
+def _run_build(con: duckdb.DuckDBPyConnection, *, full_extent: bool, t_total: float) -> None:
+    join_kind = "LEFT JOIN" if full_extent else "JOIN"
 
     con.execute(f"""
         CREATE TABLE boundaries AS
@@ -124,9 +144,9 @@ def main() -> None:
     b_rows = b_row[0]
     print(f"Loaded {b_rows:,} subdivided boundary fragments from {BOUNDARY_CACHE}")
 
-    # Stage 1: active 100km squares intersecting GB 12NM (>= 1.0 m^2)
+    # Stage 1: active 100km squares intersecting GB 12NM (>= 1.0 m^2), or all 91 in --full-extent
     t0 = time.perf_counter()
-    con.execute("""
+    con.execute(f"""
         CREATE TABLE active_100km AS
         WITH tiles AS (
             SELECT
@@ -154,14 +174,15 @@ def main() -> None:
             COALESCE(bool_or(h.country = 'scotland'), FALSE) AS scotland,
             t.geometry
         FROM tiles t
-        JOIN hits h ON t.bng_ref = h.bng_ref
+        {join_kind} hits h ON t.bng_ref = h.bng_ref
         GROUP BY t.x, t.y, t.bng_ref, t.geometry
     """)
     active_row = con.execute("SELECT COUNT(*) FROM active_100km").fetchone()
     assert active_row is not None
     n_active_100km = active_row[0]
+    stage1_label = "Full extent" if full_extent else "Stage 1 pruning"
     print(
-        f"Stage 1 pruning: {n_active_100km}/91 active 100km squares ({time.perf_counter() - t0:.2f}s)"
+        f"{stage1_label}: {n_active_100km}/91 active 100km squares ({time.perf_counter() - t0:.2f}s)"
     )
 
     outputs_meta: dict[str, dict] = {}
@@ -222,7 +243,7 @@ def main() -> None:
                         COALESCE(bool_or(h.country = 'scotland'), FALSE) AS scotland,
                         c.geometry
                     FROM candidates c
-                    JOIN hits h ON c.bng_ref = h.bng_ref
+                    {join_kind} hits h ON c.bng_ref = h.bng_ref
                     GROUP BY c.x, c.y, c.bng_ref, c.tile_100km, c.geometry
                 )
                 SELECT
@@ -274,6 +295,7 @@ def main() -> None:
     upstream_meta = json.loads(RAW_META_PATH.read_text()) if RAW_META_PATH.exists() else {}
     manifest = {
         "schema_version": "1.0",
+        "extent": "full" if full_extent else "gb_12nm",
         "built_at": datetime.now(timezone.utc).isoformat(),
         "versions": {
             "duckdb": duckdb.__version__,

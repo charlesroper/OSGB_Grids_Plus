@@ -21,11 +21,21 @@ All seven layers share an identical schema (`bng_ref`, `tile_100km`, `tile_10km`
 ```bash
 uv sync
 uv run fetch_boundaries.py
-uv run build_grids.py
+uv run build_grids.py            # GB 12NM extent (default)
+uv run build_grids.py --full-extent  # Optional: unfiltered 700km x 1,300km BNG rectangle
+uv run build_cartography.py      # Optional: render <100 KB SVG overview & coastal inset
 uv run verify_pipeline.py
 ```
 
 Outputs are written to `dist/*.parquet` (GeoParquet with `EPSG:27700` PROJJSON metadata) and `dist/osgb_grids.gpkg` (multi-layer GeoPackage).
+
+## Cartography (`docs/assets/`)
+
+Generated directly from DuckDB `ST_AsSVG` and `ST_SimplifyPreserveTopology` with zero extra Python dependencies:
+
+| National Overview (`gb_overview.svg`) | Coastal Hectad Inset (`coastal_hectad_inset.svg`) |
+| --- | --- |
+| ![Great Britain 12NM National Overview showing active 100 km grid tiles and onshore countries](docs/assets/gb_overview.svg) | ![Coastal Hectad Inset for SS48 showing 2 km DINTY tetrads and 1 km onshore/offshore tiles](docs/assets/coastal_hectad_inset.svg) |
 
 ## Licence & Attribution
 

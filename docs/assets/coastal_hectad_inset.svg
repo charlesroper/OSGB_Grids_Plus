@@ -1,0 +1,204 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-75 -1120 1135 1235" width="900" height="980" role="img" aria-labelledby="title desc">
+  <title id="title">OSGB Grids Plus — Coastal Hectad Inset (SS48)</title>
+  <desc id="desc">10 km hectad SS48 showing onshore coastline, 2 km DINTY tetrads, and 1 km onshore/offshore grid tiles.</desc>
+  <style>
+    svg { background: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }
+    .title { font-size: 28px; font-weight: 700; fill: #0f172a; }
+    .subtitle { font-size: 16px; fill: #475569; }
+    .tile-offshore { fill: #dbeafe; stroke: #93c5fd; stroke-width: 1; }
+    .tile-onshore { fill: #ecfdf5; stroke: #6ee7b7; stroke-width: 1; }
+    .coastline { fill: #bbf7d0; fill-opacity: 0.65; stroke: #047857; stroke-width: 2.2; }
+    .tetrad-box { fill: none; stroke: #1e293b; stroke-width: 2.2; }
+    .tetrad-label { font-size: 38px; font-weight: 700; fill: #0f172a; fill-opacity: 0.42; text-anchor: middle; dominant-baseline: central; }
+    .hectad-border { fill: none; stroke: #0f172a; stroke-width: 3.5; }
+    .axis-label { font-size: 15px; fill: #475569; text-anchor: middle; }
+    .axis-label-y { font-size: 15px; fill: #475569; text-anchor: end; dominant-baseline: central; }
+    .legend-text { font-size: 15px; fill: #334155; dominant-baseline: central; }
+    .attr { font-size: 13px; fill: #64748b; }
+  </style>
+  <text x="0" y="-1072" class="title">Coastal Hectad Inset — SS48</text>
+  <text x="0" y="-1040" class="subtitle">2 km DINTY Tetrads (A–Z omitting O) &amp; 1 km Grid Tiles · EPSG:27700</text>
+  <g id="tiles-1km">
+    <rect x="0" y="-100" width="100" height="100" class="tile-offshore" data-ref="SS4080" />
+    <rect x="0" y="-200" width="100" height="100" class="tile-offshore" data-ref="SS4081" />
+    <rect x="0" y="-300" width="100" height="100" class="tile-offshore" data-ref="SS4082" />
+    <rect x="0" y="-400" width="100" height="100" class="tile-offshore" data-ref="SS4083" />
+    <rect x="0" y="-500" width="100" height="100" class="tile-offshore" data-ref="SS4084" />
+    <rect x="0" y="-600" width="100" height="100" class="tile-offshore" data-ref="SS4085" />
+    <rect x="0" y="-700" width="100" height="100" class="tile-onshore" data-ref="SS4086" />
+    <rect x="0" y="-800" width="100" height="100" class="tile-onshore" data-ref="SS4087" />
+    <rect x="0" y="-900" width="100" height="100" class="tile-onshore" data-ref="SS4088" />
+    <rect x="0" y="-1000" width="100" height="100" class="tile-offshore" data-ref="SS4089" />
+    <rect x="100" y="-100" width="100" height="100" class="tile-offshore" data-ref="SS4180" />
+    <rect x="100" y="-200" width="100" height="100" class="tile-offshore" data-ref="SS4181" />
+    <rect x="100" y="-300" width="100" height="100" class="tile-offshore" data-ref="SS4182" />
+    <rect x="100" y="-400" width="100" height="100" class="tile-offshore" data-ref="SS4183" />
+    <rect x="100" y="-500" width="100" height="100" class="tile-offshore" data-ref="SS4184" />
+    <rect x="100" y="-600" width="100" height="100" class="tile-offshore" data-ref="SS4185" />
+    <rect x="100" y="-700" width="100" height="100" class="tile-onshore" data-ref="SS4186" />
+    <rect x="100" y="-800" width="100" height="100" class="tile-onshore" data-ref="SS4187" />
+    <rect x="100" y="-900" width="100" height="100" class="tile-onshore" data-ref="SS4188" />
+    <rect x="100" y="-1000" width="100" height="100" class="tile-onshore" data-ref="SS4189" />
+    <rect x="200" y="-100" width="100" height="100" class="tile-offshore" data-ref="SS4280" />
+    <rect x="200" y="-200" width="100" height="100" class="tile-offshore" data-ref="SS4281" />
+    <rect x="200" y="-300" width="100" height="100" class="tile-offshore" data-ref="SS4282" />
+    <rect x="200" y="-400" width="100" height="100" class="tile-offshore" data-ref="SS4283" />
+    <rect x="200" y="-500" width="100" height="100" class="tile-offshore" data-ref="SS4284" />
+    <rect x="200" y="-600" width="100" height="100" class="tile-offshore" data-ref="SS4285" />
+    <rect x="200" y="-700" width="100" height="100" class="tile-onshore" data-ref="SS4286" />
+    <rect x="200" y="-800" width="100" height="100" class="tile-onshore" data-ref="SS4287" />
+    <rect x="200" y="-900" width="100" height="100" class="tile-onshore" data-ref="SS4288" />
+    <rect x="200" y="-1000" width="100" height="100" class="tile-onshore" data-ref="SS4289" />
+    <rect x="300" y="-100" width="100" height="100" class="tile-offshore" data-ref="SS4380" />
+    <rect x="300" y="-200" width="100" height="100" class="tile-offshore" data-ref="SS4381" />
+    <rect x="300" y="-300" width="100" height="100" class="tile-offshore" data-ref="SS4382" />
+    <rect x="300" y="-400" width="100" height="100" class="tile-offshore" data-ref="SS4383" />
+    <rect x="300" y="-500" width="100" height="100" class="tile-offshore" data-ref="SS4384" />
+    <rect x="300" y="-600" width="100" height="100" class="tile-onshore" data-ref="SS4385" />
+    <rect x="300" y="-700" width="100" height="100" class="tile-onshore" data-ref="SS4386" />
+    <rect x="300" y="-800" width="100" height="100" class="tile-onshore" data-ref="SS4387" />
+    <rect x="300" y="-900" width="100" height="100" class="tile-onshore" data-ref="SS4388" />
+    <rect x="300" y="-1000" width="100" height="100" class="tile-onshore" data-ref="SS4389" />
+    <rect x="400" y="-100" width="100" height="100" class="tile-offshore" data-ref="SS4480" />
+    <rect x="400" y="-200" width="100" height="100" class="tile-offshore" data-ref="SS4481" />
+    <rect x="400" y="-300" width="100" height="100" class="tile-offshore" data-ref="SS4482" />
+    <rect x="400" y="-400" width="100" height="100" class="tile-offshore" data-ref="SS4483" />
+    <rect x="400" y="-500" width="100" height="100" class="tile-onshore" data-ref="SS4484" />
+    <rect x="400" y="-600" width="100" height="100" class="tile-onshore" data-ref="SS4485" />
+    <rect x="400" y="-700" width="100" height="100" class="tile-onshore" data-ref="SS4486" />
+    <rect x="400" y="-800" width="100" height="100" class="tile-onshore" data-ref="SS4487" />
+    <rect x="400" y="-900" width="100" height="100" class="tile-onshore" data-ref="SS4488" />
+    <rect x="400" y="-1000" width="100" height="100" class="tile-onshore" data-ref="SS4489" />
+    <rect x="500" y="-100" width="100" height="100" class="tile-offshore" data-ref="SS4580" />
+    <rect x="500" y="-200" width="100" height="100" class="tile-offshore" data-ref="SS4581" />
+    <rect x="500" y="-300" width="100" height="100" class="tile-offshore" data-ref="SS4582" />
+    <rect x="500" y="-400" width="100" height="100" class="tile-offshore" data-ref="SS4583" />
+    <rect x="500" y="-500" width="100" height="100" class="tile-onshore" data-ref="SS4584" />
+    <rect x="500" y="-600" width="100" height="100" class="tile-onshore" data-ref="SS4585" />
+    <rect x="500" y="-700" width="100" height="100" class="tile-onshore" data-ref="SS4586" />
+    <rect x="500" y="-800" width="100" height="100" class="tile-onshore" data-ref="SS4587" />
+    <rect x="500" y="-900" width="100" height="100" class="tile-onshore" data-ref="SS4588" />
+    <rect x="500" y="-1000" width="100" height="100" class="tile-onshore" data-ref="SS4589" />
+    <rect x="600" y="-100" width="100" height="100" class="tile-offshore" data-ref="SS4680" />
+    <rect x="600" y="-200" width="100" height="100" class="tile-offshore" data-ref="SS4681" />
+    <rect x="600" y="-300" width="100" height="100" class="tile-offshore" data-ref="SS4682" />
+    <rect x="600" y="-400" width="100" height="100" class="tile-offshore" data-ref="SS4683" />
+    <rect x="600" y="-500" width="100" height="100" class="tile-onshore" data-ref="SS4684" />
+    <rect x="600" y="-600" width="100" height="100" class="tile-onshore" data-ref="SS4685" />
+    <rect x="600" y="-700" width="100" height="100" class="tile-onshore" data-ref="SS4686" />
+    <rect x="600" y="-800" width="100" height="100" class="tile-onshore" data-ref="SS4687" />
+    <rect x="600" y="-900" width="100" height="100" class="tile-onshore" data-ref="SS4688" />
+    <rect x="600" y="-1000" width="100" height="100" class="tile-onshore" data-ref="SS4689" />
+    <rect x="700" y="-100" width="100" height="100" class="tile-offshore" data-ref="SS4780" />
+    <rect x="700" y="-200" width="100" height="100" class="tile-offshore" data-ref="SS4781" />
+    <rect x="700" y="-300" width="100" height="100" class="tile-offshore" data-ref="SS4782" />
+    <rect x="700" y="-400" width="100" height="100" class="tile-offshore" data-ref="SS4783" />
+    <rect x="700" y="-500" width="100" height="100" class="tile-onshore" data-ref="SS4784" />
+    <rect x="700" y="-600" width="100" height="100" class="tile-onshore" data-ref="SS4785" />
+    <rect x="700" y="-700" width="100" height="100" class="tile-onshore" data-ref="SS4786" />
+    <rect x="700" y="-800" width="100" height="100" class="tile-onshore" data-ref="SS4787" />
+    <rect x="700" y="-900" width="100" height="100" class="tile-onshore" data-ref="SS4788" />
+    <rect x="700" y="-1000" width="100" height="100" class="tile-onshore" data-ref="SS4789" />
+    <rect x="800" y="-100" width="100" height="100" class="tile-offshore" data-ref="SS4880" />
+    <rect x="800" y="-200" width="100" height="100" class="tile-offshore" data-ref="SS4881" />
+    <rect x="800" y="-300" width="100" height="100" class="tile-offshore" data-ref="SS4882" />
+    <rect x="800" y="-400" width="100" height="100" class="tile-offshore" data-ref="SS4883" />
+    <rect x="800" y="-500" width="100" height="100" class="tile-offshore" data-ref="SS4884" />
+    <rect x="800" y="-600" width="100" height="100" class="tile-onshore" data-ref="SS4885" />
+    <rect x="800" y="-700" width="100" height="100" class="tile-onshore" data-ref="SS4886" />
+    <rect x="800" y="-800" width="100" height="100" class="tile-onshore" data-ref="SS4887" />
+    <rect x="800" y="-900" width="100" height="100" class="tile-onshore" data-ref="SS4888" />
+    <rect x="800" y="-1000" width="100" height="100" class="tile-onshore" data-ref="SS4889" />
+    <rect x="900" y="-100" width="100" height="100" class="tile-offshore" data-ref="SS4980" />
+    <rect x="900" y="-200" width="100" height="100" class="tile-offshore" data-ref="SS4981" />
+    <rect x="900" y="-300" width="100" height="100" class="tile-offshore" data-ref="SS4982" />
+    <rect x="900" y="-400" width="100" height="100" class="tile-offshore" data-ref="SS4983" />
+    <rect x="900" y="-500" width="100" height="100" class="tile-onshore" data-ref="SS4984" />
+    <rect x="900" y="-600" width="100" height="100" class="tile-onshore" data-ref="SS4985" />
+    <rect x="900" y="-700" width="100" height="100" class="tile-onshore" data-ref="SS4986" />
+    <rect x="900" y="-800" width="100" height="100" class="tile-onshore" data-ref="SS4987" />
+    <rect x="900" y="-900" width="100" height="100" class="tile-onshore" data-ref="SS4988" />
+    <rect x="900" y="-1000" width="100" height="100" class="tile-onshore" data-ref="SS4989" />
+  </g>
+  <g id="coastline">
+    <path class="coastline" d="M 999.0489999999991 -485.0850000000006 l -1.609999999997626 -3.210000000000605 -10.560000000000628 4.370000000001198 -7.220000000001164 -12.170000000001153 -12.199999999999932 -4.389999999999418 3.220000000001164 -5.160000000000593 -8.950000000000045 -1.209999999997706 -0.080000000001746 -3.149999999999977 -5.189999999999372 6.5 -1.25 -7.290000000002351 -4.839999999999463 3.98000000000178 0.989999999999441 -5.389999999999475 -4.360000000000582 4.479999999998881 -2.979999999998881 -6.67000000000121 -4.260000000000559 1.550000000000068 -7.219999999998208 -6.759999999997717 -18.840000000002306 -1.549999999999954 -10.039999999999509 5.169999999998254 -9.373999999999 -4.713999999998464 -0.382000000000744 -5.673000000001139 -10.842000000001235 4.341000000000349 -6.469999999998322 -7.880999999999744 -20.683999999999628 -4.708000000001562 -2.782000000000721 -3.808999999999742 -0.617999999999256 3.638000000000488 -7.792000000001281 1.782000000000721 -3.432000000000698 -3.255999999999744 -2.784999999997694 2.892999999999233 -38.48099999999977 -5.892999999999233 -33.7670000000013 5.511999999999489 -26.570999999999117 13.435000000000628 -19.838000000000534 21.660000000000537 -4.270999999999162 20.176999999998998 11.825000000000045 29.029000000000792 9.607999999998697 11.25199999999893 -2.482000000000653 4.710000000000605 -10.941000000000372 3.772999999998149 1.745000000001141 18.415000000002294 -5.426999999998998 -9.71300000000042 -3.069000000000187 7.932999999998685 3.700000000000046 2.110000000000582 -4.658999999999651 1.672000000000139 -17.102000000001908 -3.897000000000105 -0.46300000000042 -5.145999999999219 -7.780999999999835 -1.413000000000466 0.298000000001025 -7.036999999999523 -2.357000000000653 4.102999999999895 -4.620999999999185 -4.4380000000005 -6.764999999999418 5.91199999999958 -19.147000000000162 -0.650000000000034 -12.045000000001096 -11.586999999999534 2.523999999999091 -4.661999999999523 -13.07399999999916 -21.98999999999944 -3.442999999999302 10.651999999998964 -5.076000000000931 0.845000000001164 -7.608999999999582 -8.565000000002328 -7.929999999998927 -1.257999999998731 6.816999999998416 5.351999999998952 -7.906999999997765 -2.354999999998824 -1.364000000001397 -5.470999999999151 -5.313000000000443 0.388999999998475 -4.854999999998881 -7.280999999999778 -11.08900000000142 -2.023999999999091 -2.62699999999893 2.988000000000511 -18.417999999999324 -11.215000000002362 -8.401000000000863 6.039000000001408 -4.694000000000301 -6.289999999999395 -6.570000000001187 3.166000000000338 -1.104999999998768 -6.411000000001536 -10.211999999999534 0.057000000000698 -5.139000000001374 -9.248999999999057 1.957000000000676 9.883999999999673 -6.383999999999674 -3.127999999999929 -1.123999999999114 -5.801000000000897 -7.618000000002212 6.207000000000676 -8.03599999999858 -5.67700000000184 -7.982999999998697 3.296000000002096 -0.712000000002433 -4.705000000001746 -0.891000000000361 2.491000000000326 -5.060999999998614 -3.941000000000315 0.400000000000034 -5.250999999998044 -2.877999999999929 1.640999999997462 -2.095000000001164 -8.484999999997683 -7.348999999999023 1.037999999997567 -2.579999999998847 -7.325999999998032 -2.947000000000116 -1.10500000000178 -0.627999999999872 6.423000000001082 -7.35500000000178 -0.95599999999979 1.001000000000943 -9.136999999999546 -4.469000000000222 2.885000000000559 -18.395000000001176 -21.988000000000397 -3.691999999998359 8.688999999998487 -9.273999999999091 -1.760000000000559 -0.253000000002771 -14.303999999997927 -7.594999999998265 2.044999999998254 1.848000000001036 1.96300000000042 -9.413000000000466 -5.288999999998509 -3.599999999999966 -11.330999999999676 3.584999999997649 -5.338000000000534 -7.324999999999989 7.110999999998626 -7.479999999998824 -12.110000000000582 -2.810000000000628 2.910000000000537 -13.89499999999822 -11.566999999998302 1.252999999999872 -4.377000000001885 -10.655000000001735 6.458999999999605 -4.156999999997822 -7.990999999997371 3.619999999998299 -2.858000000001653 -4.82900000000086 -0.00199999999893 0.101000000000965 -4.429000000000883 -5.839999999999407 4.697000000000116 -0.727999999999895 -4.907999999998651 -4.539999999999452 2.066999999998302 1.231999999997811 -4.927999999999884 -2.661999999999523 3.417999999999324 0.0619999999995 -3.719000000000165 -7.528999999997893 0.718000000002121 -2.786000000001479 -9.029000000000792 -7.238999999998498 0.466999999998393 2.329999999998847 -23.920999999999253 -15.504000000000815 -5.039999999999395 -2.444999999998288 7.754000000000815 -13.227000000001851 1.869999999998299 0.274999999999977 -9.99299999999937 -11.665999999997439 -3.035000000000537 -7.889000000001374 -7.366000000000326 -6.047000000000139 2.239000000001397 -1.979999999998824 -11.66000000000065 -11.149999999999977 4.244000000000256 -0.385000000000616 -5.267999999999233 -7.199999999999989 3.141999999998347 -1.352999999999895 -4.19799999999816 -3.198999999999046 2.677999999999884 -1.624000000002013 -6.174999999999954 -5.694999999998231 2.630999999999744 3.538999999998509 -18.652000000001863 -5.275000000000034 2.670000000001096 1.280999999999778 -5.07999999999879 -10.69499999999826 0.41299999999751 -8.684000000002555 5.009000000002629 1.578000000002788 -6.567000000001258 -10.288000000000466 -6.395000000001232 -1 -7.278999999997836 -7.220000000001164 -5.330000000001746 -11.326000000000931 8.17600000000084 -3.969000000000222 -17.379999999998745 -47.08099999999976 -17.379000000000815 -1.009999999997689 -3.530000000001792 -3.574999999999989 2.777000000001863 -21.872299999999825 -7.854000000000838 -13.990900000001417 2.36879999999951 -11.568599999998696 9.114600000000792 1.294999999998254 13.216699999998696 -5.555499999999299 2.69910000000084 -28.353299999999592 -4.831599999999184 -15.847000000000115 -12.272500000000491 -0.529699999999138 4.326800000001072 -4.393400000000838 0.484599999998977 -1.306200000000537 -3.627299999998627 -11.717000000001278 -1.156700000001024 0.798400000002587 6.999799999999254 -2.662700000000775 -2.655499999999279 -2.611800000001672 5.301900000000046 -16.820799999998417 -4.291399999999044 1.987700000000768 2.649299999998789 -1.762100000001375 2.463800000000674 -5.70899999999965 -8.353200000000697 -7.349799999999233 -5.075200000000791 8.92390000000014 11.548000000001139 -11.333000000001629 -6.490900000001488 2.931400000001304 10.734700000000885 -1.45230000000156 -0.322899999999208 -1.167399999999907 1.036100000000488 4.75800000000163 1.91739999999993 -3.54210000000021 5.344000000000165 -3.319500000000699 -1.501300000000583 0 -39.127761521737625 5.570600000000559 -1.437538478261558 7.101600000000325 -15.323900000000094 11.550899999999093 -0.383300000001327 11.473699999999372 -13.558900000000676 36.352100000000796 -27.478500000000395 22.71600000000035 -40.701999999998975 4.187599999998923 -21.256700000000933 -1.675899999999089 -32.23070000000007 5.598499999998609 -4.987500000000068 1.397000000000119 -36.78779999999972 4.58390000000071 -5.316800000000512 2.263500000000931 -23.910399999999186 -10.195300000000856 -40.85929999999928 899.0758000000002 0 z" />
+  </g>
+  <g id="tetrads-2km">
+    <rect x="0" y="-200" width="200" height="200" class="tetrad-box" />
+    <text x="100" y="-100" class="tetrad-label">A</text>
+    <rect x="0" y="-400" width="200" height="200" class="tetrad-box" />
+    <text x="100" y="-300" class="tetrad-label">B</text>
+    <rect x="0" y="-600" width="200" height="200" class="tetrad-box" />
+    <text x="100" y="-500" class="tetrad-label">C</text>
+    <rect x="0" y="-800" width="200" height="200" class="tetrad-box" />
+    <text x="100" y="-700" class="tetrad-label">D</text>
+    <rect x="0" y="-1000" width="200" height="200" class="tetrad-box" />
+    <text x="100" y="-900" class="tetrad-label">E</text>
+    <rect x="200" y="-200" width="200" height="200" class="tetrad-box" />
+    <text x="300" y="-100" class="tetrad-label">F</text>
+    <rect x="200" y="-400" width="200" height="200" class="tetrad-box" />
+    <text x="300" y="-300" class="tetrad-label">G</text>
+    <rect x="200" y="-600" width="200" height="200" class="tetrad-box" />
+    <text x="300" y="-500" class="tetrad-label">H</text>
+    <rect x="200" y="-800" width="200" height="200" class="tetrad-box" />
+    <text x="300" y="-700" class="tetrad-label">I</text>
+    <rect x="200" y="-1000" width="200" height="200" class="tetrad-box" />
+    <text x="300" y="-900" class="tetrad-label">J</text>
+    <rect x="400" y="-200" width="200" height="200" class="tetrad-box" />
+    <text x="500" y="-100" class="tetrad-label">K</text>
+    <rect x="400" y="-400" width="200" height="200" class="tetrad-box" />
+    <text x="500" y="-300" class="tetrad-label">L</text>
+    <rect x="400" y="-600" width="200" height="200" class="tetrad-box" />
+    <text x="500" y="-500" class="tetrad-label">M</text>
+    <rect x="400" y="-800" width="200" height="200" class="tetrad-box" />
+    <text x="500" y="-700" class="tetrad-label">N</text>
+    <rect x="400" y="-1000" width="200" height="200" class="tetrad-box" />
+    <text x="500" y="-900" class="tetrad-label">P</text>
+    <rect x="600" y="-200" width="200" height="200" class="tetrad-box" />
+    <text x="700" y="-100" class="tetrad-label">Q</text>
+    <rect x="600" y="-400" width="200" height="200" class="tetrad-box" />
+    <text x="700" y="-300" class="tetrad-label">R</text>
+    <rect x="600" y="-600" width="200" height="200" class="tetrad-box" />
+    <text x="700" y="-500" class="tetrad-label">S</text>
+    <rect x="600" y="-800" width="200" height="200" class="tetrad-box" />
+    <text x="700" y="-700" class="tetrad-label">T</text>
+    <rect x="600" y="-1000" width="200" height="200" class="tetrad-box" />
+    <text x="700" y="-900" class="tetrad-label">U</text>
+    <rect x="800" y="-200" width="200" height="200" class="tetrad-box" />
+    <text x="900" y="-100" class="tetrad-label">V</text>
+    <rect x="800" y="-400" width="200" height="200" class="tetrad-box" />
+    <text x="900" y="-300" class="tetrad-label">W</text>
+    <rect x="800" y="-600" width="200" height="200" class="tetrad-box" />
+    <text x="900" y="-500" class="tetrad-label">X</text>
+    <rect x="800" y="-800" width="200" height="200" class="tetrad-box" />
+    <text x="900" y="-700" class="tetrad-label">Y</text>
+    <rect x="800" y="-1000" width="200" height="200" class="tetrad-box" />
+    <text x="900" y="-900" class="tetrad-label">Z</text>
+  </g>
+  <rect x="0" y="-1000" width="1000" height="1000" class="hectad-border" />
+  <g id="axes">
+    <text x="0" y="24" class="axis-label">240 km E</text>
+    <text x="-12" y="0" class="axis-label-y">180 km N</text>
+    <text x="200" y="24" class="axis-label">242 km E</text>
+    <text x="-12" y="-200" class="axis-label-y">182 km N</text>
+    <text x="400" y="24" class="axis-label">244 km E</text>
+    <text x="-12" y="-400" class="axis-label-y">184 km N</text>
+    <text x="600" y="24" class="axis-label">246 km E</text>
+    <text x="-12" y="-600" class="axis-label-y">186 km N</text>
+    <text x="800" y="24" class="axis-label">248 km E</text>
+    <text x="-12" y="-800" class="axis-label-y">188 km N</text>
+    <text x="1000" y="24" class="axis-label">250 km E</text>
+    <text x="-12" y="-1000" class="axis-label-y">190 km N</text>
+  </g>
+  <g id="legend" transform="translate(0, 62)">
+    <rect x="0" y="-9" width="18" height="18" class="coastline" />
+    <text x="26" y="0" class="legend-text">Onshore Extent</text>
+    <rect x="175" y="-9" width="18" height="18" class="tile-onshore" />
+    <text x="201" y="0" class="legend-text">Onshore 1 km Tile</text>
+    <rect x="370" y="-9" width="18" height="18" class="tile-offshore" />
+    <text x="396" y="0" class="legend-text">Offshore 12NM 1 km Tile</text>
+    <rect x="615" y="-9" width="18" height="18" class="tetrad-box" />
+    <text x="641" y="0" class="legend-text">2 km DINTY Tetrad</text>
+    <text x="0" y="32" class="attr">Contains OS data © Crown copyright 2026 (OGL v3.0). Generated via DuckDB ST_AsSVG.</text>
+  </g>
+</svg>

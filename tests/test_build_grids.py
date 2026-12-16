@@ -1,0 +1,119 @@
+"""Tests for build_grids.py CLI and --full-extent flag."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+import build_grids
+import verify_pipeline
+
+
+@pytest.fixture
+def synthetic_grid_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Create a minimal synthetic EPSG:27700 boundary cache in TQ and isolate outputs."""
+    cache_path = tmp_path / "gb_12nm_subdivided.parquet"
+    dist_dir = tmp_path / "dist"
+    gpkg_path = dist_dir / "osgb_grids.gpkg"
+    manifest_path = tmp_path / "manifest.json"
+    raw_meta_path = tmp_path / "boundary_sources.json"
+
+    con = build_grids.open_duckdb()
+    try:
+        con.execute(f"""
+            COPY (
+                SELECT
+                    'england' AS country,
+                    ST_SetCRS(ST_MakeEnvelope(520000, 170000, 540000, 190000), 'EPSG:27700') AS geom
+            ) TO '{cache_path}' (FORMAT PARQUET)
+        """)
+    finally:
+        con.close()
+
+    monkeypatch.setattr(build_grids, "BOUNDARY_CACHE", cache_path)
+    monkeypatch.setattr(build_grids, "RAW_META_PATH", raw_meta_path)
+    monkeypatch.setattr(build_grids, "DIST_DIR", dist_dir)
+    monkeypatch.setattr(build_grids, "GPKG_PATH", gpkg_path)
+    monkeypatch.setattr(build_grids, "MANIFEST_PATH", manifest_path)
+    monkeypatch.setattr(
+        build_grids,
+        "LAYERS",
+        [
+            ("bng_grid_100km", 100_000, "bng_100km"),
+            ("bng_grid_50km", 50_000, "bng_50km"),
+        ],
+    )
+    return tmp_path
+
+
+def test_build_grids_default_filters_to_gb_12nm_extent(synthetic_grid_env: Path) -> None:
+    build_grids.main([])
+
+    dist_dir = synthetic_grid_env / "dist"
+    manifest = json.loads((synthetic_grid_env / "manifest.json").read_text())
+    assert manifest["extent"] == "gb_12nm"
+
+    con = build_grids.open_duckdb()
+    try:
+        p100 = dist_dir / "bng_grid_100km.parquet"
+        p50 = dist_dir / "bng_grid_50km.parquet"
+        verify_pipeline.check_geoparquet_crs(con, p100)
+        verify_pipeline.check_geoparquet_crs(con, p50)
+
+        cols = [
+            r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{p100}')").fetchall()
+        ]
+        assert cols == verify_pipeline.EXPECTED_COLUMNS
+
+        rows_100 = con.execute(
+            f"SELECT bng_ref, england, wales, scotland FROM read_parquet('{p100}')"
+        ).fetchall()
+        assert rows_100 == [("TQ", True, False, False)]
+
+        rows_50 = con.execute(
+            f"SELECT bng_ref, england, wales, scotland FROM read_parquet('{p50}') ORDER BY bng_ref"
+        ).fetchall()
+        assert rows_50 == [("TQNW", True, False, False)]
+    finally:
+        con.close()
+
+
+def test_build_grids_full_extent_emits_unfiltered_bng_rectangle(
+    synthetic_grid_env: Path,
+) -> None:
+    build_grids.main(["--full-extent"])
+
+    dist_dir = synthetic_grid_env / "dist"
+    manifest = json.loads((synthetic_grid_env / "manifest.json").read_text())
+    assert manifest["extent"] == "full"
+
+    con = build_grids.open_duckdb()
+    try:
+        p100 = dist_dir / "bng_grid_100km.parquet"
+        p50 = dist_dir / "bng_grid_50km.parquet"
+        verify_pipeline.check_geoparquet_crs(con, p100)
+        verify_pipeline.check_geoparquet_crs(con, p50)
+
+        cols = [
+            r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{p50}')").fetchall()
+        ]
+        assert cols == verify_pipeline.EXPECTED_COLUMNS
+
+        count_100 = con.execute(f"SELECT COUNT(*) FROM read_parquet('{p100}')").fetchone()
+        assert count_100 == (91,)
+        count_50 = con.execute(f"SELECT COUNT(*) FROM read_parquet('{p50}')").fetchone()
+        assert count_50 == (364,)
+
+        tq = con.execute(
+            f"SELECT england, wales, scotland FROM read_parquet('{p100}') WHERE bng_ref = 'TQ'"
+        ).fetchone()
+        assert tq == (True, False, False)
+
+        ocean = con.execute(
+            f"SELECT england, wales, scotland FROM read_parquet('{p100}') WHERE bng_ref IN ('SV', 'HP')"
+        ).fetchall()
+        assert ocean == [(False, False, False), (False, False, False)]
+    finally:
+        con.close()

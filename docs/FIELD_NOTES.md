@@ -342,3 +342,41 @@ Measured on DuckDB `2.0.1` and Terrio `0.14.0` (incremental rebuild reusing cach
 1. **Invalid Geometries & Huge Archipelagos:** Three polygons in the raw BRC MLWM shapefile failed `ST_IsValid`, and Scottish island vice-counties (`Outer Hebrides` `371,706` vertices / `1,921` parts, `Shetland` `265,029` vertices / `2,458` parts, `Orkney` `164,515` vertices) are dense multi-part geometries. Running `ST_MakeValid` before `ST_Dump` and `ST_Subdivide(geom, 256)` kept peak fragment complexity at `256` vertices (`37,089` fragments) with zero `> 100%` overlap rows.
 2. **DBF Integer Column Type (`VCNUMBER`):** `terrio.convert` preserved `VCNUMBER` from the DBF schema as DuckDB `INTEGER` rather than `DOUBLE`, so `TRIM(CAST("VCNUMBER" AS VARCHAR))` cleanly produced `"1"`..`"112"` with no `.0` decimal suffix.
 3. **Sub-50 MiB HTTP/2 Upload Reliability:** `vice_county.parquet` (`46.28 MiB` / `48.5 MB`) stalls on `gh release upload` HTTP/2, so `LARGE_ASSET_THRESHOLD_BYTES` is configured at `25 MiB` to route `> 25 MiB` release assets through the `curl --http1.1` path.
+
+---
+
+## Issue #7 — Zero-Dependency SVG Cartography & Optional `--full-extent` Flag
+
+### 1. Engineering Problem
+
+1. Downstream GIS and documentation consumers benefit from lightweight visual previews of the **Great Britain 12NM Extent** and **DINTY Tetrad** naming geometry without pulling heavy plotting stacks (`matplotlib`, `geopandas`, `cairo`) into a minimal `duckdb` + `terrio` environment.
+2. While shipped `dist/` deliverables filter to `england OR wales OR scotland` across the **Great Britain 12NM Extent**, occasional analytical workflows need the full, unfiltered `700 km × 1,300 km` **British National Grid (BNG)** rectangle (`91` × `100 km` down to `910,000` × `1 km` tiles) with open-ocean tiles flagged `FALSE`.
+
+### 2. Concept Primer
+
+- **DuckDB Native `ST_AsSVG(geom, relative, precision)`:** Emits compact SVG path `d` strings directly inside DuckDB's C++ spatial engine, automatically negating Y (`y -> -y`) so north-up `EPSG:27700` coordinates map cleanly into SVG `viewBox` space. Passing `relative = true` and `precision = 0` after scaling to kilometres (`0.001`) or decametres (`0.1`) yields integer relative deltas (`l dx dy`) that keep national coastline SVGs well under `100 KB`.
+- **`ST_SimplifyPreserveTopology` + Scale-Space Thresholding:** Dropping sub-`4 km²` skerries and simplifying polygons at `2,000 m` tolerance for the National Overview (`25 m` for the `10 km` Coastal Hectad Inset) preserves topological coastline boundaries while bounding path byte budgets.
+- **`LEFT JOIN` vs Inner `JOIN` Extent Filtering:** Toggling Stage 1 and Stage 2 spatial hit joins in `build_grids.py` between `JOIN hits` (default GB 12NM extent) and `LEFT JOIN hits` (`--full-extent`) preserves identical column schemas, Hilbert ordering, and `EPSG:27700` PROJJSON CRS metadata while emitting every tile in the `700 km × 1,300 km` rectangle with `FALSE` country flags on open-ocean tiles.
+
+### 3. Implementation & Tradeoffs
+
+- **Optional `--full-extent` Flag (`build_grids.py`):** Added `parse_args()` (`--full-extent`) and `_run_build(con, full_extent=...)`, recording `"extent": "full"` vs `"gb_12nm"` in `manifest.json`. Default invocations keep the shipped GB 12NM extent unchanged so `verify_pipeline.py` stays deterministic.
+- **Zero-Dependency SVG Generator (`build_cartography.py`):** Standalone PEP 723 CLI (`duckdb>=2.0.0` + Python stdlib only) producing two `<100 KB` SVGs under `docs/assets/`:
+  - `gb_overview.svg`: renders the `700 × 1,300 km` BNG frame, the `ST_Union_Agg` stepped `10 km` **Great Britain 12NM Extent** silhouette, simplified `country.parquet` polygons (`England`, `Wales`, `Scotland`), and all `60` active `100 km` **Grid Tiles** with two-letter **Grid References**.
+  - `coastal_hectad_inset.svg`: renders coastal **Hectad** `SS48` (Gower Peninsula, selectable via `--hectad`) with `1 km` onshore vs **Offshore Tiles**, clipped coastline, and all `25` `2 km` **DINTY Tetrads** (`A`–`Z` omitting `O`).
+
+### 4. Empirical Telemetry
+
+Measured on DuckDB `2.0.1` against the real `dist/` layers and `data/cache/enrichments/country.parquet`:
+
+| Asset / Check | Measured Value |
+| --- | --- |
+| `docs/assets/gb_overview.svg` | `79,468` bytes (`77.6 KB` < `100 KB` budget), `77` `<path>` elements, `60` active `100 km` tiles |
+| `docs/assets/coastal_hectad_inset.svg` (`SS48`) | `23,044` bytes (`22.5 KB` < `100 KB` budget), `100` `1 km` tiles (`51` onshore, `49` offshore), `25` DINTY tetrads |
+| `uv run build_cartography.py` total runtime | `11.30 s` (zero Python dependencies beyond `duckdb`) |
+| `build_grids.py --full-extent` (synthetic 100 km & 50 km test) | `91` / `91` `100 km` tiles, `364` / `364` `50 km` tiles, `manifest.json` `"extent": "full"` |
+
+### 5. Gotchas & Edge Cases
+
+1. **Three-Argument `ST_AsSVG` Signature in DuckDB 2.0.1:** `ST_AsSVG(geom)` raises a Binder Error because DuckDB spatial exposes only the 3-argument overload `ST_AsSVG(geom, relative BOOLEAN, precision INTEGER)`.
+2. **Column Naming in Intact Snapshot (`country.parquet`):** Unlike raw OS Boundary-Line exports (`Name`, `geometry`) or subdivided caches (`geom`), `data/cache/enrichments/country.parquet` uses `(entity_code, entity_name, geometry)` and must be dumped before `ST_Area` filtering so `4 km²` island pruning operates per polygon part rather than per MultiPolygon country.
