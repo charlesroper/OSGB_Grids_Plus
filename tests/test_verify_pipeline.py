@@ -1,0 +1,125 @@
+"""Fast synthetic unit tests for verify_pipeline snapshot and manifest gates."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+import verify_pipeline
+
+
+@pytest.fixture(scope="module")
+def con():
+    conn = verify_pipeline.open_duckdb()
+    yield conn
+    conn.close()
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _write_snapshot(con, path: Path, crs: str | None = "EPSG:27700") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    geom_expr = "ST_MakeEnvelope(0, 0, 1000, 1000)"
+    if crs is not None:
+        geom_expr = f"ST_SetCRS({geom_expr}, '{crs}')"
+    con.execute(f"""
+        COPY (
+            SELECT 'E1' AS entity_code, 'Entity 1' AS entity_name, {geom_expr} AS geom
+        ) TO '{path}' (FORMAT PARQUET)
+    """)
+
+
+def test_check_boundary_snapshots_passes_and_rejects_hash_mismatch(
+    con, tmp_path: Path, monkeypatch
+):
+    sub_pq = tmp_path / "dom_a_subdivided.parquet"
+    intact_pq = tmp_path / "dom_a.parquet"
+    _write_snapshot(con, sub_pq)
+    _write_snapshot(con, intact_pq)
+
+    index_path = tmp_path / "enrichment_snapshots.json"
+    index_data = {
+        "schema_version": 1,
+        "domains": {
+            "dom_a": {
+                "subdivided": {"path": str(sub_pq), "sha256": _sha256(sub_pq)},
+                "intact": {"path": str(intact_pq), "sha256": _sha256(intact_pq)},
+            }
+        },
+    }
+    index_path.write_text(json.dumps(index_data))
+    monkeypatch.setattr(verify_pipeline, "SNAPSHOTS_INDEX_PATH", index_path)
+
+    verify_pipeline.check_boundary_snapshots(con, ["dom_a"])
+
+    # Mismatched subdivided hash fails fast
+    index_data["domains"]["dom_a"]["subdivided"]["sha256"] = "0" * 64
+    index_path.write_text(json.dumps(index_data))
+    with pytest.raises(AssertionError, match="SHA-256 mismatch"):
+        verify_pipeline.check_boundary_snapshots(con, ["dom_a"])
+
+
+def test_check_boundary_snapshots_rejects_missing_domain_and_bad_crs(
+    con, tmp_path: Path, monkeypatch
+):
+    sub_pq = tmp_path / "bad_crs_subdivided.parquet"
+    _write_snapshot(con, sub_pq, crs=None)
+
+    index_path = tmp_path / "enrichment_snapshots.json"
+    index_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "domains": {
+                    "bad_crs": {
+                        "subdivided": {"path": str(sub_pq), "sha256": _sha256(sub_pq)},
+                        "intact": {"path": str(tmp_path / "missing_intact.parquet"), "sha256": ""},
+                    }
+                },
+            }
+        )
+    )
+    monkeypatch.setattr(verify_pipeline, "SNAPSHOTS_INDEX_PATH", index_path)
+
+    with pytest.raises(AssertionError, match="missing configured domain"):
+        verify_pipeline.check_boundary_snapshots(con, ["unindexed"])
+
+    with pytest.raises(AssertionError, match="no PROJJSON CRS"):
+        verify_pipeline.check_boundary_snapshots(con, ["bad_crs"])
+
+
+def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha256(
+    tmp_path: Path, monkeypatch
+):
+    out_pq = tmp_path / "out.parquet"
+    out_pq.write_bytes(b"parquet-bytes")
+    snap_idx = tmp_path / "enrichment_snapshots.json"
+    snap_idx.write_text("{}\n")
+    reg_toml = tmp_path / "enrichments.toml"
+    reg_toml.write_text("enrichments = []\n")
+
+    manifest_path = tmp_path / "manifest.json"
+    manifest_data = {
+        "outputs": {"grid": {"path": str(out_pq), "sha256": _sha256(out_pq)}},
+        "enrichments": {
+            "registry": str(reg_toml),
+            "registry_sha256": _sha256(reg_toml),
+            "snapshot_index": str(snap_idx),
+            "snapshot_index_sha256": _sha256(snap_idx),
+        },
+    }
+    manifest_path.write_text(json.dumps(manifest_data))
+    monkeypatch.setattr(verify_pipeline, "MANIFEST_PATH", manifest_path)
+
+    verify_pipeline.check_manifest_hashes()
+
+    # Missing snapshot_index_sha256 must fail
+    del manifest_data["enrichments"]["snapshot_index_sha256"]
+    manifest_path.write_text(json.dumps(manifest_data))
+    with pytest.raises(AssertionError, match="missing snapshot_index_sha256"):
+        verify_pipeline.check_manifest_hashes()

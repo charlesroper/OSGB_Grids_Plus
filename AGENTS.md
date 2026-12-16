@@ -21,4 +21,4 @@ Every issue requires gate 1; epic completion or changes to `dist/` outputs, `bui
 1. `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check`, and `uv run pytest` pass.
 2. `uv run verify_pipeline.py` exits 0 with all parity, CRS, schema, and invariant checks green.
 3. `manifest.json` reflects the exact inputs, outputs, versions, and SHA-256 hashes.
-4. `docs/FIELD_NOTES.md` has the milestone's telemetry-backed entry appended (5 sections: Engineering Problem, Concept Primer, Implementation & Tradeoffs, Empirical Telemetry, Gotchas & Edge Cases — framed strictly as a greenfield build).
+4. `docs/FIELD_NOTES.md` has the milestone's telemetry-backed entry appended (5 sections: Engineering Problem, Concept Primer, Implementation & Tradeoffs, Empirical Telemetry, Gotchas & Edge Cases — describe the architecture as built, not diffs against earlier versions).

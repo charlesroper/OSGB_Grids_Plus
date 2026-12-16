@@ -176,3 +176,37 @@ def test_mechanical_guardrail_auth_subprocess_calls_catch_called_process_error()
         assert not unguarded, (
             f"{script.name}:{unguarded}: subprocess.run with Authorization header must catch CalledProcessError to avoid leaking credentials"
         )
+
+
+BANNED_BRIDGE_INGESTION_SYMBOLS = frozenset(
+    {
+        "ensure_raw_parquet",
+        "build_domain_snapshots",
+        "run_ingestion",
+        "publish_release_assets",
+    }
+)
+
+
+def _banned_bridge_imports(source: str) -> list[str]:
+    tree = ast.parse(source)
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "fetch_enrichments":
+            for alias in node.names:
+                if alias.name in BANNED_BRIDGE_INGESTION_SYMBOLS:
+                    found.append(alias.name)
+        elif isinstance(node, ast.Attribute) and node.attr in BANNED_BRIDGE_INGESTION_SYMBOLS:
+            found.append(node.attr)
+    return sorted(set(found))
+
+
+def test_mechanical_guardrail_build_bridge_stays_offline():
+    bad_sample = "from fetch_enrichments import ensure_raw_parquet\n"
+    assert _banned_bridge_imports(bad_sample) == ["ensure_raw_parquet"]
+
+    bridge_source = (REPO_ROOT / "build_bridge.py").read_text()
+    banned = _banned_bridge_imports(bridge_source)
+    assert not banned, (
+        f"build_bridge.py must stay offline and never import ingestion symbols: {banned}"
+    )
