@@ -67,10 +67,11 @@ jobs:
           set -euo pipefail
           echo "::group::Compute bare CalVer tag and publish Release"
           CALVER_TAG=$(uv run python ci_sync.py next-calver --repo "${{ github.repository }}")
-          RELEASE_URL=$(uv run python ci_sync.py publish-release \
+          uv run python ci_sync.py publish-release \
             --tag "$CALVER_TAG" \
             --repo "${{ github.repository }}" \
-            --json-out /tmp/release.json)
+            --json-out /tmp/release.json
+          RELEASE_URL=$(uv run python -c 'import json; print(json.loads(open("/tmp/release.json").read())["url"])')
           echo "tag=${CALVER_TAG}" >> "$GITHUB_OUTPUT"
           echo "url=${RELEASE_URL}" >> "$GITHUB_OUTPUT"
           echo "::endgroup::"
