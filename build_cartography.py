@@ -96,7 +96,11 @@ def generate_national_overview(
         SELECT
             lower(entity_name) AS country_cls,
             ST_AsSVG(
-                ST_Scale(ST_SimplifyPreserveTopology(geom, 2000), 0.001, 0.001),
+                ST_Scale(
+                    ST_ReducePrecision(ST_SimplifyPreserveTopology(geom, 1500), 500),
+                    0.001,
+                    0.001
+                ),
                 true,
                 0
             ) AS d
@@ -141,46 +145,56 @@ def generate_national_overview(
         "  </style>",
         '  <text x="0" y="-1348" class="title">OSGB Grids Plus — Great Britain 12NM Overview</text>',
         f'  <text x="0" y="-1324" class="subtitle">British National Grid (EPSG:27700) · 700 × 1,300 km extent · {n_100km:,} × 100 km Grid Tiles · {n_hectads:,} hectads</text>',
-        '  <rect x="0" y="-1300" width="700" height="1300" class="bng-frame" />',
-        '  <g id="extent-12nm">',
+        '  <rect x="0" y="-1300" width="700" height="1300" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" stroke-opacity="1" class="bng-frame" />',
+        '  <g id="extent-12nm" fill="#dbeafe" fill-opacity="0.75" stroke="#3b82f6" stroke-width="1" stroke-opacity="1">',
     ]
     for d in extent_paths:
         parts.append(f'    <path class="extent-12nm" d="{html.escape(d)}" />')
     parts.append("  </g>")
 
+    country_styles = {
+        "england": 'fill="#d1fae5" fill-opacity="1" stroke="#059669" stroke-width="0.9" stroke-opacity="1"',
+        "wales": 'fill="#fef3c7" fill-opacity="1" stroke="#d97706" stroke-width="0.9" stroke-opacity="1"',
+        "scotland": 'fill="#ede9fe" fill-opacity="1" stroke="#7c3aed" stroke-width="0.9" stroke-opacity="1"',
+    }
     parts.append('  <g id="countries">')
     for country_cls, d in country_paths:
         if d:
+            attrs = country_styles.get(country_cls, 'fill="#e2e8f0" stroke="#475569"')
             parts.append(
-                f'    <path class="country-{html.escape(country_cls)}" d="{html.escape(d)}" />'
+                f'    <path class="country-{html.escape(country_cls)}" {attrs} d="{html.escape(d)}" />'
             )
     parts.append("  </g>")
 
-    parts.append('  <g id="grid-100km">')
+    grid_100km_d = " ".join(
+        f"M {x_km} {y_svg} h 100 v 100 h -100 z" for _, x_km, y_svg in tiles_100km
+    )
+    parts.append(
+        f'  <path id="grid-100km" fill="none" stroke="#334155" stroke-width="0.8" stroke-opacity="0.55" d="{grid_100km_d}" />'
+    )
+
+    parts.append('  <g id="grid-100km-labels">')
     for bng_ref, x_km, y_svg in tiles_100km:
-        parts.append(
-            f'    <rect x="{x_km}" y="{y_svg}" width="100" height="100" class="grid-100km" />'
-        )
         parts.append(
             f'    <text x="{x_km + 50}" y="{y_svg + 50}" class="label-100km">{html.escape(bng_ref)}</text>'
         )
     parts.append("  </g>")
 
-    # Legend & attribution footer
+    # Legend & attribution footer (explicit coordinates avoid transform quirks in lightweight SVG renderers)
     parts.extend(
         [
-            '  <g id="legend" transform="translate(0, 22)">',
-            '    <rect x="0" y="-8" width="16" height="16" class="extent-12nm" />',
-            '    <text x="22" y="0" class="legend-text">GB 12NM Extent</text>',
-            '    <rect x="135" y="-8" width="16" height="16" class="country-england" />',
-            '    <text x="157" y="0" class="legend-text">England</text>',
-            '    <rect x="225" y="-8" width="16" height="16" class="country-wales" />',
-            '    <text x="247" y="0" class="legend-text">Wales</text>',
-            '    <rect x="302" y="-8" width="16" height="16" class="country-scotland" />',
-            '    <text x="324" y="0" class="legend-text">Scotland</text>',
-            '    <rect x="400" y="-8" width="16" height="16" class="grid-100km" />',
-            '    <text x="422" y="0" class="legend-text">100 km Grid Tile</text>',
-            '    <text x="0" y="24" class="attr">Contains OS, ONS &amp; devolved marine data © Crown copyright 2026 (OGL v3.0). Generated via DuckDB ST_AsSVG.</text>',
+            '  <g id="legend">',
+            '    <rect x="0" y="14" width="16" height="16" fill="#dbeafe" fill-opacity="0.75" stroke="#3b82f6" stroke-width="1" stroke-opacity="1" />',
+            '    <text x="22" y="22" class="legend-text">GB 12NM Extent</text>',
+            '    <rect x="135" y="14" width="16" height="16" fill="#d1fae5" fill-opacity="1" stroke="#059669" stroke-width="0.9" stroke-opacity="1" />',
+            '    <text x="157" y="22" class="legend-text">England</text>',
+            '    <rect x="225" y="14" width="16" height="16" fill="#fef3c7" fill-opacity="1" stroke="#d97706" stroke-width="0.9" stroke-opacity="1" />',
+            '    <text x="247" y="22" class="legend-text">Wales</text>',
+            '    <rect x="302" y="14" width="16" height="16" fill="#ede9fe" fill-opacity="1" stroke="#7c3aed" stroke-width="0.9" stroke-opacity="1" />',
+            '    <text x="324" y="22" class="legend-text">Scotland</text>',
+            '    <rect x="400" y="14" width="16" height="16" fill="none" stroke="#334155" stroke-width="0.8" stroke-opacity="1" />',
+            '    <text x="422" y="22" class="legend-text">100 km Grid Tile</text>',
+            '    <text x="0" y="46" class="attr">Contains OS, ONS &amp; devolved marine data © Crown copyright 2026 (OGL v3.0). Generated via DuckDB ST_AsSVG.</text>',
             "  </g>",
             "</svg>",
         ]
@@ -263,7 +277,11 @@ def generate_coastal_hectad_inset(
             f"""
             SELECT ST_AsSVG(
                 ST_Scale(
-                    ST_Translate(ST_SimplifyPreserveTopology(geom, 25), ?, ?),
+                    ST_Translate(
+                        ST_ReducePrecision(ST_SimplifyPreserveTopology(geom, 25), 10),
+                        ?,
+                        ?,
+                    ),
                     {scale},
                     {scale}
                 ),
@@ -318,28 +336,39 @@ def generate_coastal_hectad_inset(
         '  <g id="tiles-1km">',
     ]
     for bng_ref, x_u, y_u, is_onshore in tiles_1km:
-        cls = "tile-onshore" if is_onshore else "tile-offshore"
+        if is_onshore:
+            cls = "tile-onshore"
+            attrs = 'fill="#ecfdf5" fill-opacity="1" stroke="#6ee7b7" stroke-width="1" stroke-opacity="1"'
+        else:
+            cls = "tile-offshore"
+            attrs = 'fill="#dbeafe" fill-opacity="1" stroke="#93c5fd" stroke-width="1" stroke-opacity="1"'
         parts.append(
-            f'    <rect x="{x_u}" y="{y_u}" width="100" height="100" class="{cls}" data-ref="{html.escape(bng_ref)}" />'
+            f'    <rect x="{x_u}" y="{y_u}" width="100" height="100" class="{cls}" {attrs} data-ref="{html.escape(bng_ref)}" />'
         )
     parts.append("  </g>")
 
-    parts.append('  <g id="coastline">')
+    parts.append(
+        '  <g id="coastline" fill="#bbf7d0" fill-opacity="0.65" stroke="#047857" stroke-width="2.2" stroke-opacity="1">'
+    )
     for d in coast_paths:
         parts.append(f'    <path class="coastline" d="{html.escape(d)}" />')
     parts.append("  </g>")
 
-    parts.append('  <g id="tetrads-2km">')
+    tetrads_d = " ".join(f"M {x_u} {y_u} h 200 v 200 h -200 z" for _, x_u, y_u in tetrads_2km)
+    parts.append(
+        f'  <path id="tetrads-2km" fill="none" stroke="#1e293b" stroke-width="2.2" stroke-opacity="1" d="{tetrads_d}" />'
+    )
+
+    parts.append('  <g id="tetrads-2km-labels">')
     for letter, x_u, y_u in tetrads_2km:
-        parts.append(
-            f'    <rect x="{x_u}" y="{y_u}" width="200" height="200" class="tetrad-box" />'
-        )
         parts.append(
             f'    <text x="{x_u + 100}" y="{y_u + 100}" class="tetrad-label">{html.escape(letter)}</text>'
         )
     parts.append("  </g>")
 
-    parts.append('  <rect x="0" y="-1000" width="1000" height="1000" class="hectad-border" />')
+    parts.append(
+        '  <rect x="0" y="-1000" width="1000" height="1000" fill="none" stroke="#0f172a" stroke-width="3.5" stroke-opacity="1" class="hectad-border" />'
+    )
 
     parts.append('  <g id="axes">')
     for step in range(0, 11, 2):
@@ -351,16 +380,16 @@ def generate_coastal_hectad_inset(
 
     parts.extend(
         [
-            '  <g id="legend" transform="translate(0, 62)">',
-            '    <rect x="0" y="-9" width="18" height="18" class="coastline" />',
-            '    <text x="26" y="0" class="legend-text">Onshore Extent</text>',
-            '    <rect x="175" y="-9" width="18" height="18" class="tile-onshore" />',
-            '    <text x="201" y="0" class="legend-text">Onshore 1 km Tile</text>',
-            '    <rect x="370" y="-9" width="18" height="18" class="tile-offshore" />',
-            '    <text x="396" y="0" class="legend-text">Offshore 12NM 1 km Tile</text>',
-            '    <rect x="615" y="-9" width="18" height="18" class="tetrad-box" />',
-            '    <text x="641" y="0" class="legend-text">2 km DINTY Tetrad</text>',
-            '    <text x="0" y="32" class="attr">Contains OS data © Crown copyright 2026 (OGL v3.0). Generated via DuckDB ST_AsSVG.</text>',
+            '  <g id="legend">',
+            '    <rect x="0" y="53" width="18" height="18" fill="#bbf7d0" fill-opacity="0.65" stroke="#047857" stroke-width="2.2" stroke-opacity="1" />',
+            '    <text x="26" y="62" class="legend-text">Onshore Extent</text>',
+            '    <rect x="175" y="53" width="18" height="18" fill="#ecfdf5" fill-opacity="1" stroke="#6ee7b7" stroke-width="1" stroke-opacity="1" />',
+            '    <text x="201" y="62" class="legend-text">Onshore 1 km Tile</text>',
+            '    <rect x="370" y="53" width="18" height="18" fill="#dbeafe" fill-opacity="1" stroke="#93c5fd" stroke-width="1" stroke-opacity="1" />',
+            '    <text x="396" y="62" class="legend-text">Offshore 12NM 1 km Tile</text>',
+            '    <rect x="615" y="53" width="18" height="18" fill="none" stroke="#1e293b" stroke-width="2.2" stroke-opacity="1" />',
+            '    <text x="641" y="62" class="legend-text">2 km DINTY Tetrad</text>',
+            '    <text x="0" y="94" class="attr">Contains OS data © Crown copyright 2026 (OGL v3.0). Generated via DuckDB ST_AsSVG.</text>',
             "  </g>",
             "</svg>",
         ]

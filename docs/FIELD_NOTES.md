@@ -269,7 +269,7 @@ Upstream UK geospatial agencies (ArcGIS REST FeatureServers, OS Boundary-Line Ge
 ### 2. Concept Primer
 
 - **Dual Boundary Snapshots (`enrichment_snapshots.json`):** Each registered **Domain** in `enrichments.toml` is materialised into two `EPSG:27700` ZSTD GeoParquet files under `data/cache/enrichments/`:
-  1. `<domain>.parquet` — repaired intact **Entities** normalised to `(entity_code, entity_name, geom)` for GIS consumers and downstream analytical inspection.
+  1. `<domain>.parquet` — repaired intact **Entities** normalised to `(entity_code, entity_name, geometry)` for GIS consumers and downstream analytical inspection.
   2. `<domain>_subdivided.parquet` — `ST_MakeValid`-before-`ST_Dump` repaired and `ST_Subdivide(geom, 256)`-capped fragments ordered by `ST_Hilbert` for fast **Administrative Bridge** joins.
 - **Content-Addressed Hydration:** `enrichment_snapshots.json` (`schema_version: 1`) records exact byte sizes, `entity_count`, fragment counts, `max_vertices`, UK OGL v3.0 attribution, and SHA-256 digests for all 12 assets. When local subdivided snapshots are absent, `build_bridge.py` streams them from the `boundaries-cache` GitHub Release and verifies their SHA-256 hashes before joining.
 - **Pre-Cache Join Guards:** Before atomically writing `data/cache/bridge/<domain>.parquet` or registering `bng_admin_bridge` in `dist/osgb_grids.gpkg`, every **Domain** join asserts `MAX(coverage_pct) <= 100.0001` and `MIN(intersection_area_m2) >= 1.0`.
@@ -354,8 +354,8 @@ Measured on DuckDB `2.0.1` and Terrio `0.14.0` (incremental rebuild reusing cach
 
 ### 2. Concept Primer
 
-- **DuckDB Native `ST_AsSVG(geom, relative, precision)`:** Emits compact SVG path `d` strings directly inside DuckDB's C++ spatial engine, automatically negating Y (`y -> -y`) so north-up `EPSG:27700` coordinates map cleanly into SVG `viewBox` space. Passing `relative = true` and `precision = 0` after scaling to kilometres (`0.001`) or decametres (`0.1`) yields integer relative deltas (`l dx dy`) that keep national coastline SVGs well under `100 KB`.
-- **`ST_SimplifyPreserveTopology` + Scale-Space Thresholding:** Dropping sub-`4 km²` skerries and simplifying polygons at `2,000 m` tolerance for the National Overview (`25 m` for the `10 km` Coastal Hectad Inset) preserves topological coastline boundaries while bounding path byte budgets.
+- **DuckDB Native `ST_AsSVG(geom, relative, precision)` & `ST_ReducePrecision`:** Emits compact SVG path `d` strings directly inside DuckDB's C++ spatial engine, automatically negating Y (`y -> -y`) so north-up `EPSG:27700` coordinates map cleanly into SVG `viewBox` space. Because `ST_AsSVG`'s `precision` parameter does not truncate IEEE-754 float tails after `ST_Scale`, applying `ST_ReducePrecision(..., 500)` (`10` m for the inset) before scaling removes floating-point noise and cuts `gb_overview.svg` roughly in half (`~37 KB`).
+- **`ST_SimplifyPreserveTopology` + Scale-Space Thresholding:** Dropping sub-`4 km²` skerries and simplifying polygons at `1,500 m` tolerance for the National Overview (`25 m` for the `10 km` Coastal Hectad Inset) preserves topological coastline boundaries while bounding path byte budgets.
 - **`LEFT JOIN` vs Inner `JOIN` Extent Filtering:** Toggling Stage 1 and Stage 2 spatial hit joins in `build_grids.py` between `JOIN hits` (default GB 12NM extent) and `LEFT JOIN hits` (`--full-extent`) preserves identical column schemas, Hilbert ordering, and `EPSG:27700` PROJJSON CRS metadata while emitting every tile in the `700 km × 1,300 km` rectangle with `FALSE` country flags on open-ocean tiles.
 
 ### 3. Implementation & Tradeoffs
@@ -371,8 +371,8 @@ Measured on DuckDB `2.0.1` against the real `dist/` layers and `data/cache/enric
 
 | Asset / Check | Measured Value |
 | --- | --- |
-| `docs/assets/gb_overview.svg` | `79,468` bytes (`77.6 KB` < `100 KB` budget), `77` `<path>` elements, `60` active `100 km` tiles |
-| `docs/assets/coastal_hectad_inset.svg` (`SS48`) | `23,044` bytes (`22.5 KB` < `100 KB` budget), `100` `1 km` tiles (`51` onshore, `49` offshore), `25` DINTY tetrads |
+| `docs/assets/gb_overview.svg` | `37,687` bytes (`36.8 KB` < `100 KB` budget), `78` `<path>` elements, `60` active `100 km` tiles |
+| `docs/assets/coastal_hectad_inset.svg` (`SS48`) | `25,028` bytes (`24.4 KB` < `100 KB` budget), `100` `1 km` tiles (`51` onshore, `49` offshore), `25` DINTY tetrads |
 | `uv run build_cartography.py` total runtime | `11.30 s` (zero Python dependencies beyond `duckdb`) |
 | `build_grids.py --full-extent` (synthetic 100 km & 50 km test) | `91` / `91` `100 km` tiles, `364` / `364` `50 km` tiles, `manifest.json` `"extent": "full"` |
 
