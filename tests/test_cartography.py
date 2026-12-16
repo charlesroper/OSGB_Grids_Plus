@@ -5,8 +5,6 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import pytest
-
 import build_cartography
 import build_grids
 
@@ -143,18 +141,17 @@ def test_build_cartography_generates_valid_svgs_on_synthetic_data(tmp_path: Path
     assert any("SS48" in (el.text or "") for el in inset_root.findall(f".//{SVG_NS}text"))
 
 
-def test_build_cartography_real_data_under_100kb(tmp_path: Path) -> None:
-    required = [
-        Path("dist/bng_grid_100km.parquet"),
-        Path("dist/bng_grid_10km.parquet"),
-        Path("dist/bng_grid_2km.parquet"),
-        Path("dist/bng_grid_1km.parquet"),
-        Path("data/cache/enrichments/country.parquet"),
-    ]
-    if not all(p.exists() for p in required):
-        pytest.skip("Real dist/ or country.parquet outputs not present")
+def test_committed_cartography_assets_are_valid_and_under_100kb() -> None:
+    assets_dir = Path("docs/assets")
+    overview_root = _parse_valid_svg(assets_dir / "gb_overview.svg")
+    overview_texts = {(el.text or "").strip() for el in overview_root.findall(f".//{SVG_NS}text")}
+    assert {"TQ", "SS", "HP"} <= overview_texts
 
-    build_cartography.main(["--output-dir", str(tmp_path)])
-
-    for filename in ("gb_overview.svg", "coastal_hectad_inset.svg"):
-        _parse_valid_svg(tmp_path / filename)
+    inset_root = _parse_valid_svg(assets_dir / "coastal_hectad_inset.svg")
+    tetrad_labels = {
+        (el.text or "").strip()
+        for el in inset_root.findall(f".//{SVG_NS}text")
+        if "tetrad-label" in el.attrib.get("class", "")
+    }
+    assert tetrad_labels == set(DINTY_ALPHABET)
+    assert "O" not in tetrad_labels

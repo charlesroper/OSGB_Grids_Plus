@@ -91,3 +91,12 @@ When onboarding a new UK ArcGIS FeatureServer/MapServer or WFS source to `enrich
 2. **Check statutory feature count (`?where=1=1&returnCountOnly=true&f=json`):** Cross-check returned counts against published UK statutory totals before indexing geometries (e.g. `administrative:nsareas` on `ogc.nature.scot` returns 5 NatureScot Operational Areas rather than all 40 Scottish National Scenic Areas on `ScotGov/ProtectedSites/MapServer/3`).
 3. **Request native BNG coordinates (`outSR=27700`):** Fetch ArcGIS REST services directly in `EPSG:27700` (`f=geojson`) via 2-step ObjectID chunking (`returnIdsOnly=true`, then `objectIds=...`) so `featureserver` and `composite` **Domains** resume cleanly per chunk without hitting server payload caps.
 4. **Prevent cross-border duplication and integer ID collisions:** Check cross-border extents visually/quantitatively (e.g. Natural England covers all of Wye Valley across the Wales border, so NRW requires `where = "AONB_NAME NOT LIKE 'WYE VALLEY%'"`) and namespace integer codes on `composite` sub-sources with `code_prefix` (`ENL-`, `WNL-`, `SNSA-`).
+
+## Visual SVG Inspection
+
+After regenerating `docs/assets/*.svg` via `uv run build_cartography.py`, rasterise to scratch PNGs with ImageMagick and inspect directly via `read_file` to catch renderer or label-overlap quirks:
+
+```bash
+magick docs/assets/gb_overview.svg /tmp/gb_overview.png
+magick docs/assets/coastal_hectad_inset.svg /tmp/coastal_hectad_inset.png
+```

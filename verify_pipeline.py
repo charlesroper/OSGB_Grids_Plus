@@ -15,12 +15,16 @@ import hashlib
 import json
 import sqlite3
 import sys
+import tempfile
 import tomllib
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
 import duckdb
 import osbng
+
+import build_cartography
 
 ENRICHMENTS_PATH = Path("enrichments.toml")
 SNAPSHOTS_INDEX_PATH = Path("enrichment_snapshots.json")
@@ -511,7 +515,35 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     )
     check_manifest_hashes()
     print("  [PASS] manifest.json: all output SHA-256 hashes verified")
+    check_cartography_outputs(con)
     print("ALL VERIFICATION CHECKS PASSED.")
+
+
+def check_cartography_outputs(con: duckdb.DuckDBPyConnection) -> None:
+    country_pq = Path("data/cache/enrichments/country.parquet")
+    if not country_pq.exists():
+        return
+    sizes: dict[str, int] = {}
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        overview = build_cartography.generate_national_overview(
+            con, DIST_DIR, country_pq, tmp / "gb_overview.svg"
+        )
+        inset = build_cartography.generate_coastal_hectad_inset(
+            con, DIST_DIR, country_pq, tmp / "coastal_hectad_inset.svg"
+        )
+        for svg_path in (overview, inset):
+            size_bytes = svg_path.stat().st_size
+            assert 1_000 < size_bytes < build_cartography.MAX_SVG_BYTES, (
+                f"{svg_path.name}: size {size_bytes} bytes outside budget"
+            )
+            root = ET.fromstring(svg_path.read_text())
+            assert root.attrib.get("viewBox"), f"{svg_path.name}: missing viewBox"
+            sizes[svg_path.name] = size_bytes
+    print(
+        f"  [PASS] build_cartography: gb_overview ({sizes['gb_overview.svg']:,} B) "
+        f"& coastal_hectad_inset ({sizes['coastal_hectad_inset.svg']:,} B) <100 KB"
+    )
 
 
 if __name__ == "__main__":
