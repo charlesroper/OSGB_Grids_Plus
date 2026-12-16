@@ -81,27 +81,36 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def _assert_sha256(path: Path, expected_sha256: str, label: str) -> None:
+    assert path.exists(), f"{label} missing on disk: {path}"
+    actual = _sha256_file(path)
+    assert actual == expected_sha256, (
+        f"SHA-256 mismatch for {label} ({path}): expected={expected_sha256} != disk={actual}"
+    )
+
+
 def check_manifest_hashes() -> None:
     if not MANIFEST_PATH.exists():
         return
     manifest = json.loads(MANIFEST_PATH.read_text())
     for name, entry in manifest.get("outputs", {}).items():
-        path = Path(entry["path"])
-        assert path.exists(), f"manifest.json output missing on disk: {path}"
-        actual = _sha256_file(path)
-        assert actual == entry["sha256"], (
-            f"manifest.json SHA-256 mismatch for {name} ({path}): "
-            f"manifest={entry['sha256']} != disk={actual}"
+        _assert_sha256(Path(entry["path"]), entry["sha256"], f"manifest.json output {name}")
+    if "enrichments" in manifest:
+        enrichments_meta = manifest["enrichments"]
+        assert "snapshot_index_sha256" in enrichments_meta, (
+            "manifest.json enrichments missing snapshot_index_sha256"
         )
-    enrichments_meta = manifest.get("enrichments", {})
-    if "snapshot_index_sha256" in enrichments_meta:
-        snap_path = Path(enrichments_meta["snapshot_index"])
-        assert snap_path.exists(), f"manifest.json snapshot_index missing on disk: {snap_path}"
-        actual_snap = _sha256_file(snap_path)
-        assert actual_snap == enrichments_meta["snapshot_index_sha256"], (
-            f"manifest.json SHA-256 mismatch for snapshot_index ({snap_path}): "
-            f"manifest={enrichments_meta['snapshot_index_sha256']} != disk={actual_snap}"
+        _assert_sha256(
+            Path(enrichments_meta["snapshot_index"]),
+            enrichments_meta["snapshot_index_sha256"],
+            "manifest.json snapshot_index",
         )
+        if "registry_sha256" in enrichments_meta:
+            _assert_sha256(
+                Path(enrichments_meta["registry"]),
+                enrichments_meta["registry_sha256"],
+                "manifest.json enrichments.registry",
+            )
 
 
 def open_duckdb() -> duckdb.DuckDBPyConnection:
@@ -130,21 +139,13 @@ def check_boundary_snapshots(con: duckdb.DuckDBPyConnection, configured_domains:
             f"SELECT MAX(ST_NPoints(geom)) FROM read_parquet('{sub_path}')",
         )[0]
         assert max_pts <= 256, f"{sub_path}: fragment exceeds 256 vertices ({max_pts})"
-        sub_sha = _sha256_file(sub_path)
-        assert sub_sha == sub_meta["sha256"], (
-            f"{sub_path}: SHA-256 mismatch vs {SNAPSHOTS_INDEX_PATH}: "
-            f"index={sub_meta['sha256']} != disk={sub_sha}"
-        )
+        _assert_sha256(sub_path, sub_meta["sha256"], str(SNAPSHOTS_INDEX_PATH))
 
         intact_meta = entry["intact"]
         intact_path = Path(intact_meta["path"])
         if intact_path.exists():
             check_geoparquet_crs(con, intact_path)
-            intact_sha = _sha256_file(intact_path)
-            assert intact_sha == intact_meta["sha256"], (
-                f"{intact_path}: SHA-256 mismatch vs {SNAPSHOTS_INDEX_PATH}: "
-                f"index={intact_meta['sha256']} != disk={intact_sha}"
-            )
+            _assert_sha256(intact_path, intact_meta["sha256"], str(SNAPSHOTS_INDEX_PATH))
         print(
             f"  [PASS] {sub_path}: EPSG:27700 | max {max_pts} vertices/fragment | SHA-256 parity OK"
         )

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import sqlite3
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -965,3 +967,93 @@ def test_build_bridge_rejects_coverage_over_100_and_cached_slivers(con, tmp_path
             force=False,
         )
     assert not out_pq.exists()
+
+
+def test_main_cli_parses_repeatable_domain_and_snapshots_index(con, tmp_path: Path, monkeypatch):
+    grids_dir = tmp_path / "dist"
+    grids_dir.mkdir()
+    for res_label, size in build_bridge.RESOLUTIONS:
+        con.execute(f"""
+            COPY (
+                SELECT 'T1' AS bng_ref,
+                       ST_SetCRS(ST_MakeEnvelope(0, 0, {size}, {size}), 'EPSG:27700') AS geometry
+            ) TO '{grids_dir / f"bng_grid_{res_label}.parquet"}' (FORMAT PARQUET)
+        """)
+
+    gpkg_path = grids_dir / "osgb_grids.gpkg"
+    terrio.convert(str(grids_dir / "bng_grid_1km.parquet"), str(gpkg_path), nln="bng_grid_1km")
+
+    sub_pq = tmp_path / "cli_dom_subdivided.parquet"
+    _write_subdivided_snapshot(
+        con,
+        sub_pq,
+        """
+        SELECT 'C01' AS entity_code, 'CLI Entity' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+        """,
+    )
+    registry_path = tmp_path / "enrichments.toml"
+    registry_path.write_text(
+        f"""
+[[enrichments]]
+domain = "cli_dom"
+name = "CLI Domain"
+source_type = "parquet"
+source = "{sub_pq}"
+cache_parquet = "{sub_pq}"
+code_column = "entity_code"
+name_column = "entity_name"
+""".strip()
+        + "\n"
+    )
+    snapshots_index_path = tmp_path / "enrichment_snapshots.json"
+    snapshots_index_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "domains": {
+                    "cli_dom": {
+                        "fragments": 1,
+                        "max_vertices": 5,
+                        "subdivided": {
+                            "filename": sub_pq.name,
+                            "sha256": build_bridge.sha256_file(sub_pq),
+                        },
+                    }
+                },
+            }
+        )
+    )
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text("{}\n")
+
+    monkeypatch.setattr(build_bridge, "DIST_DIR", grids_dir)
+    monkeypatch.setattr(build_bridge, "BRIDGE_CACHE_DIR", tmp_path / "bridge_cache")
+    monkeypatch.setattr(build_bridge, "BRIDGE_PARQUET", grids_dir / "bng_admin_bridge.parquet")
+    monkeypatch.setattr(build_bridge, "GPKG_PATH", gpkg_path)
+    monkeypatch.setattr(build_bridge, "MANIFEST_PATH", manifest_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "build_bridge.py",
+            "--registry",
+            str(registry_path),
+            "--snapshots-index",
+            str(snapshots_index_path),
+            "--release-base-url",
+            "https://example.test/releases/download/boundaries-cache",
+            "--domain",
+            "cli_dom",
+            "--force",
+        ],
+    )
+
+    build_bridge.main()
+
+    manifest = json.loads(manifest_path.read_text())
+    assert manifest["enrichments"]["snapshot_index"] == str(snapshots_index_path)
+    assert manifest["enrichments"]["snapshot_index_sha256"] == build_bridge.sha256_file(
+        snapshots_index_path
+    )
+    assert manifest["outputs"]["bng_admin_bridge"]["rows"] == len(build_bridge.RESOLUTIONS)

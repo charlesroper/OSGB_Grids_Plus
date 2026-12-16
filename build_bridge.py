@@ -74,6 +74,8 @@ def ensure_subdivided_snapshot(
     """Verify a local subdivided Boundary Snapshot or hydrate it from boundaries-cache."""
     fragments: int | None = None
     max_vertices: int | None = None
+    hydrated = False
+    hydrate_seconds = 0.0
 
     if snapshot_index is not None:
         entry = snapshot_index.get("domains", {}).get(enrichment.domain)
@@ -121,8 +123,6 @@ def ensure_subdivided_snapshot(
                     f"SHA-256 mismatch for local {enrichment.domain} ({enrichment.cache_parquet}): "
                     f"expected {expected_sha}, got {actual_sha}"
                 )
-            hydrated = False
-            hydrate_seconds = 0.0
 
         fragments = entry.get("fragments")
         max_vertices = entry.get("max_vertices")
@@ -133,8 +133,6 @@ def ensure_subdivided_snapshot(
                 "(provide snapshot_index to hydrate)"
             )
         actual_sha = sha256_file(enrichment.cache_parquet)
-        hydrated = False
-        hydrate_seconds = 0.0
 
     if fragments is None or max_vertices is None:
         stats = con.execute(
@@ -155,6 +153,20 @@ def ensure_subdivided_snapshot(
         "hydrated": hydrated,
         "hydrate_seconds": hydrate_seconds,
     }
+
+
+def _copy_parquet_atomic(
+    con: duckdb.DuckDBPyConnection, select_sql: str, output_path: Path
+) -> None:
+    """Write a sorted ZSTD Parquet output via a temporary file to preserve prior caches on failure."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_pq = output_path.with_suffix(".tmp.parquet")
+    try:
+        con.execute(f"COPY ({select_sql}) TO '{tmp_pq}' (FORMAT PARQUET, COMPRESSION ZSTD)")
+        tmp_pq.replace(output_path)
+    except Exception:
+        tmp_pq.unlink(missing_ok=True)
+        raise
 
 
 def validate_domain_bridge_invariants(
@@ -242,31 +254,22 @@ def _join_domain_bridge(
         )
 
     row_count = validate_domain_bridge_invariants(con, enrichment.domain, "domain_bridge_rows")
-
-    domain_bridge_pq.parent.mkdir(parents=True, exist_ok=True)
-    tmp_pq = domain_bridge_pq.with_suffix(".tmp.parquet")
-    try:
-        con.execute(f"""
-            COPY (
-                SELECT
-                    bng_ref,
-                    resolution,
-                    domain,
-                    entity_code,
-                    entity_name,
-                    intersection_area_m2,
-                    coverage_pct
-                FROM domain_bridge_rows
-                ORDER BY resolution, bng_ref, entity_code
-            )
-            TO '{tmp_pq}'
-            (FORMAT PARQUET, COMPRESSION ZSTD)
-        """)
-        tmp_pq.replace(domain_bridge_pq)
-    except Exception:
-        tmp_pq.unlink(missing_ok=True)
-        raise
-
+    _copy_parquet_atomic(
+        con,
+        """
+        SELECT
+            bng_ref,
+            resolution,
+            domain,
+            entity_code,
+            entity_name,
+            intersection_area_m2,
+            coverage_pct
+        FROM domain_bridge_rows
+        ORDER BY resolution, bng_ref, entity_code
+        """,
+        domain_bridge_pq,
+    )
     return row_count, time.perf_counter() - t_join
 
 
@@ -346,30 +349,23 @@ def build_bridge_parquet(
                 "join_seconds": round(join_elapsed, 3),
             }
 
-        output_path.parent.mkdir(parents=True, exist_ok=True)
         sources_sql = ", ".join(f"'{p}'" for p in domain_pqs)
-        tmp_out = output_path.with_suffix(".tmp.parquet")
-        try:
-            con.execute(f"""
-                COPY (
-                    SELECT
-                        bng_ref,
-                        resolution,
-                        domain,
-                        entity_code,
-                        entity_name,
-                        intersection_area_m2,
-                        coverage_pct
-                    FROM read_parquet([{sources_sql}])
-                    ORDER BY domain, resolution, bng_ref, entity_code
-                )
-                TO '{tmp_out}'
-                (FORMAT PARQUET, COMPRESSION ZSTD)
-            """)
-            tmp_out.replace(output_path)
-        except Exception:
-            tmp_out.unlink(missing_ok=True)
-            raise
+        _copy_parquet_atomic(
+            con,
+            f"""
+            SELECT
+                bng_ref,
+                resolution,
+                domain,
+                entity_code,
+                entity_name,
+                intersection_area_m2,
+                coverage_pct
+            FROM read_parquet([{sources_sql}])
+            ORDER BY domain, resolution, bng_ref, entity_code
+            """,
+            output_path,
+        )
 
     total_row = con.execute(f"SELECT COUNT(*) FROM read_parquet('{output_path}')").fetchone()
     assert total_row is not None
