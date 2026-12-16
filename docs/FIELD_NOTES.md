@@ -248,3 +248,47 @@ Measured on DuckDB `2.0.1` and Terrio `0.14.0` (incremental rebuild using `data/
 1. **Invalid MultiPolygon Enclaves Caused `200%` Coverage Before Repair-First Fix:** ArcGIS GeoJSON exports for Eryri (`W18000003`) and several English National Landscapes (e.g. Kent Downs `ENL-18`, High Weald `ENL-14`) contain invalid MultiPolygons where enclave rings appear as separate overlapping outer polygon parts. Running `ST_Dump` before `ST_MakeValid` split those parts into independent rows and double-counted enclave **Grid Tiles** at `200%` coverage (64 rows in `national_park`, 185 rows in `national_landscape`). Repairing invalid MultiPolygons with `ST_MakeValid` before `ST_Dump` restored Eryri's exact ONS area (`2,123,068,320 m²`) and eliminated all `> 100%` rows.
 2. **Cross-Border Wye Valley Duplication:** Natural England's `Wye Valley` polygon (`STAT_AREA = 327.35 km²`) already covers both the English (`210.04 km²`) and Welsh (`117.28 km²`) sides of the Wye Valley National Landscape, while NRW's service also ships both `WYE VALLEY (England)` and `WYE VALLEY (Wales)` (`ISIS_ID = 2456`). Filtering NRW with `AONB_NAME NOT LIKE 'WYE VALLEY%'` keeps all 38 E/W National Landscapes with zero overlap.
 3. **NatureScot WFS Naming Trap:** `administrative:nsareas` on `ogc.nature.scot` holds NatureScot's 5 Operational Areas rather than the 40 National Scenic Areas; the authoritative 40-feature NSA layer lives on Scottish Government's `maps.gov.scot/server/rest/services/ScotGov/ProtectedSites/MapServer/3`.
+
+---
+
+## Epic #10 (Issues #11–#13) — Decoupled Boundary Snapshot Ingestion & Offline Bridge Build
+
+### 1. Engineering Problem
+
+Coupling upstream UK geospatial ingestion directly inside `build_bridge.py` created brittle builds: any SSL timeout, schema change, or rate limit on ArcGIS REST services or OS Boundary-Line halted bridge generation and risked mixing local builds against unpinned upstream state. Separating ingestion (`fetch_enrichments.py`) from the Star Schema spatial join (`build_bridge.py`) ensures reproducible offline bridge builds backed by versioned **Boundary Snapshots** with cryptographic provenance, per-**Domain** fault isolation, fail-fast spatial invariant guards, and automated end-to-end verification.
+
+### 2. Concept Primer
+
+- **Dual Boundary Snapshots (`enrichment_snapshots.json`):** Each registered **Domain** in `enrichments.toml` is materialised into two `EPSG:27700` ZSTD GeoParquet files under `data/cache/enrichments/`:
+  1. `<domain>.parquet` — repaired intact **Entities** normalised to `(entity_code, entity_name, geom)` for GIS consumers and downstream analytical inspection.
+  2. `<domain>_subdivided.parquet` — `ST_MakeValid`-before-`ST_Dump` repaired and `ST_Subdivide(geom, 256)`-capped fragments ordered by `ST_Hilbert` for fast **Administrative Bridge** joins.
+- **Content-Addressed Hydration:** `enrichment_snapshots.json` (`schema_version: 1`) records exact byte sizes, `entity_count`, fragment counts, `max_vertices`, UK OGL v3.0 attribution, and SHA-256 digests for all 12 assets. When local subdivided snapshots are absent, `build_bridge.py` streams them from the `boundaries-cache` GitHub Release and verifies their SHA-256 hashes before joining.
+- **Pre-Cache Join Guards:** Before atomically writing `data/cache/bridge/<domain>.parquet` or registering `bng_admin_bridge` in `dist/osgb_grids.gpkg`, every **Domain** join asserts `MAX(coverage_pct) <= 100.0001` and `MIN(intersection_area_m2) >= 1.0`.
+
+### 3. Implementation & Tradeoffs
+
+- **Standalone Snapshot Ingestion CLI (`fetch_enrichments.py`):** Owns `load_enrichments()` strict per-`source_type` key validation (`ALLOWED_KEYS_BY_SOURCE_TYPE`), `gpkg` / `featureserver` / `composite` conversion, dual snapshot generation via temporary staging directories, GeoParquet `EPSG:27700` + BNG-bounds validation, per-**Domain** failure isolation (`run_ingestion`, `FAILURE_SUMMARY_JSON`), and `boundaries-cache` release publishing (`gh release upload --clobber` for `<= 50 MB`, existing-asset `DELETE` + `curl --http1.1 -fsSL` with Bearer token redaction for `> 50 MB`). Reusing a single DuckDB `con` across raw inspection and conversion eliminates repeated ~`0.30 s` spatial extension loads.
+- **Offline Bridge Engine (`build_bridge.py`):** Removed all upstream HTTP/GeoPackage ingestion code, legacy `parquet.raw_parquet` test shortcuts, and transitional re-exports. Added `load_snapshot_index()`, pre-join `ensure_subdivided_snapshot()` verification/hydration across all configured **Domains**, repeatable `--domain` targeting paired with `--force` for selective bridge rebuilds while reusing unaffected cached `data/cache/bridge/<domain>.parquet` files, and `validate_domain_bridge_invariants()` on both fresh joins and reused caches.
+- **End-to-End Snapshot Gate (`verify_pipeline.py`):** Replaced directory-glob snapshot checks with `check_boundary_snapshots()`, verifying every domain in `enrichments.toml` against `enrichment_snapshots.json` for `EPSG:27700` CRS, `<= 256` vertices per fragment, and exact SHA-256 parity (for both subdivided and present intact Parquets), alongside `manifest.json` `snapshot_index_sha256` verification.
+
+### 4. Empirical Telemetry
+
+All 6 registered OGL v3.0 **Domains** verified on DuckDB `2.0.1` and Terrio `0.14.0`:
+
+| Domain | Entities | Fragments (max 256v) | Intact Size | Subdivided Size | Bridge Join (s) | Bridge Rows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `country` | 3 | 48,068 | 31,600,798 B | 33,410,449 B | 32.86 s | 320,845 |
+| `county_unitary` | 207 | 67,103 | 47,465,069 B | 46,131,937 B | 50.32 s | 349,898 |
+| `itl1` | 11 | 37,208 | 28,352,690 B | 29,254,093 B | 30.82 s | 322,016 |
+| `westminster_const` | 632 | 85,683 | 65,554,745 B | 59,433,890 B | 69.44 s | 380,071 |
+| `national_park` | 15 | 5,799 | 5,606,525 B | 5,896,912 B | 5.33 s | 34,989 |
+| `national_landscape` | 78 | 24,806 | 23,368,753 B | 24,052,685 B | 17.83 s | 56,787 |
+
+- **Offline `build_bridge.py` runtime (6 local SHA-256 checks + full 6-domain 7-resolution join + Terrio GPKG registration):** **256.19 s** (`bng_admin_bridge.parquet`: **1,464,606 rows**, **7,765,543 B** / **7.41 MB**; `dist/osgb_grids.gpkg`: **215,277,568 B** registered via `terrio` in **39.66 s**).
+- **`verify_pipeline.py`:** Exited `0` in **32.30 s** — verified all 7 core grid layers (`osbng` parity, DINTY/20km/Isle of Man invariants), all 6 subdivided & intact **Boundary Snapshots** (`EPSG:27700`, `<= 256` vertices/fragment, exact `enrichment_snapshots.json` SHA-256 parity), **1,464,606** bridge rows (`144,918` offshore 1km tiles, zero slivers/over-100% rows, GPKG attributes parity), and `manifest.json` output/index hashes.
+
+### 5. Gotchas & Edge Cases
+
+1. **HTTP/1.1 Replacement for `> 50 MB` GitHub Release Assets:** `westminster_const.parquet` (`65.6 MB`) and `westminster_const_subdivided.parquet` (`59.4 MB`) exceed `gh release upload` HTTP/2 reliability thresholds, and `uploads.github.com` rejects duplicate asset filenames with HTTP 422. Fetching asset IDs and issuing `gh api -X DELETE` before streaming via `curl --http1.1 -fsSL` handles idempotent asset replacement reliably, while sanitising any Bearer token from `CalledProcessError` output.
+2. **Transient Upstream Failure Preservation:** During live `boundaries-cache` upload runs, intermittent DNS timeouts occurred on 2 of 6 uploads (`county_unitary`, `itl1`); staging snapshots locally and updating `enrichment_snapshots.json` per verified **Domain** preserved the 4 succeeded domains and allowed targeted `--domain county_unitary --domain itl1 --publish` recovery with zero corrupted state.
+3. **Fail-Fast Validation Before Replacing Caches:** Validating `snapshot_index` hashes before joining *and* asserting `MAX(coverage_pct) <= 100.0001` / `MIN(intersection_area_m2) >= 1.0` before atomically replacing `data/cache/bridge/<domain>.parquet` ensures neither tampered release assets nor invalid overlapping polygons can overwrite last-known-good build caches.

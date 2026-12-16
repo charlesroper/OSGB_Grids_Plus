@@ -48,3 +48,46 @@ Administrative enrichment endpoints are registered in `enrichments.toml`.
 | `vice_county` (Watsonian Vice-Counties) | Static BRC / NBN GitHub mirrors (fixed 112 polygons) | OGL v3.0 |
 | `national_park` (15 GB National Parks) | ONS Open Geography Portal FeatureServer (`National_Parks_December_2022_Boundaries_GB_BFC_V4/FeatureServer/0/query`, `NPARK22CD`/`NPARK22NM`, `outSR=27700`) | OGL v3.0 |
 | `national_landscape` (34 England + 4 Wales-only AONBs + 40 Scottish NSAs) | Composite `[[enrichments.sources]]`: Natural England `Areas_of_Outstanding_Natural_Beauty_England/FeatureServer/0` (`ENL-`), NRW `Area_of_Outstanding_Natural_Beauty/FeatureServer/0` filtered `AONB_NAME NOT LIKE 'WYE VALLEY%'` (`WNL-`), Scottish Government `ScotGov/ProtectedSites/MapServer/3` (`SNSA-`) | OGL v3.0 |
+
+## Decoupled Boundary Snapshot Refresh & Offline Bridge Workflow
+
+Boundary ingestion is decoupled from the **Administrative Bridge** build per [ADR 0001](adr/0001-decoupled-boundary-snapshots.md):
+
+1. **Ingest and validate upstream Domains (`fetch_enrichments.py`):**
+   ```bash
+   # All registered Domains, publishing verified dual Boundary Snapshots + index to boundaries-cache
+   uv run fetch_enrichments.py --publish
+
+   # Re-fetch selected Domains only (e.g. recovering after an upstream agency outage)
+   uv run fetch_enrichments.py --domain itl1 --domain national_park --force --publish
+
+   # CI / automation failure summary output
+   FAILURE_SUMMARY_JSON=enrichment_failures.json uv run fetch_enrichments.py --publish
+   ```
+   - Builds dual `EPSG:27700` GeoParquets per **Domain** inside temporary staging (`<domain>.parquet` intact + `<domain>_subdivided.parquet` `<= 256` vertices/fragment), repairs invalid MultiPolygons via `ST_MakeValid` *before* `ST_Dump`, checks `EPSG:27700` CRS and BNG bounds, and atomically replaces snapshots and `enrichment_snapshots.json` only after validation passes.
+   - A failing upstream agency never overwrites prior snapshots or index entries (`0`-exit only when every requested **Domain** succeeds; partial failures exit `1` and emit `FAILURE_SUMMARY_JSON`).
+   - Assets `<= 50 MB` upload via `gh release upload boundaries-cache ... --clobber`; assets `> 50 MB` delete any existing asset ID and stream via `curl --http1.1 -fsSL` with Bearer tokens redacted from error messages.
+2. **Build the offline bridge (`build_bridge.py`):**
+   ```bash
+   # Hydrate any missing subdivided Boundary Snapshots from boundaries-cache, verify SHA-256, and join
+   uv run build_bridge.py
+
+   # Selective forced re-join for one or more Domains (reuses cached data/cache/bridge/<domain>.parquet for others)
+   uv run build_bridge.py --domain national_park --force
+   ```
+   - Verifies local or `boundaries-cache`-hydrated subdivided snapshots against `enrichment_snapshots.json` *before* running any spatial join, failing fast on SHA-256 mismatch.
+   - Asserts `MAX(coverage_pct) <= 100.0001` and `MIN(intersection_area_m2) >= 1.0` inside every **Domain** join before updating `data/cache/bridge/<domain>.parquet` or registering `bng_admin_bridge` in `dist/osgb_grids.gpkg`.
+3. **Verify end-to-end (`verify_pipeline.py`):**
+   ```bash
+   uv run verify_pipeline.py
+   ```
+   - Validates `EPSG:27700` CRS, `<= 256` vertices/fragment, and SHA-256 parity between on-disk **Boundary Snapshots** and `enrichment_snapshots.json` across all 6 configured **Domains**, plus all 7 core grid layers, GeoPackage row parity, bridge schema/FK/offshore invariants, and `manifest.json` output & index hashes.
+
+## UK Open-Data Endpoint Discovery Recipe
+
+When onboarding a new UK ArcGIS FeatureServer/MapServer or WFS source to `enrichments.toml`:
+
+1. **Inspect service capabilities (`?f=pjson`):** Check `extent.spatialReference.wkid`, field names/types (`fields[]`), and `maxRecordCount` before writing config. Only use sources licensed compatibly (UK OGL v3.0).
+2. **Check statutory feature count (`?where=1=1&returnCountOnly=true&f=json`):** Cross-check returned counts against published UK statutory totals before indexing geometries (e.g. `administrative:nsareas` on `ogc.nature.scot` returns 5 NatureScot Operational Areas rather than all 40 Scottish National Scenic Areas on `ScotGov/ProtectedSites/MapServer/3`).
+3. **Request native BNG coordinates (`outSR=27700`):** Fetch ArcGIS REST services directly in `EPSG:27700` (`f=geojson`) via 2-step ObjectID chunking (`returnIdsOnly=true`, then `objectIds=...`) so `featureserver` and `composite` **Domains** resume cleanly per chunk without hitting server payload caps.
+4. **Prevent cross-border duplication and integer ID collisions:** Check cross-border extents visually/quantitatively (e.g. Natural England covers all of Wye Valley across the Wales border, so NRW requires `where = "AONB_NAME NOT LIKE 'WYE VALLEY%'"`) and namespace integer codes on `composite` sub-sources with `code_prefix` (`ENL-`, `WNL-`, `SNSA-`).

@@ -51,8 +51,7 @@ ALLOWED_KEYS_BY_SOURCE_TYPE: dict[str, frozenset[str]] = {
     | {"source", "raw_parquet", "code_column", "name_column", "layer", "layers", "where"},
     "featureserver": BASE_ALLOWED_KEYS
     | {"source", "raw_parquet", "code_column", "name_column", "where"},
-    # shortcut: 'raw_parquet' allowed on 'parquet' for legacy tests/test_bridge.py fixtures; remove in #13
-    "parquet": BASE_ALLOWED_KEYS | {"source", "raw_parquet", "code_column", "name_column", "where"},
+    "parquet": BASE_ALLOWED_KEYS | {"source", "code_column", "name_column", "where"},
     "composite": BASE_ALLOWED_KEYS | {"raw_parquet", "sources"},
 }
 ALLOWED_COMPOSITE_SOURCE_KEYS = frozenset(

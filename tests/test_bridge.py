@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import contextlib
-import json
+import io
 import sqlite3
 import subprocess
-import urllib.parse
 from pathlib import Path
 
 import pytest
@@ -180,7 +179,6 @@ domain = "dup"
 name = "One"
 source_type = "parquet"
 source = "a.parquet"
-raw_parquet = "a.parquet"
 cache_parquet = "c1.parquet"
 code_column = "code"
 name_column = "name"
@@ -190,7 +188,6 @@ domain = "dup"
 name = "Two"
 source_type = "parquet"
 source = "b.parquet"
-raw_parquet = "b.parquet"
 cache_parquet = "c2.parquet"
 code_column = "code"
 name_column = "name"
@@ -322,30 +319,51 @@ def test_load_enrichments_rejects_invalid_configs(tmp_path: Path, body: str, mat
         build_bridge.load_enrichments(toml_path)
 
 
+def _write_subdivided_snapshot(con, path: Path, select_sql: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    con.execute(f"COPY ({select_sql}) TO '{path}' (FORMAT PARQUET)")
+
+
+def _make_enrichment(
+    domain: str, cache_pq: Path, name: str = "Test Domain"
+) -> build_bridge.Enrichment:
+    return build_bridge.Enrichment(
+        domain=domain,
+        name=name,
+        source_type="parquet",
+        source=str(cache_pq),
+        raw_parquet=cache_pq,
+        cache_parquet=cache_pq,
+        code_column="entity_code",
+        name_column="entity_name",
+    )
+
+
 def test_build_domain_bridge_sliver_filter_coverage_and_offshore(con, tmp_path: Path):
     grids_dir = tmp_path / "dist"
     grids_dir.mkdir()
-    raw_pq = tmp_path / "raw_entities.parquet"
     cache_pq = tmp_path / "cache_entities.parquet"
 
-    # Two adjacent polygons:
+    # Two adjacent subdivided snapshots:
     #   ENT_A: x in [0, 1600], y in [0, 1000], plus a 0.5 m^2 sliver jutting into [0, 1] x [1000, 1000.5]
     #   ENT_B: x in [1600, 2000], y in [0, 1000]
-    con.execute(f"""
-        COPY (
-            SELECT 'A01' AS code, 'Alpha' AS label,
-                   ST_SetCRS(
-                       ST_Union(
-                           ST_MakeEnvelope(0, 0, 1600, 1000),
-                           ST_MakeEnvelope(0, 1000, 1, 1000.5)
-                       ),
-                       'EPSG:27700'
-                   ) AS geometry
-            UNION ALL
-            SELECT 'B02' AS code, 'Beta' AS label,
-                   ST_SetCRS(ST_MakeEnvelope(1600, 0, 2000, 1000), 'EPSG:27700') AS geometry
-        ) TO '{raw_pq}' (FORMAT PARQUET)
-    """)
+    _write_subdivided_snapshot(
+        con,
+        cache_pq,
+        """
+        SELECT 'A01' AS entity_code, 'Alpha' AS entity_name,
+               ST_SetCRS(
+                   ST_Union(
+                       ST_MakeEnvelope(0, 0, 1600, 1000),
+                       ST_MakeEnvelope(0, 1000, 1, 1000.5)
+                   ),
+                   'EPSG:27700'
+               ) AS geom
+        UNION ALL
+        SELECT 'B02' AS entity_code, 'Beta' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(1600, 0, 2000, 1000), 'EPSG:27700') AS geom
+        """,
+    )
 
     # 5 synthetic 1km tiles (area = 1,000,000 m^2 each):
     #   T_INTERIOR:   [0, 1000] x [0, 1000]     -> 100% ENT_A
@@ -373,16 +391,7 @@ def test_build_domain_bridge_sliver_filter_coverage_and_offshore(con, tmp_path: 
         ) TO '{grid_1km}' (FORMAT PARQUET)
     """)
 
-    enrichment = build_bridge.Enrichment(
-        domain="test_admin",
-        name="Test Admin",
-        source_type="parquet",
-        source=str(raw_pq),
-        raw_parquet=raw_pq,
-        cache_parquet=cache_pq,
-        code_column="code",
-        name_column="label",
-    )
+    enrichment = _make_enrichment("test_admin", cache_pq, "Test Admin")
 
     out_pq = tmp_path / "bridge.parquet"
     build_bridge.build_bridge_parquet(
@@ -393,7 +402,6 @@ def test_build_domain_bridge_sliver_filter_coverage_and_offshore(con, tmp_path: 
         resolutions=[("1km", 1_000)],
     )
 
-    assert cache_pq.exists()
     cols = [
         r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{out_pq}')").fetchall()
     ]
@@ -424,22 +432,26 @@ def test_build_bridge_parquet_reuses_per_domain_cache(con, tmp_path: Path):
     grids_dir = tmp_path / "dist"
     grids_dir.mkdir()
     bridge_cache = tmp_path / "bridge_cache"
-    raw_a = tmp_path / "raw_a.parquet"
-    raw_b = tmp_path / "raw_b.parquet"
+    cache_a = tmp_path / "cache_a.parquet"
+    cache_b = tmp_path / "cache_b.parquet"
     grid_1km = grids_dir / "bng_grid_1km.parquet"
 
-    con.execute(f"""
-        COPY (
-            SELECT 'A01' AS code, 'Alpha' AS label,
-                   ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
-        ) TO '{raw_a}' (FORMAT PARQUET)
-    """)
-    con.execute(f"""
-        COPY (
-            SELECT 'B01' AS code, 'Beta' AS label,
-                   ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
-        ) TO '{raw_b}' (FORMAT PARQUET)
-    """)
+    _write_subdivided_snapshot(
+        con,
+        cache_a,
+        """
+        SELECT 'A01' AS entity_code, 'Alpha' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+        """,
+    )
+    _write_subdivided_snapshot(
+        con,
+        cache_b,
+        """
+        SELECT 'B01' AS entity_code, 'Beta' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+        """,
+    )
     con.execute(f"""
         COPY (
             SELECT 'T1' AS bng_ref,
@@ -447,26 +459,8 @@ def test_build_bridge_parquet_reuses_per_domain_cache(con, tmp_path: Path):
         ) TO '{grid_1km}' (FORMAT PARQUET)
     """)
 
-    dom_a = build_bridge.Enrichment(
-        domain="dom_a",
-        name="Domain A",
-        source_type="parquet",
-        source=str(raw_a),
-        raw_parquet=raw_a,
-        cache_parquet=tmp_path / "cache_a.parquet",
-        code_column="code",
-        name_column="label",
-    )
-    dom_b = build_bridge.Enrichment(
-        domain="dom_b",
-        name="Domain B",
-        source_type="parquet",
-        source=str(raw_b),
-        raw_parquet=raw_b,
-        cache_parquet=tmp_path / "cache_b.parquet",
-        code_column="code",
-        name_column="label",
-    )
+    dom_a = _make_enrichment("dom_a", cache_a, "Domain A")
+    dom_b = _make_enrichment("dom_b", cache_b, "Domain B")
 
     out_pq = tmp_path / "bridge.parquet"
     t1 = build_bridge.build_bridge_parquet(
@@ -621,65 +615,12 @@ def test_benchmark_subdivide_verifies_parity_and_computes_speedup(con, tmp_path:
     assert result.speedup is not None and result.speedup > 0
 
 
-def _assert_epsg_27700_crs(con: build_bridge.duckdb.DuckDBPyConnection, path: Path) -> None:
-    geo_row = con.execute(
-        f"SELECT decode(value) FROM parquet_kv_metadata('{path}') WHERE decode(key) = 'geo'"
-    ).fetchone()
-    assert geo_row is not None
-    geo_meta = json.loads(geo_row[0])
-    crs = geo_meta["columns"][geo_meta["primary_column"]]["crs"]
-    assert crs["id"] == {"authority": "EPSG", "code": 27700}
-
-
-def test_ensure_raw_parquet_multilayer_gpkg(con, tmp_path: Path):
-    gpkg_path = tmp_path / "multi.gpkg"
-    pq_a = tmp_path / "a.parquet"
-    pq_b = tmp_path / "b.parquet"
-    raw_pq = tmp_path / "combined.parquet"
-
-    con.execute(f"""
-        COPY (
-            SELECT 'E10000003' AS Census_Code, 'Cambridgeshire' AS Name,
-                   ST_SetCRS(ST_MakeEnvelope(530000, 250000, 540000, 260000), 'EPSG:27700') AS geometry
-        ) TO '{pq_a}' (FORMAT PARQUET)
-    """)
-    con.execute(f"""
-        COPY (
-            SELECT 'E09000001' AS Census_Code, 'City of London' AS Name,
-                   ST_SetCRS(ST_MakeEnvelope(531000, 180000, 533000, 182000), 'EPSG:27700') AS geometry
-        ) TO '{pq_b}' (FORMAT PARQUET)
-    """)
-    terrio.convert(str(pq_a), str(gpkg_path), nln="layer_a")
-    terrio.convert(str(pq_b), str(gpkg_path), append=True, nln="layer_b")
-
-    enrichment = build_bridge.Enrichment(
-        domain="multi_test",
-        name="Multi Test",
-        source_type="gpkg",
-        source=str(gpkg_path),
-        layers=("layer_a", "layer_b"),
-        raw_parquet=raw_pq,
-        cache_parquet=tmp_path / "cache.parquet",
-        code_column="Census_Code",
-        name_column="Name",
-    )
-    out = build_bridge.ensure_raw_parquet(enrichment)
-    assert out == raw_pq
-    assert raw_pq.exists()
-
-    rows = con.execute(
-        f"SELECT Census_Code, Name FROM read_parquet('{raw_pq}') ORDER BY Census_Code"
-    ).fetchall()
-    assert rows == [("E09000001", "City of London"), ("E10000003", "Cambridgeshire")]
-    _assert_epsg_27700_crs(con, raw_pq)
-
-
 class _FakeResponse:
     def __init__(self, payload: bytes):
-        self._payload = payload
+        self._stream = io.BytesIO(payload)
 
-    def read(self) -> bytes:
-        return self._payload
+    def read(self, size: int = -1) -> bytes:
+        return self._stream.read(size)
 
     def __enter__(self) -> _FakeResponse:
         return self
@@ -688,252 +629,339 @@ class _FakeResponse:
         return None
 
 
-def test_ensure_raw_parquet_featureserver_chunked(con, tmp_path: Path, monkeypatch):
-    seen_urls: list[str] = []
-
-    geojson_by_oid = {
-        "1": {
-            "type": "FeatureCollection",
-            "features": [
-                {
-                    "type": "Feature",
-                    "properties": {"ITL121CD": "TLC", "ITL121NM": "North East (England)"},
-                    "geometry": {
-                        "type": "Polygon",
-                        "coordinates": [
-                            [
-                                [400000, 550000],
-                                [410000, 550000],
-                                [410000, 560000],
-                                [400000, 560000],
-                                [400000, 550000],
-                            ]
-                        ],
-                    },
-                }
-            ],
-        },
-        "2": {
-            "type": "FeatureCollection",
-            "features": [
-                {
-                    "type": "Feature",
-                    "properties": {"ITL121CD": "TLI", "ITL121NM": "London"},
-                    "geometry": {
-                        "type": "Polygon",
-                        "coordinates": [
-                            [
-                                [520000, 175000],
-                                [540000, 175000],
-                                [540000, 190000],
-                                [520000, 190000],
-                                [520000, 175000],
-                            ]
-                        ],
-                    },
-                }
-            ],
-        },
-    }
-
-    def _fake_urlopen(url: str, timeout: int = 30):
-        seen_urls.append(url)
-        qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
-        if qs.get("returnIdsOnly") == ["true"]:
-            return _FakeResponse(json.dumps({"objectIds": [2, 1]}).encode())
-        assert qs.get("outSR") == ["27700"]
-        assert qs.get("outFields") == ["ITL121CD,ITL121NM"]
-        oid = qs["objectIds"][0]
-        return _FakeResponse(json.dumps(geojson_by_oid[oid]).encode())
-
-    monkeypatch.setattr(build_bridge.urllib.request, "urlopen", _fake_urlopen)
-
-    raw_pq = tmp_path / "itl1.parquet"
-    cache_pq = tmp_path / "itl1_subdivided.parquet"
-    enrichment = build_bridge.Enrichment(
-        domain="itl1",
-        name="ITL1 Regions",
-        source_type="featureserver",
-        source="https://services1.arcgis.com/example/FeatureServer/0/query",
-        raw_parquet=raw_pq,
-        cache_parquet=cache_pq,
-        code_column="ITL121CD",
-        name_column="ITL121NM",
-        where="status = 'active'",
-    )
-    out = build_bridge.ensure_raw_parquet(enrichment)
-    assert out == raw_pq
-    assert raw_pq.exists()
-    assert len(seen_urls) == 3
-
-    rows = con.execute(
-        f"SELECT ITL121CD, ITL121NM FROM read_parquet('{raw_pq}') ORDER BY ITL121CD"
-    ).fetchall()
-    assert rows == [("TLC", "North East (England)"), ("TLI", "London")]
-    _assert_epsg_27700_crs(con, raw_pq)
-    cache_meta = build_bridge.ensure_subdivided_cache(con, enrichment)
-    assert cache_meta["fragments"] == 2
-    _assert_epsg_27700_crs(con, cache_pq)
-
-
-def test_ensure_raw_parquet_composite_featureserver_normalises_and_prefixes(
-    con, tmp_path: Path, monkeypatch
-):
-    seen_wheres: list[tuple[str, str]] = []
-
-    england_url = "https://services.arcgis.com/example/England_AONB/FeatureServer/0/query"
-    scotland_url = "https://maps.gov.scot/example/ProtectedSites/MapServer/3/query"
-
-    geojson_by_source = {
-        england_url: {
-            "type": "FeatureCollection",
-            "features": [
-                {
-                    "type": "Feature",
-                    "properties": {"CODE": "1", "NAME": "Arnside & Silverdale"},
-                    "geometry": {
-                        "type": "Polygon",
-                        "coordinates": [
-                            [
-                                [345000, 475000],
-                                [350000, 475000],
-                                [350000, 480000],
-                                [345000, 480000],
-                                [345000, 475000],
-                            ]
-                        ],
-                    },
-                }
-            ],
-        },
-        scotland_url: {
-            "type": "FeatureCollection",
-            "features": [
-                {
-                    "type": "Feature",
-                    "properties": {"nsacode": 1, "nsaname": "Shetland"},
-                    "geometry": {
-                        "type": "Polygon",
-                        "coordinates": [
-                            [
-                                [430000, 1140000],
-                                [440000, 1140000],
-                                [440000, 1150000],
-                                [430000, 1150000],
-                                [430000, 1140000],
-                            ]
-                        ],
-                    },
-                }
-            ],
-        },
-    }
-
-    def _fake_urlopen(url: str, timeout: int = 30):
-        base, _, query = url.partition("?")
-        qs = urllib.parse.parse_qs(query)
-        if qs.get("returnIdsOnly") == ["true"]:
-            seen_wheres.append((base, qs["where"][0]))
-            return _FakeResponse(json.dumps({"objectIds": [1]}).encode())
-        assert qs.get("outSR") == ["27700"]
-        return _FakeResponse(json.dumps(geojson_by_source[base]).encode())
-
-    monkeypatch.setattr(build_bridge.urllib.request, "urlopen", _fake_urlopen)
-
-    raw_pq = tmp_path / "national_landscape.parquet"
-    cache_pq = tmp_path / "national_landscape_subdivided.parquet"
-    enrichment = build_bridge.Enrichment(
-        domain="national_landscape",
-        name="National Landscapes & Scottish NSAs",
-        source_type="composite",
-        source="",
-        raw_parquet=raw_pq,
-        cache_parquet=cache_pq,
-        code_column="entity_code",
-        name_column="entity_name",
-        sources=(
-            build_bridge.CompositeSource(
-                source=england_url,
-                code_column="CODE",
-                name_column="NAME",
-                code_prefix="ENL-",
-            ),
-            build_bridge.CompositeSource(
-                source=scotland_url,
-                code_column="nsacode",
-                name_column="nsaname",
-                where="nsacode > 0",
-                code_prefix="SNSA-",
-            ),
-        ),
-    )
-
-    out = build_bridge.ensure_raw_parquet(enrichment)
-    assert out == raw_pq
-    assert raw_pq.exists()
-    assert seen_wheres == [(england_url, "1=1"), (scotland_url, "nsacode > 0")]
-
-    rows = con.execute(
-        f"SELECT entity_code, entity_name FROM read_parquet('{raw_pq}') ORDER BY entity_code"
-    ).fetchall()
-    assert rows == [("ENL-1", "Arnside & Silverdale"), ("SNSA-1", "Shetland")]
-    _assert_epsg_27700_crs(con, raw_pq)
-    cache_meta = build_bridge.ensure_subdivided_cache(con, enrichment)
-    assert cache_meta["fragments"] == 2
-    _assert_epsg_27700_crs(con, cache_pq)
-
-
-def test_ensure_subdivided_cache_repairs_invalid_multipolygon_before_dump(con, tmp_path: Path):
-    """Invalid MultiPolygons with overlapping enclave rings must not double-count coverage."""
+def _setup_grid_1km(con, tmp_path: Path) -> Path:
     grids_dir = tmp_path / "dist"
-    grids_dir.mkdir()
-    raw_pq = tmp_path / "invalid_mp.parquet"
-    cache_pq = tmp_path / "invalid_mp_subdivided.parquet"
-
-    # Invalid MultiPolygon: outer 2km x 2km square + overlapping 1km x 1km part
-    # (like ArcGIS GeoJSON exports for Eryri / Kent Downs).
-    con.execute(f"""
-        COPY (
-            SELECT 'E1' AS code, 'Overlap Park' AS label,
-                   ST_SetCRS(
-                       ST_GeomFromText(
-                           'MULTIPOLYGON (((0 0, 2000 0, 2000 2000, 0 2000, 0 0)), ((0 0, 1000 0, 1000 1000, 0 1000, 0 0)))'
-                       ),
-                       'EPSG:27700'
-                   ) AS geometry
-        ) TO '{raw_pq}' (FORMAT PARQUET)
-    """)
+    grids_dir.mkdir(exist_ok=True)
     grid_1km = grids_dir / "bng_grid_1km.parquet"
     con.execute(f"""
         COPY (
-            SELECT 'T_OVERLAP' AS bng_ref,
+            SELECT 'T1' AS bng_ref,
                    ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
-            UNION ALL
-            SELECT 'T_SOLID' AS bng_ref,
-                   ST_SetCRS(ST_MakeEnvelope(1000, 1000, 2000, 2000), 'EPSG:27700') AS geometry
         ) TO '{grid_1km}' (FORMAT PARQUET)
     """)
+    return grids_dir
 
-    enrichment = build_bridge.Enrichment(
-        domain="overlap_test",
-        name="Overlap Test",
-        source_type="parquet",
-        source=str(raw_pq),
-        raw_parquet=raw_pq,
-        cache_parquet=cache_pq,
-        code_column="code",
-        name_column="label",
-    )
-    out_pq = tmp_path / "bridge.parquet"
-    build_bridge.build_bridge_parquet(
+
+def test_build_bridge_offline_from_local_snapshots_makes_no_network_calls(
+    con, tmp_path: Path, monkeypatch
+):
+    grids_dir = _setup_grid_1km(con, tmp_path)
+    cache_pq = tmp_path / "cache" / "local_dom_subdivided.parquet"
+    _write_subdivided_snapshot(
         con,
-        [enrichment],
+        cache_pq,
+        """
+        SELECT 'L01' AS entity_code, 'Local Entity' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+        """,
+    )
+    snapshot_index = {
+        "schema_version": 1,
+        "domains": {
+            "local_dom": {
+                "fragments": 1,
+                "max_vertices": 5,
+                "subdivided": {
+                    "filename": cache_pq.name,
+                    "sha256": build_bridge.sha256_file(cache_pq),
+                },
+            }
+        },
+    }
+
+    def _fail_urlopen(*args, **kwargs):
+        raise AssertionError("unexpected network call during offline local build")
+
+    monkeypatch.setattr(build_bridge.urllib.request, "urlopen", _fail_urlopen)
+
+    out_pq = tmp_path / "bridge.parquet"
+    telemetry = build_bridge.build_bridge_parquet(
+        con,
+        [_make_enrichment("local_dom", cache_pq)],
         grids_dir=grids_dir,
         output_path=out_pq,
         resolutions=[("1km", 1_000)],
+        snapshot_index=snapshot_index,
+    )
+    assert telemetry["total_rows"] == 1
+    meta = telemetry["domains"]["local_dom"]
+    assert meta["hydrated"] is False
+    assert meta["hydrate_seconds"] == 0.0
+    assert meta["cache_sha256"] == snapshot_index["domains"]["local_dom"]["subdivided"]["sha256"]
+
+
+def test_build_bridge_hydrates_missing_snapshot_from_release_and_verifies_sha256(
+    con, tmp_path: Path, monkeypatch
+):
+    grids_dir = _setup_grid_1km(con, tmp_path)
+    upstream_pq = tmp_path / "upstream_hyd_dom_subdivided.parquet"
+    _write_subdivided_snapshot(
+        con,
+        upstream_pq,
+        """
+        SELECT 'H01' AS entity_code, 'Hydrated Entity' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(0, 0, 500, 1000), 'EPSG:27700') AS geom
+        """,
+    )
+    payload = upstream_pq.read_bytes()
+    expected_sha = build_bridge.sha256_file(upstream_pq)
+
+    cache_pq = tmp_path / "cache" / "hyd_dom_subdivided.parquet"
+    snapshot_index = {
+        "schema_version": 1,
+        "domains": {
+            "hyd_dom": {
+                "fragments": 1,
+                "max_vertices": 5,
+                "subdivided": {
+                    "filename": "hyd_dom_subdivided.parquet",
+                    "sha256": expected_sha,
+                },
+            }
+        },
+    }
+
+    requested_urls: list[str] = []
+    base_url = "https://example.test/releases/download/boundaries-cache"
+
+    def _fake_urlopen(url: str, timeout: int = 300):
+        requested_urls.append(url)
+        assert url == f"{base_url}/hyd_dom_subdivided.parquet"
+        return _FakeResponse(payload)
+
+    monkeypatch.setattr(build_bridge.urllib.request, "urlopen", _fake_urlopen)
+
+    out_pq = tmp_path / "bridge.parquet"
+    telemetry = build_bridge.build_bridge_parquet(
+        con,
+        [_make_enrichment("hyd_dom", cache_pq)],
+        grids_dir=grids_dir,
+        output_path=out_pq,
+        resolutions=[("1km", 1_000)],
+        snapshot_index=snapshot_index,
+        release_base_url=base_url,
     )
 
+    assert requested_urls == [f"{base_url}/hyd_dom_subdivided.parquet"]
+    assert cache_pq.exists()
+    assert build_bridge.sha256_file(cache_pq) == expected_sha
+    assert telemetry["total_rows"] == 1
+    meta = telemetry["domains"]["hyd_dom"]
+    assert meta["hydrated"] is True
+    assert meta["hydrate_seconds"] >= 0.0
     rows = con.execute(
-        f"SELECT bng_ref, ROUND(coverage_pct, 3) FROM read_parquet('{out_pq}') ORDER BY bng_ref"
+        f"SELECT bng_ref, entity_code, ROUND(coverage_pct, 3) FROM read_parquet('{out_pq}')"
     ).fetchall()
-    assert rows == [("T_OVERLAP", 100.0), ("T_SOLID", 100.0)]
+    assert rows == [("T1", "H01", 50.0)]
+
+
+def test_build_bridge_rejects_sha256_mismatch_hydrated_and_local(con, tmp_path: Path, monkeypatch):
+    grids_dir = _setup_grid_1km(con, tmp_path)
+    src_pq = tmp_path / "valid.parquet"
+    _write_subdivided_snapshot(
+        con,
+        src_pq,
+        """
+        SELECT 'X01' AS entity_code, 'Valid' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+        """,
+    )
+    payload = src_pq.read_bytes()
+    wrong_sha = "0" * 64
+
+    # 1. Hydrated mismatch fails fast and cleans up temp/target files before join
+    hyd_cache = tmp_path / "cache" / "bad_hyd_subdivided.parquet"
+    hyd_index = {
+        "schema_version": 1,
+        "domains": {
+            "bad_hyd": {
+                "fragments": 1,
+                "max_vertices": 5,
+                "subdivided": {"filename": "bad_hyd_subdivided.parquet", "sha256": wrong_sha},
+            }
+        },
+    }
+    monkeypatch.setattr(
+        build_bridge.urllib.request, "urlopen", lambda url, timeout=300: _FakeResponse(payload)
+    )
+    out_pq = tmp_path / "bridge.parquet"
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        build_bridge.build_bridge_parquet(
+            con,
+            [_make_enrichment("bad_hyd", hyd_cache)],
+            grids_dir=grids_dir,
+            output_path=out_pq,
+            resolutions=[("1km", 1_000)],
+            snapshot_index=hyd_index,
+        )
+    assert not hyd_cache.exists()
+    assert not hyd_cache.with_suffix(".tmp.parquet").exists()
+    assert not out_pq.exists()
+
+    # 2. Local mismatch fails fast before any join runs
+    local_cache = tmp_path / "cache" / "bad_local_subdivided.parquet"
+    local_cache.parent.mkdir(parents=True, exist_ok=True)
+    local_cache.write_bytes(payload)
+    local_index = {
+        "schema_version": 1,
+        "domains": {
+            "bad_local": {
+                "fragments": 1,
+                "max_vertices": 5,
+                "subdivided": {"filename": local_cache.name, "sha256": wrong_sha},
+            }
+        },
+    }
+    monkeypatch.setattr(
+        build_bridge.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("unexpected network call")),
+    )
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        build_bridge.build_bridge_parquet(
+            con,
+            [_make_enrichment("bad_local", local_cache)],
+            grids_dir=grids_dir,
+            output_path=out_pq,
+            resolutions=[("1km", 1_000)],
+            snapshot_index=local_index,
+        )
+    assert not out_pq.exists()
+
+
+def test_build_bridge_selective_domain_force_and_unknown_domain_validation(con, tmp_path: Path):
+    grids_dir = _setup_grid_1km(con, tmp_path)
+    bridge_cache = tmp_path / "bridge_cache"
+    cache_a = tmp_path / "cache_a.parquet"
+    cache_b = tmp_path / "cache_b.parquet"
+    _write_subdivided_snapshot(
+        con,
+        cache_a,
+        """
+        SELECT 'A01' AS entity_code, 'Alpha' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+        """,
+    )
+    _write_subdivided_snapshot(
+        con,
+        cache_b,
+        """
+        SELECT 'B01' AS entity_code, 'Beta' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+        """,
+    )
+    dom_a = _make_enrichment("dom_a", cache_a, "Domain A")
+    dom_b = _make_enrichment("dom_b", cache_b, "Domain B")
+    out_pq = tmp_path / "bridge.parquet"
+
+    t1 = build_bridge.build_bridge_parquet(
+        con,
+        [dom_a, dom_b],
+        grids_dir=grids_dir,
+        output_path=out_pq,
+        resolutions=[("1km", 1_000)],
+        bridge_cache_dir=bridge_cache,
+    )
+    assert t1["total_rows"] == 2
+    mtime_a = (bridge_cache / "dom_a.parquet").stat().st_mtime_ns
+    mtime_b = (bridge_cache / "dom_b.parquet").stat().st_mtime_ns
+
+    t2 = build_bridge.build_bridge_parquet(
+        con,
+        [dom_a, dom_b],
+        grids_dir=grids_dir,
+        output_path=out_pq,
+        resolutions=[("1km", 1_000)],
+        bridge_cache_dir=bridge_cache,
+        domains=["dom_a"],
+        force=True,
+    )
+    assert t2["total_rows"] == 2
+    assert (bridge_cache / "dom_a.parquet").stat().st_mtime_ns > mtime_a
+    assert (bridge_cache / "dom_b.parquet").stat().st_mtime_ns == mtime_b
+    assert t2["domains"]["dom_b"]["join_seconds"] == 0.0
+
+    with pytest.raises(ValueError, match="Unknown domain"):
+        build_bridge.build_bridge_parquet(
+            con,
+            [dom_a, dom_b],
+            grids_dir=grids_dir,
+            output_path=out_pq,
+            resolutions=[("1km", 1_000)],
+            bridge_cache_dir=bridge_cache,
+            domains=["nonexistent"],
+            force=True,
+        )
+
+
+def test_build_bridge_rejects_coverage_over_100_and_cached_slivers(con, tmp_path: Path):
+    grids_dir = _setup_grid_1km(con, tmp_path)
+    bridge_cache = tmp_path / "bridge_cache"
+    bridge_cache.mkdir(parents=True)
+
+    # 1. Duplicate full-tile snapshot fragments produce coverage_pct = 200.0 -> fail fast
+    dup_cache = tmp_path / "dup_subdivided.parquet"
+    _write_subdivided_snapshot(
+        con,
+        dup_cache,
+        """
+        SELECT 'E1' AS entity_code, 'Overlap' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+        UNION ALL
+        SELECT 'E1' AS entity_code, 'Overlap' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+        """,
+    )
+    sentinel_pq = bridge_cache / "dup_dom.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT 'T1' AS bng_ref, '1km' AS resolution, 'dup_dom' AS domain,
+                   'E1' AS entity_code, 'Overlap' AS entity_name,
+                   1000000.0 AS intersection_area_m2, 100.0 AS coverage_pct
+        ) TO '{sentinel_pq}' (FORMAT PARQUET)
+    """)
+    sentinel_mtime = sentinel_pq.stat().st_mtime_ns
+
+    out_pq = tmp_path / "bridge.parquet"
+    with pytest.raises(ValueError, match="coverage_pct"):
+        build_bridge.build_bridge_parquet(
+            con,
+            [_make_enrichment("dup_dom", dup_cache)],
+            grids_dir=grids_dir,
+            output_path=out_pq,
+            resolutions=[("1km", 1_000)],
+            bridge_cache_dir=bridge_cache,
+            force=True,
+        )
+    assert sentinel_pq.stat().st_mtime_ns == sentinel_mtime
+    assert not out_pq.exists()
+
+    # 2. Cached per-domain bridge with a < 1.0 m^2 sliver -> fail fast before output assembly
+    sliver_sub = tmp_path / "sliver_subdivided.parquet"
+    _write_subdivided_snapshot(
+        con,
+        sliver_sub,
+        """
+        SELECT 'S1' AS entity_code, 'Sliver' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+        """,
+    )
+    sliver_bridge = bridge_cache / "sliver_dom.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT 'T1' AS bng_ref, '1km' AS resolution, 'sliver_dom' AS domain,
+                   'S1' AS entity_code, 'Sliver' AS entity_name,
+                   0.5 AS intersection_area_m2, 0.00005 AS coverage_pct
+        ) TO '{sliver_bridge}' (FORMAT PARQUET)
+    """)
+    with pytest.raises(ValueError, match="intersection_area_m2"):
+        build_bridge.build_bridge_parquet(
+            con,
+            [_make_enrichment("sliver_dom", sliver_sub)],
+            grids_dir=grids_dir,
+            output_path=out_pq,
+            resolutions=[("1km", 1_000)],
+            bridge_cache_dir=bridge_cache,
+            force=False,
+        )
+    assert not out_pq.exists()

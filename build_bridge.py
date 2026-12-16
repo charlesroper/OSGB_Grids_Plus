@@ -12,38 +12,36 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import sqlite3
 import subprocess
 import tempfile
 import time
-import urllib.request  # noqa: F401 - shortcut: keep urllib.request bound for tests/test_bridge.py urlopen monkeypatch, remove in #13
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 import duckdb
 
-# shortcut: transitional re-exports for tests/test_bridge.py, remove in #13
 from fetch_enrichments import (
-    CompositeSource as CompositeSource,
-)
-from fetch_enrichments import (
+    DEFAULT_REPO,
+    ENRICHMENTS_PATH,
+    RELEASE_TAG,
+    SNAPSHOTS_INDEX_PATH,
     Enrichment,
-    build_domain_snapshots,
     load_enrichments,
     open_duckdb,
     sha256_file,
 )
-from fetch_enrichments import (
-    ensure_raw_parquet as ensure_raw_parquet,
-)
 
-ENRICHMENTS_PATH = Path("enrichments.toml")
 DIST_DIR = Path("dist")
 BRIDGE_CACHE_DIR = Path("data/cache/bridge")
 BRIDGE_PARQUET = DIST_DIR / "bng_admin_bridge.parquet"
 GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
 MANIFEST_PATH = Path("manifest.json")
+DEFAULT_RELEASE_BASE_URL = f"https://github.com/{DEFAULT_REPO}/releases/download/{RELEASE_TAG}"
 
 RESOLUTIONS: list[tuple[str, int]] = [
     ("100km", 100_000),
@@ -56,35 +54,128 @@ RESOLUTIONS: list[tuple[str, int]] = [
 ]
 
 
-def ensure_subdivided_cache(
-    con: duckdb.DuckDBPyConnection, enrichment: Enrichment, force: bool = False
-) -> dict:
-    t0 = time.perf_counter()
-    raw_pq = (
-        Path(enrichment.source) if enrichment.source_type == "parquet" else enrichment.raw_parquet
-    )
-    # shortcut: avoid clobbering raw_pq when tests/test_bridge.py puts raw and cache in the same dir, remove in #13
-    if raw_pq.resolve() == enrichment.intact_parquet.resolve():
-        with tempfile.TemporaryDirectory() as tmpdir:
-            snap = build_domain_snapshots(
-                con,
-                enrichment,
-                force=force,
-                intact_path=Path(tmpdir) / f"{enrichment.domain}.parquet",
+def load_snapshot_index(path: Path = SNAPSHOTS_INDEX_PATH) -> dict[str, Any]:
+    """Load and validate the checked-in Boundary Snapshot index JSON."""
+    if not path.exists():
+        raise FileNotFoundError(f"Missing snapshot index: {path} (run fetch_enrichments.py first)")
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict) or not isinstance(data.get("domains"), dict):
+        raise ValueError(f"Invalid snapshot index format in {path}: expected 'domains' object")
+    return data
+
+
+def ensure_subdivided_snapshot(
+    con: duckdb.DuckDBPyConnection,
+    enrichment: Enrichment,
+    *,
+    snapshot_index: dict[str, Any] | None = None,
+    release_base_url: str = DEFAULT_RELEASE_BASE_URL,
+) -> dict[str, Any]:
+    """Verify a local subdivided Boundary Snapshot or hydrate it from boundaries-cache."""
+    fragments: int | None = None
+    max_vertices: int | None = None
+
+    if snapshot_index is not None:
+        entry = snapshot_index.get("domains", {}).get(enrichment.domain)
+        if not isinstance(entry, dict) or not isinstance(entry.get("subdivided"), dict):
+            raise ValueError(f"Domain {enrichment.domain!r} missing from snapshot index")
+        sub_meta = entry["subdivided"]
+        expected_sha = sub_meta.get("sha256")
+        if not isinstance(expected_sha, str) or not expected_sha:
+            raise ValueError(
+                f"Domain {enrichment.domain!r} snapshot entry missing subdivided.sha256"
             )
+        filename = sub_meta.get("filename") or enrichment.cache_parquet.name
+
+        if not enrichment.cache_parquet.exists():
+            t0 = time.perf_counter()
+            url = f"{release_base_url.rstrip('/')}/{filename}"
+            enrichment.cache_parquet.parent.mkdir(parents=True, exist_ok=True)
+            tmp_path = enrichment.cache_parquet.with_suffix(".tmp.parquet")
+            print(f"  Hydrating {enrichment.domain} snapshot from {url}...", flush=True)
+            h = hashlib.sha256()
+            try:
+                with (
+                    urllib.request.urlopen(url, timeout=300) as resp,
+                    tmp_path.open("wb") as dst,
+                ):
+                    while chunk := resp.read(1 << 20):
+                        h.update(chunk)
+                        dst.write(chunk)
+                actual_sha = h.hexdigest()
+                if actual_sha != expected_sha:
+                    raise ValueError(
+                        f"SHA-256 mismatch for hydrated {enrichment.domain} ({filename}): "
+                        f"expected {expected_sha}, got {actual_sha}"
+                    )
+                tmp_path.replace(enrichment.cache_parquet)
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+                raise
+            hydrated = True
+            hydrate_seconds = round(time.perf_counter() - t0, 3)
+        else:
+            actual_sha = sha256_file(enrichment.cache_parquet)
+            if actual_sha != expected_sha:
+                raise ValueError(
+                    f"SHA-256 mismatch for local {enrichment.domain} ({enrichment.cache_parquet}): "
+                    f"expected {expected_sha}, got {actual_sha}"
+                )
+            hydrated = False
+            hydrate_seconds = 0.0
+
+        fragments = entry.get("fragments")
+        max_vertices = entry.get("max_vertices")
     else:
-        snap = build_domain_snapshots(con, enrichment, force=force)
-    elapsed = time.perf_counter() - t0
+        if not enrichment.cache_parquet.exists():
+            raise FileNotFoundError(
+                f"Missing subdivided Boundary Snapshot: {enrichment.cache_parquet} "
+                "(provide snapshot_index to hydrate)"
+            )
+        actual_sha = sha256_file(enrichment.cache_parquet)
+        hydrated = False
+        hydrate_seconds = 0.0
+
+    if fragments is None or max_vertices is None:
+        stats = con.execute(
+            f"""
+            SELECT COUNT(*), COALESCE(MAX(ST_NPoints(geom)), 0)
+            FROM read_parquet('{enrichment.cache_parquet}')
+            """
+        ).fetchone()
+        assert stats is not None
+        fragments, max_vertices = stats
+
     return {
         "domain": enrichment.domain,
-        "raw_parquet": str(raw_pq),
-        "raw_sha256": sha256_file(raw_pq),
         "cache_parquet": str(enrichment.cache_parquet),
-        "cache_sha256": snap["subdivided"]["sha256"],
-        "fragments": snap["fragments"],
-        "max_vertices": snap["max_vertices"],
-        "subdivide_seconds": round(elapsed, 3),
+        "cache_sha256": actual_sha,
+        "fragments": int(fragments),
+        "max_vertices": int(max_vertices),
+        "hydrated": hydrated,
+        "hydrate_seconds": hydrate_seconds,
     }
+
+
+def validate_domain_bridge_invariants(
+    con: duckdb.DuckDBPyConnection, domain: str, source_sql: str
+) -> int:
+    """Assert non-sliver area >= 1.0 m^2 and coverage_pct <= 100.0001 before caching."""
+    row = con.execute(
+        f"SELECT COUNT(*), MAX(coverage_pct), MIN(intersection_area_m2) FROM {source_sql}"
+    ).fetchone()
+    assert row is not None
+    count, max_cov, min_area = row
+    if count > 0:
+        if max_cov is None or max_cov > 100.0001:
+            raise ValueError(
+                f"{domain}: join invariant violated: MAX(coverage_pct)={max_cov} > 100.0001"
+            )
+        if min_area is None or min_area < 1.0:
+            raise ValueError(
+                f"{domain}: join invariant violated: MIN(intersection_area_m2)={min_area} < 1.0"
+            )
+    return int(count)
 
 
 def _join_domain_bridge(
@@ -150,29 +241,33 @@ def _join_domain_bridge(
             [res_label, enrichment.domain],
         )
 
+    row_count = validate_domain_bridge_invariants(con, enrichment.domain, "domain_bridge_rows")
+
     domain_bridge_pq.parent.mkdir(parents=True, exist_ok=True)
     tmp_pq = domain_bridge_pq.with_suffix(".tmp.parquet")
-    con.execute(f"""
-        COPY (
-            SELECT
-                bng_ref,
-                resolution,
-                domain,
-                entity_code,
-                entity_name,
-                intersection_area_m2,
-                coverage_pct
-            FROM domain_bridge_rows
-            ORDER BY resolution, bng_ref, entity_code
-        )
-        TO '{tmp_pq}'
-        (FORMAT PARQUET, COMPRESSION ZSTD)
-    """)
-    tmp_pq.replace(domain_bridge_pq)
+    try:
+        con.execute(f"""
+            COPY (
+                SELECT
+                    bng_ref,
+                    resolution,
+                    domain,
+                    entity_code,
+                    entity_name,
+                    intersection_area_m2,
+                    coverage_pct
+                FROM domain_bridge_rows
+                ORDER BY resolution, bng_ref, entity_code
+            )
+            TO '{tmp_pq}'
+            (FORMAT PARQUET, COMPRESSION ZSTD)
+        """)
+        tmp_pq.replace(domain_bridge_pq)
+    except Exception:
+        tmp_pq.unlink(missing_ok=True)
+        raise
 
-    row = con.execute(f"SELECT COUNT(*) FROM read_parquet('{domain_bridge_pq}')").fetchone()
-    assert row is not None
-    return row[0], time.perf_counter() - t_join
+    return row_count, time.perf_counter() - t_join
 
 
 def build_bridge_parquet(
@@ -183,14 +278,33 @@ def build_bridge_parquet(
     output_path: Path,
     resolutions: list[tuple[str, int]] = RESOLUTIONS,
     bridge_cache_dir: Path | None = None,
+    domains: list[str] | set[str] | None = None,
+    snapshot_index: dict[str, Any] | None = None,
+    release_base_url: str = DEFAULT_RELEASE_BASE_URL,
     force: bool = False,
 ) -> dict:
+    selected_domains = set(domains) if domains else None
+    if selected_domains is not None:
+        unknown = sorted(selected_domains - {e.domain for e in enrichments})
+        if unknown:
+            raise ValueError(f"Unknown domain(s): {unknown}")
+
     grid_paths: list[tuple[str, int, Path]] = []
     for res_label, size in resolutions:
         grid_pq = grids_dir / f"bng_grid_{res_label}.parquet"
         if not grid_pq.exists():
             raise FileNotFoundError(f"Missing grid layer: {grid_pq}")
         grid_paths.append((res_label, size, grid_pq))
+
+    # Hydrate and SHA-256 verify every snapshot up front so mismatches fail before any join runs.
+    cache_metas: dict[str, dict[str, Any]] = {}
+    for enrichment in enrichments:
+        cache_metas[enrichment.domain] = ensure_subdivided_snapshot(
+            con,
+            enrichment,
+            snapshot_index=snapshot_index,
+            release_base_url=release_base_url,
+        )
 
     max_grid_mtime = max(p.stat().st_mtime for _, _, p in grid_paths)
     domain_telemetry: dict[str, dict] = {}
@@ -199,21 +313,22 @@ def build_bridge_parquet(
     with tempfile.TemporaryDirectory() as tmpdir:
         cache_dir = bridge_cache_dir if bridge_cache_dir is not None else Path(tmpdir)
         for enrichment in enrichments:
-            cache_meta = ensure_subdivided_cache(con, enrichment, force=force)
+            cache_meta = cache_metas[enrichment.domain]
             domain_bridge_pq = cache_dir / f"{enrichment.domain}.parquet"
             input_mtime = max(enrichment.cache_parquet.stat().st_mtime, max_grid_mtime)
+            should_force = force and (
+                selected_domains is None or enrichment.domain in selected_domains
+            )
 
             if (
                 bridge_cache_dir is not None
-                and not force
+                and not should_force
                 and domain_bridge_pq.exists()
                 and domain_bridge_pq.stat().st_mtime >= input_mtime
             ):
-                row = con.execute(
-                    f"SELECT COUNT(*) FROM read_parquet('{domain_bridge_pq}')"
-                ).fetchone()
-                assert row is not None
-                domain_rows = row[0]
+                domain_rows = validate_domain_bridge_invariants(
+                    con, enrichment.domain, f"read_parquet('{domain_bridge_pq}')"
+                )
                 join_elapsed = 0.0
                 print(
                     f"  Using cached bridge for {enrichment.domain} ({domain_rows:,} rows)",
@@ -233,22 +348,28 @@ def build_bridge_parquet(
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
         sources_sql = ", ".join(f"'{p}'" for p in domain_pqs)
-        con.execute(f"""
-            COPY (
-                SELECT
-                    bng_ref,
-                    resolution,
-                    domain,
-                    entity_code,
-                    entity_name,
-                    intersection_area_m2,
-                    coverage_pct
-                FROM read_parquet([{sources_sql}])
-                ORDER BY domain, resolution, bng_ref, entity_code
-            )
-            TO '{output_path}'
-            (FORMAT PARQUET, COMPRESSION ZSTD)
-        """)
+        tmp_out = output_path.with_suffix(".tmp.parquet")
+        try:
+            con.execute(f"""
+                COPY (
+                    SELECT
+                        bng_ref,
+                        resolution,
+                        domain,
+                        entity_code,
+                        entity_name,
+                        intersection_area_m2,
+                        coverage_pct
+                    FROM read_parquet([{sources_sql}])
+                    ORDER BY domain, resolution, bng_ref, entity_code
+                )
+                TO '{tmp_out}'
+                (FORMAT PARQUET, COMPRESSION ZSTD)
+            """)
+            tmp_out.replace(output_path)
+        except Exception:
+            tmp_out.unlink(missing_ok=True)
+            raise
 
     total_row = con.execute(f"SELECT COUNT(*) FROM read_parquet('{output_path}')").fetchone()
     assert total_row is not None
@@ -336,17 +457,25 @@ def register_gpkg_attributes(
 
 
 def update_manifest(
-    telemetry: dict, gpkg_method: str, gpkg_seconds: float, registry_path: Path = ENRICHMENTS_PATH
+    telemetry: dict,
+    gpkg_method: str,
+    gpkg_seconds: float,
+    registry_path: Path = ENRICHMENTS_PATH,
+    snapshots_index_path: Path = SNAPSHOTS_INDEX_PATH,
 ) -> None:
     if not MANIFEST_PATH.exists():
         return
     manifest = json.loads(MANIFEST_PATH.read_text())
     manifest["built_at"] = datetime.now(timezone.utc).isoformat()
-    manifest["enrichments"] = {
+    enrichments_meta: dict[str, Any] = {
         "registry": str(registry_path),
         "registry_sha256": sha256_file(registry_path),
         "domains": telemetry["domains"],
     }
+    if snapshots_index_path.exists():
+        enrichments_meta["snapshot_index"] = str(snapshots_index_path)
+        enrichments_meta["snapshot_index_sha256"] = sha256_file(snapshots_index_path)
+    manifest["enrichments"] = enrichments_meta
     manifest.setdefault("outputs", {})["bng_admin_bridge"] = {
         "path": str(BRIDGE_PARQUET),
         "rows": telemetry["total_rows"],
@@ -372,12 +501,33 @@ def main() -> None:
         "--registry", type=Path, default=ENRICHMENTS_PATH, help="Path to enrichments.toml"
     )
     parser.add_argument(
-        "--force", action="store_true", help="Re-convert raw sources and rebuild subdivided caches."
+        "--snapshots-index",
+        type=Path,
+        default=SNAPSHOTS_INDEX_PATH,
+        help="Path to checked-in Boundary Snapshot SHA-256 index JSON.",
+    )
+    parser.add_argument(
+        "--release-base-url",
+        default=DEFAULT_RELEASE_BASE_URL,
+        help="Release download base URL for hydrating missing Boundary Snapshots.",
+    )
+    parser.add_argument(
+        "--domain",
+        action="append",
+        dest="domains",
+        default=None,
+        help="Repeatable Domain name to target when --force is set (reuses cached bridge outputs for others).",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Force rebuild of Star Schema bridge joins (all Domains, or only --domain targets).",
     )
     args = parser.parse_args()
 
     t_total = time.perf_counter()
     enrichments = load_enrichments(args.registry)
+    snapshot_index = load_snapshot_index(args.snapshots_index)
     with contextlib.closing(open_duckdb()) as con:
         telemetry = build_bridge_parquet(
             con,
@@ -385,14 +535,18 @@ def main() -> None:
             grids_dir=DIST_DIR,
             output_path=BRIDGE_PARQUET,
             bridge_cache_dir=BRIDGE_CACHE_DIR,
+            domains=args.domains,
+            snapshot_index=snapshot_index,
+            release_base_url=args.release_base_url,
             force=args.force,
         )
 
     for domain, meta in telemetry["domains"].items():
+        hydrate_note = f"hydrate={meta['hydrate_seconds']:.2f}s" if meta["hydrated"] else "local"
         print(
-            f"  domain={domain:<16} {meta['bridge_rows']:>8,} rows | "
+            f"  domain={domain:<18} {meta['bridge_rows']:>8,} rows | "
             f"{meta['fragments']:>6,} frags (max {meta['max_vertices']} verts) | "
-            f"subdivide={meta['subdivide_seconds']:.2f}s | join={meta['join_seconds']:.2f}s"
+            f"{hydrate_note} | join={meta['join_seconds']:.2f}s"
         )
 
     t_gpkg = time.perf_counter()
@@ -405,7 +559,13 @@ def main() -> None:
         f"total={time.perf_counter() - t_total:.2f}s"
     )
 
-    update_manifest(telemetry, method, gpkg_elapsed, registry_path=args.registry)
+    update_manifest(
+        telemetry,
+        method,
+        gpkg_elapsed,
+        registry_path=args.registry,
+        snapshots_index_path=args.snapshots_index,
+    )
     print(f"Updated {MANIFEST_PATH}")
 
 

@@ -23,8 +23,8 @@ import duckdb
 import osbng
 
 ENRICHMENTS_PATH = Path("enrichments.toml")
+SNAPSHOTS_INDEX_PATH = Path("enrichment_snapshots.json")
 BOUNDARY_CACHE = Path("data/cache/gb_12nm_subdivided.parquet")
-ENRICHMENT_CACHE_DIR = Path("data/cache/enrichments")
 DIST_DIR = Path("dist")
 BRIDGE_PARQUET = DIST_DIR / "bng_admin_bridge.parquet"
 GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
@@ -93,6 +93,15 @@ def check_manifest_hashes() -> None:
             f"manifest.json SHA-256 mismatch for {name} ({path}): "
             f"manifest={entry['sha256']} != disk={actual}"
         )
+    enrichments_meta = manifest.get("enrichments", {})
+    if "snapshot_index_sha256" in enrichments_meta:
+        snap_path = Path(enrichments_meta["snapshot_index"])
+        assert snap_path.exists(), f"manifest.json snapshot_index missing on disk: {snap_path}"
+        actual_snap = _sha256_file(snap_path)
+        assert actual_snap == enrichments_meta["snapshot_index_sha256"], (
+            f"manifest.json SHA-256 mismatch for snapshot_index ({snap_path}): "
+            f"manifest={enrichments_meta['snapshot_index_sha256']} != disk={actual_snap}"
+        )
 
 
 def open_duckdb() -> duckdb.DuckDBPyConnection:
@@ -101,6 +110,44 @@ def open_duckdb() -> duckdb.DuckDBPyConnection:
     con.execute("SET geometry_always_xy = true;")
     con.execute("SET geometry_minimum_shredding_size = 0;")
     return con
+
+
+def check_boundary_snapshots(con: duckdb.DuckDBPyConnection, configured_domains: list[str]) -> None:
+    assert SNAPSHOTS_INDEX_PATH.exists(), f"Missing {SNAPSHOTS_INDEX_PATH}"
+    index = json.loads(SNAPSHOTS_INDEX_PATH.read_text())
+    index_domains = index.get("domains", {})
+    for domain_name in configured_domains:
+        assert domain_name in index_domains, (
+            f"{SNAPSHOTS_INDEX_PATH}: missing configured domain {domain_name!r}"
+        )
+        entry = index_domains[domain_name]
+        sub_meta = entry["subdivided"]
+        sub_path = Path(sub_meta["path"])
+        assert sub_path.exists(), f"Missing subdivided Boundary Snapshot: {sub_path}"
+        check_geoparquet_crs(con, sub_path)
+        max_pts = _one(
+            con,
+            f"SELECT MAX(ST_NPoints(geom)) FROM read_parquet('{sub_path}')",
+        )[0]
+        assert max_pts <= 256, f"{sub_path}: fragment exceeds 256 vertices ({max_pts})"
+        sub_sha = _sha256_file(sub_path)
+        assert sub_sha == sub_meta["sha256"], (
+            f"{sub_path}: SHA-256 mismatch vs {SNAPSHOTS_INDEX_PATH}: "
+            f"index={sub_meta['sha256']} != disk={sub_sha}"
+        )
+
+        intact_meta = entry["intact"]
+        intact_path = Path(intact_meta["path"])
+        if intact_path.exists():
+            check_geoparquet_crs(con, intact_path)
+            intact_sha = _sha256_file(intact_path)
+            assert intact_sha == intact_meta["sha256"], (
+                f"{intact_path}: SHA-256 mismatch vs {SNAPSHOTS_INDEX_PATH}: "
+                f"index={intact_meta['sha256']} != disk={intact_sha}"
+            )
+        print(
+            f"  [PASS] {sub_path}: EPSG:27700 | max {max_pts} vertices/fragment | SHA-256 parity OK"
+        )
 
 
 def check_geoparquet_crs(con: duckdb.DuckDBPyConnection, path: Path) -> None:
@@ -291,16 +338,11 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
             )
     print(f"  [PASS] {GPKG_PATH}: all 7 layers verified (EPSG:27700, exact row parity)")
 
-    # 8. Star Schema bridge verification (Parquet + enrichment caches + GPKG attributes table)
-    if ENRICHMENT_CACHE_DIR.exists():
-        for cache_pq in sorted(ENRICHMENT_CACHE_DIR.glob("*_subdivided.parquet")):
-            check_geoparquet_crs(con, cache_pq)
-            max_pts = _one(
-                con,
-                f"SELECT MAX(ST_NPoints(geom)) FROM read_parquet('{cache_pq}')",
-            )[0]
-            assert max_pts <= 256, f"{cache_pq}: fragment exceeds 256 vertices ({max_pts})"
-            print(f"  [PASS] {cache_pq}: EPSG:27700 | max {max_pts} vertices/fragment")
+    # 8. Star Schema bridge verification (Boundary Snapshots + Parquet + GPKG attributes table)
+    configured_domains = [
+        entry["domain"] for entry in tomllib.loads(ENRICHMENTS_PATH.read_text())["enrichments"]
+    ]
+    check_boundary_snapshots(con, configured_domains)
 
     assert BRIDGE_PARQUET.exists(), f"Missing {BRIDGE_PARQUET}"
     bridge_cols = [
@@ -379,9 +421,6 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     assert offshore_1km > 0, "Expected offshore 1km tiles with zero onshore country bridge rows"
 
     # Domain coverage & spot-check invariants
-    configured_domains = [
-        entry["domain"] for entry in tomllib.loads(ENRICHMENTS_PATH.read_text())["enrichments"]
-    ]
     for domain_name in configured_domains:
         res_cnt = _one(
             con,
