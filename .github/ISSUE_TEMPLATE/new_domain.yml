@@ -1,0 +1,85 @@
+name: New enrichment Domain request
+description: Propose a new boundary Domain for the Administrative Bridge.
+title: "[Domain]: "
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for proposing a new enrichment **Domain**. Check `enrichments.toml` and
+        existing issues first so the same boundary family is not requested twice.
+  - type: input
+    id: domain_name
+    attributes:
+      label: Domain name
+      description: Proposed snake_case identifier for `enrichments.toml`.
+      placeholder: "e.g. local_nature_reserve"
+    validations:
+      required: true
+  - type: dropdown
+    id: boundary_family
+    attributes:
+      label: Boundary family
+      description: Choose the family that best describes this Domain.
+      options:
+        - administrative
+        - designated
+        - ecological
+        - other
+    validations:
+      required: true
+  - type: input
+    id: source_url
+    attributes:
+      label: Authoritative source URL
+      description: Link to the publisher's dataset page or API endpoint.
+      placeholder: "https://..."
+    validations:
+      required: true
+  - type: input
+    id: licence
+    attributes:
+      label: Licence
+      description: Give the upstream licence identifier and attribution requirements.
+      placeholder: "e.g. OGL-UK-3.0, CC-BY-4.0, GPL-3.0-only"
+    validations:
+      required: true
+  - type: input
+    id: extent
+    attributes:
+      label: Extent and CRS
+      description: State the geographic coverage and native coordinate reference system.
+      placeholder: "Great Britain; EPSG:27700"
+    validations:
+      required: true
+  - type: input
+    id: entities
+    attributes:
+      label: Expected Entities and identifiers
+      description: Give the approximate Entity count and how `entity_code` and `entity_name` are obtained.
+      placeholder: "e.g. 40 Entities; entity_code from official code field"
+    validations:
+      required: true
+  - type: textarea
+    id: access
+    attributes:
+      label: Access method and known limits
+      description: Describe the download or API access pattern, including pagination, chunking, or rate limits.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Add example features, statutory totals, or anything else useful for review.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing Domains in `enrichments.toml` and existing issues.
+          required: true
+        - label: The source is authoritative and its licence is compatible with this project.
+          required: true

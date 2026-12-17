@@ -284,3 +284,40 @@ def test_mechanical_guardrail_discovery_metadata():
         author.get("given-names") == "Charles" and author.get("family-names") == "Roper"
         for author in citation["authors"]
     )
+
+
+def test_mechanical_guardrail_community_files_and_claude_symlink():
+    required = (
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+        ".github/pull_request_template.md",
+        ".github/copilot-instructions.md",
+        ".github/ISSUE_TEMPLATE/bug_report.yml",
+        ".github/ISSUE_TEMPLATE/new_domain.yml",
+    )
+    for relative in required:
+        assert (REPO_ROOT / relative).is_file(), f"{relative} is missing"
+
+    claude = REPO_ROOT / "CLAUDE.md"
+    assert claude.is_symlink(), "CLAUDE.md must be a symlink"
+    assert claude.readlink() == Path("AGENTS.md")
+    assert "AGENTS.md" in (REPO_ROOT / ".github" / "copilot-instructions.md").read_text()
+
+
+def test_mechanical_guardrail_issue_templates_parse():
+    template_dir = REPO_ROOT / ".github" / "ISSUE_TEMPLATE"
+    templates = sorted(template_dir.glob("*.yml"))
+    assert len(templates) == 2, "Expected bug report and new Domain request YAML issue templates"
+    for template in templates:
+        data = yaml.safe_load(template.read_text())
+        assert isinstance(data, dict), f"{template.name}: must parse as a YAML mapping"
+        for key in ("name", "description", "body"):
+            assert key in data, f"{template.name}: missing {key}"
+        assert isinstance(data["body"], list) and data["body"], (
+            f"{template.name}: body must be a non-empty list"
+        )
+        for item in data["body"]:
+            assert isinstance(item, dict), f"{template.name}: body entries must be mappings"
+            assert "type" in item and "attributes" in item, (
+                f"{template.name}: body entries need type and attributes"
+            )

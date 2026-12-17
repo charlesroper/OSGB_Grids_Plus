@@ -1,28 +1,46 @@
 # AGENTS.md — OSGB Grids Plus
 
-Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial pipeline built on DuckDB, Terrio, and GitHub Actions.
+British National Grid (`EPSG:27700`) dataset generator and geospatial pipeline built on DuckDB, Terrio, and GitHub Actions.
 
 ## Navigation Pointers
 - **Domain vocabulary & canonical terms:** read `GLOSSARY.md`.
+- **Contributor workflow and completion gates:** read `CONTRIBUTING.md`.
 - **Schemas, DuckDB pragmas, CRS & spatial predicates:** read `docs/DATA_MODEL.md`.
-- **Mechanical guardrails:** enforced by `tests/test_macros.py`.
+- **Mechanical guardrails (including banned GDAL calls and workflow process substitution):** enforced by `tests/test_macros.py`.
 - **Architecture decisions (ADRs):** read `docs/adr/`.
 - **DuckDB spatial gotchas, spatial joins, subdivision, SVG inspection, `curl` / GitHub Release uploads, or UK upstream URLs:** read `docs/RUNBOOK.md`.
 - **Code review standards (judgement calls):** read `CODING_STANDARDS.md`.
 - **Milestone engineering journal:** append telemetry-backed entries to `docs/FIELD_NOTES.md`.
 
+## Setup
+- Run `uv sync --dev` after pulling or changing `pyproject.toml` or `uv.lock`.
+- Activate the repository hooks once per clone: `git config core.hooksPath .githooks`.
+- Lint workflows with `uvx --from actionlint-py actionlint` after editing `.github/workflows/`.
+- Before running full builds on a constrained host, check available memory with `free -h`; the data pipeline can need more memory than small containers provide.
+
 ## Scope & Licensing
 - **Geography & Licence:** Great Britain (`england`, `wales`, `scotland`) in `EPSG:27700` across the **Great Britain 12NM Extent**. Pipeline code is `MIT`, compiled and derived datasets are `CC-BY-4.0`, and upstream boundary data retains its upstream licence (`OGL-UK-3.0` or `GPL-3.0-only`) declared per entry in `enrichments.toml` (see `README.md` and `NOTICE`).
+
+## Runnable Scripts
+- `fetch_boundaries.py` — fetch GB 12NM boundaries and build the subdivided GeoParquet cache.
+- `build_grids.py` — generate the seven **Grid Tile** layers and `dist/osgb_grids.gpkg`.
+- `fetch_enrichments.py` — fetch, repair, and subdivide **Domain** **Boundary Snapshots**.
+- `build_bridge.py` — build the offline **Administrative Bridge** and GeoPackage attributes table.
+- `verify_pipeline.py` — verify CRS, schemas, parity, snapshot hashes, and manifest hashes.
+- `check_upstream.py` — probe upstream endpoints for boundary changes.
+- `build_cartography.py` — regenerate SVG preview maps in `docs/assets/`.
+- `benchmark_subdivide.py` — benchmark raw versus subdivided spatial joins.
+- `ci_sync.py` — CI helpers for staging promotion, **CalVer** releases, PR summaries, and alerts.
 
 ## Testing Loop
 - During TDD iterations, target individual tests with `uv run pytest -k <test>` (stays under 10s); run `uv run pytest` in full before completing a change.
 
 ## Issue Completion Gate
-Every issue requires gate 1 (and all `- [ ]` tasks checked off on the GitHub issue before closing); epic completion or changes to `dist/` outputs, `build_grids.py`, `build_bridge.py`, or `verify_pipeline.py` require all four gates:
+Every issue requires gate 1 (and all `- [ ]` tasks checked off on the GitHub issue before closing). Epic or milestone completion, or changes to `dist/` outputs, `build_grids.py`, `build_bridge.py`, or `verify_pipeline.py`, require all four gates:
 1. `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check`, and `uv run pytest` pass.
-2. `uv run verify_pipeline.py` exits 0 with all parity, CRS, schema, and invariant checks green.
+2. `uv run verify_pipeline.py` exits 0 with all parity, CRS, schema, and invariant checks green. Requires a local built output directory (`dist/`), cached boundaries (`data/cache/`), or downloaded release assets.
 3. `manifest.json` reflects the exact inputs, outputs, versions, and SHA-256 hashes.
-4. `docs/FIELD_NOTES.md` has the milestone's telemetry-backed entry appended (see the entry template at the top of `docs/FIELD_NOTES.md`).
+4. `docs/FIELD_NOTES.md` has a telemetry-backed entry appended for epics, milestones, or changes that meaningfully alter built outputs, schema, or performance (see the entry template at the top of `docs/FIELD_NOTES.md`).
 
 ## Agent skills
 

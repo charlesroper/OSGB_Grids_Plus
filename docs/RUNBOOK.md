@@ -10,8 +10,8 @@ Operational gotchas, verified commands, and authoritative UK geospatial endpoint
    In DuckDB, `ST_Subdivide(geom, 256)` returns a single `GEOMETRYCOLLECTION` per row. Always unpack with `(unnest(ST_Dump(ST_Subdivide(geom, 256)))).geom` and filter `ST_Area(geom) > 0`.
 3. **Never place `ST_Union_Agg` inside a `HAVING` clause:**
    SQL evaluates every aggregate in `HAVING` before short-circuiting `OR` predicates, forcing DuckDB to re-union thousands of subdivided fragments per coarse tile. Use `SUM(CASE WHEN ST_Contains(b.geom, tile.geometry) THEN tile_area ELSE ST_Area(ST_Intersection(tile.geometry, b.geom)) END) >= 1.0`.
-4. **Local container memory ceiling (~2.6 GiB):**
-   Never run unsubdivided GB coastline joins finer than `100km` locally (`50km`+ OOMs when replicating multi-million-vertex polygons across candidate tiles). Use `flush=True` on long-running CLI progress lines.
+4. **Check available host memory before full builds:**
+   Run `free -h` before full builds on constrained environments. Never run unsubdivided GB coastline joins finer than `100km` on a small container (`50km`+ can OOM when replicating multi-million-vertex polygons across candidate tiles). Use `flush=True` on long-running CLI progress lines.
 5. **`ST_AsSVG` precision & `ST_ReducePrecision`:**
    `ST_AsSVG(geom, relative, precision)` requires all 3 arguments and does **not** truncate IEEE-754 float tails after `ST_Scale`. Always call `ST_ReducePrecision` *before* `ST_Scale` when exporting compact SVGs.
 
