@@ -380,3 +380,52 @@ Measured on DuckDB `2.0.1` against the real `dist/` layers and `data/cache/enric
 
 1. **Three-Argument `ST_AsSVG` Signature in DuckDB 2.0.1:** `ST_AsSVG(geom)` raises a Binder Error because DuckDB spatial exposes only the 3-argument overload `ST_AsSVG(geom, relative BOOLEAN, precision INTEGER)`.
 2. **Column Naming in Intact Snapshot (`country.parquet`):** Unlike raw OS Boundary-Line exports (`Name`, `geometry`) or subdivided caches (`geom`), `data/cache/enrichments/country.parquet` uses `(entity_code, entity_name, geometry)` and must be dumped before `ST_Area` filtering so `4 km²` island pruning operates per polygon part rather than per MultiPolygon country.
+
+---
+
+## Issue #8 — Monthly Staged Boundary Sync, CalVer Releases & 16 GiB CI Benchmark
+
+### 1. Engineering Problem
+
+Manually running `fetch_boundaries.py`, `fetch_enrichments.py`, `build_grids.py`, `build_bridge.py`, and `verify_pipeline.py` does not scale as a long-term maintenance loop, and mutating `boundaries-cache` while a monthly update PR is open breaks SHA-256 verification on `main`. The CI/CD pipeline must:
+
+1. Probe upstream UK endpoints cheaply before downloading multi-hundred-megabyte archives (`check_upstream.py`).
+2. Stage updated **Boundary Snapshots** on a separate `boundaries-cache-staging` pre-release during open PRs, promoting them to `boundaries-cache` and publishing bare CalVer (`YYYY.0M.MICRO`) releases only on merge (`release.yml`).
+3. Degrade gracefully on upstream outages (`pipeline-alert` deduplication) while blocking invariant drift (`verify_pipeline.py`), and explain every PR and alert in plain STE-80 language.
+4. Measure raw vs `ST_Subdivide(256)` join scaling beyond the 2.6 GiB local memory ceiling on GitHub Actions (`ubuntu-latest`, 16 GiB RAM).
+
+### 2. Concept Primer
+
+- **Staged Cache Promotion (`boundaries-cache-staging` -> `boundaries-cache`):** Keeping open-PR **Boundary Snapshots** on a separate pre-release preserves reproducible `main` builds until a human reviews and merges the sync PR (see [ADR 0002](adr/0002-staged-sync-and-calver-releases.md)).
+- **Why `ST_Subdivide` Speedup Grows With Tile Density:** Every spatial join runs a coarse Minimum Bounding Box (MBB) filter before exact `ST_Intersection` geometry checks. An unsubdivided country polygon (up to `1.66M` vertices) has an MBB covering half of Great Britain, forcing DuckDB to test millions of vertices against almost every candidate tile. Splitting coastlines into `<= 256`-vertex fragments shrinks each MBB to a local strip, so interior tiles short-circuit via `ST_Contains` and coastal tiles touch only a few small fragments.
+- **Bare CalVer (`YYYY.0M.MICRO`):** Monthly syncs publish `YYYY.0M.0` (eg `2026.12.0`), same-month re-releases increment `MICRO`, and `boundaries-cache` stays non-latest.
+
+### 3. Implementation & Tradeoffs
+
+- **Lightweight Upstream Probes (`check_upstream.py`):** Compares OS Boundary-Line `md5` against `manifest.json`, ArcGIS `editingInfo.lastEditDate` and `returnCountOnly=true` counts against `enrichment_snapshots.json`, and skips commit-pinned `vice_county` unless `enrichments.toml` changes. When an ArcGIS server omits `editingInfo` (eg Scottish Government `MapServer/3` for `national_landscape`), only that **Domain** is flagged for SHA-256 verification, and `ci_sync.py has-data-diff` suppresses timestamp-only PRs when hashes match `main`.
+- **STE-80 Reviewer & Alert Tooling (`ci_sync.py`):** Generates Markdown Data Diff Summary tables, inline plain-English Term Keys, copy-paste Merge/local-staging-test/Close commands, `$GITHUB_STEP_SUMMARY` reports, and deduplicated `pipeline-alert` issues keyed by `<!-- pipeline-alert-key: ... -->`.
+- **Workflows (`.github/workflows/monthly-boundary-sync.yml`, `release.yml`):** Scripts with `dependencies = []` in PEP 723 headers run via `uv run python <script>.py` inside the synced `.venv` so shared imports never trigger isolated-venv `duckdb` lookup failures, and release asset `curl` downloads use `--retry 3 --retry-delay 5` against transient GitHub CDN `HTTP 504` responses.
+
+### 4. Empirical Telemetry
+
+Measured live on GitHub Actions (`ubuntu-latest`, 16 GiB RAM) across runs [`49933421794`](https://github.com/charlesroper/OSGB_Grids_Plus/actions/runs/49933421794) (`monthly-boundary-sync.yml`), [`49935081362`](https://github.com/charlesroper/OSGB_Grids_Plus/actions/runs/49935081362) (`release.yml` -> `2026.12.1`), and [`49937631471`](https://github.com/charlesroper/OSGB_Grids_Plus/actions/runs/49937631471) (`run_benchmark: true`):
+
+- **`build_grids.py` (all 7 resolutions + `dist/osgb_grids.gpkg` `98.23 MB`):** **27.10 s** (`100km` `0.00 s`, `50km` `2.92 s`, `20km` `3.14 s`, `10km` `3.40 s`, `5km` `4.08 s`, `2km` `2.77 s`, `1km` `4.75 s`).
+- **Benchmark (`country.parquet`: 2,699 raw polygons, 4,642,851 vertices, max 1,664,088/poly vs `country_subdivided.parquet`: 48,068 fragments, 4,868,950 vertices, max 256/frag):**
+
+| Resolution | Grid Tiles | Bridge Rows | Raw (s) | Subdivided (s) | Speedup |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `100km` | 60 | 62 | 7.83 s | 1.70 s | **4.6×** |
+| `50km` | 204 | 181 | 19.11 s | 1.71 s | **11.2×** |
+| `20km` | 1,106 | 837 | 84.61 s | 1.81 s | **46.7×** |
+| `10km` | 4,130 | 2,918 | 215.59 s | 1.97 s | **109.7×** |
+
+**What the benchmark numbers mean:**
+1. **Nearly constant subdivided latency (`1.70 s` -> `1.97 s`):** Increasing **Grid Tile** count by **68.8×** (`60` -> `4,130` tiles) added only `0.27 s` (`+16%`) to the subdivided join because tight 256-vertex MBBs prune irrelevant fragments in O(log N) and interior tiles bypass geometry intersection via `ST_Contains`.
+2. **Super-linear raw collapse (`7.83 s` -> `215.59 s`):** Over the same 68.8× tile increase, raw unsubdivided join time grew **27.5×** (3.6 minutes at `10km` alone) because every coastal tile must clip a multi-hundred-thousand-vertex country polygon. Extrapolating that curve to `1km` (`387,715` tiles, 94× more tiles than `10km`) puts an unsubdivided `country` join on the order of hours even with 16 GiB RAM, whereas `ST_Subdivide(256)` keeps `build_bridge.py` across all 7 resolutions and 7 **Domains** inside a few minutes.
+
+### 5. Gotchas & Edge Cases
+
+1. **Isolated PEP 723 Script Environments vs `.venv`:** Running `uv run check_upstream.py` in CI ignores `pyproject.toml` because `# /// script` is present, failing with `ModuleNotFoundError: No module named 'duckdb'` when importing `fetch_boundaries`. Invoking `uv run python check_upstream.py` and `uv run python ci_sync.py` inside workflows uses the already-synced `.venv` cleanly.
+2. **Multi-Line `$GITHUB_OUTPUT` Capture:** Capturing stdout from `publish-release` directly (`RELEASE_URL=$(...)`) included `Uploading ...` progress lines and broke `$GITHUB_OUTPUT`; reading `url` from `--json-out /tmp/release.json` keeps progress logs visible and outputs clean.
+3. **Transient GitHub CDN `HTTP 504` on Release Downloads:** `curl -fsSL` without retries failed once on a 70 MB `boundaries-cache` download; adding `--retry 3 --retry-delay 5` resolved it cleanly.
