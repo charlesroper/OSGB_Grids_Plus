@@ -22,6 +22,7 @@ British National Grid (`EPSG:27700`) dataset generator and geospatial pipeline b
 - **Geography & Licence:** Great Britain (`england`, `wales`, `scotland`) in `EPSG:27700` across the **Great Britain 12NM Extent**. Pipeline code is `MIT`, compiled and derived datasets are `CC-BY-4.0`, and upstream boundary data retains its upstream licence (`OGL-UK-3.0` or `GPL-3.0-only`) declared per entry in `enrichments.toml` (see `README.md` and `NOTICE`).
 
 ## Runnable Scripts
+- `pipeline_common.py` — non-runnable shared helper for DuckDB connection pragmas, SHA-256 file hashing, and repository/release constants.
 - `fetch_boundaries.py` — fetch GB 12NM boundaries and build the subdivided GeoParquet cache.
 - `build_grids.py` — generate the seven **Grid Tile** layers and `dist/osgb_grids.gpkg`.
 - `fetch_enrichments.py` — fetch, repair, and subdivide **Domain** **Boundary Snapshots**.
@@ -36,11 +37,13 @@ British National Grid (`EPSG:27700`) dataset generator and geospatial pipeline b
 - During TDD iterations, target individual tests with `uv run pytest -k <test>` (stays under 10s); run `uv run pytest` in full before completing a change.
 
 ## Issue Completion Gate
-Every issue requires gate 1 (and all `- [ ]` tasks checked off on the GitHub issue before closing). Epic or milestone completion, or changes to `dist/` outputs, `build_grids.py`, `build_bridge.py`, or `verify_pipeline.py`, require all four gates:
+Every issue requires gate 1. Non-behavioural refactors also require gate 2 verification when local outputs exist; they do not need a rebuild, manifest update or `docs/FIELD_NOTES.md` entry. Epic or milestone completion, changes to `dist/` outputs, or behavioural changes to `build_grids.py`, `build_bridge.py`, or `verify_pipeline.py`, require all four gates:
 1. `uv run ruff check .`, `uv run ruff format --check .`, `uv run ty check`, and `uv run pytest` pass.
 2. `uv run verify_pipeline.py` exits 0 with all parity, CRS, schema, and invariant checks green. Requires a local built output directory (`dist/`), cached boundaries (`data/cache/`), or downloaded release assets.
 3. `manifest.json` reflects the exact inputs, outputs, versions, and SHA-256 hashes.
 4. `docs/FIELD_NOTES.md` has a telemetry-backed entry appended for epics, milestones, or changes that meaningfully alter built outputs, schema, or performance (see the entry template at the top of `docs/FIELD_NOTES.md`).
+
+Check off each `- [ ]` acceptance criterion in the GitHub issue body when it passes. Run the close procedure in `docs/agents/issue-tracker.md` only when the user asks to close the issue or merge the branch.
 
 ## Agent skills
 

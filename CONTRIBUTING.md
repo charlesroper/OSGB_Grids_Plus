@@ -47,4 +47,6 @@ Match the gates in [AGENTS.md](AGENTS.md):
 3. `manifest.json` reflects the exact inputs, outputs, versions, and SHA-256 hashes.
 4. `docs/FIELD_NOTES.md` has a telemetry-backed entry appended for epics, milestones, or changes that meaningfully alter built outputs, schema, or performance.
 
-Every issue requires gate 1, and all `- [ ]` tasks on the issue must be checked off before closing. Epic or milestone completion, or changes to `dist/` outputs, `build_grids.py`, `build_bridge.py`, or `verify_pipeline.py`, require all four gates.
+Every issue requires gate 1. Non-behavioural refactors also require gate 2 verification when local outputs exist; they do not need a rebuild, manifest update or `docs/FIELD_NOTES.md` entry. Epic or milestone completion, changes to `dist/` outputs, or behavioural changes to `build_grids.py`, `build_bridge.py`, or `verify_pipeline.py`, require all four gates.
+
+Check off each `- [ ]` acceptance criterion in the issue body when it passes. Use the close procedure in [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md) only when the user asks to close the issue or merge the branch.
