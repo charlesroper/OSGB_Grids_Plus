@@ -20,9 +20,17 @@ _Avoid_: tile ID, square code, BNG code
 A 10 km × 10 km **Grid Tile** identified by a two-letter 100 km prefix and two digits (e.g., `TQ38`). A 20 km **Grid Tile** is named after its south-west even-digit **Hectad** (e.g., `TQ28`).
 _Avoid_: 10km cell, 10km block
 
+**Quadrant**:
+A 50 km × 50 km or 5 km × 5 km **Grid Tile** named by appending `NW`, `NE`, `SW`, or `SE` to its parent 100 km square or **Hectad** (e.g., `TQSW` or `TQ38SW`).
+_Avoid_: 50km cell, 5km cell, quarter-tile
+
 **DINTY Tetrad**:
 A 2 km × 2 km **Grid Tile** named by appending a letter `A`–`Z` (omitting `O`) to its parent **Hectad**, ordered south-to-north and then west-to-east (e.g., `TQ38A`).
 _Avoid_: 2km cell, tetrad code
+
+**Monad**:
+A 1 km × 1 km **Grid Tile** identified by a two-letter 100 km prefix and four digits, two Easting followed by two Northing (e.g., `TQ3080`).
+_Avoid_: 1km cell, 1km square
 
 **Great Britain 12NM Extent**:
 England, Wales, and Scotland from onshore land out to the 12 Nautical Mile territorial sea limit, omitting Northern Ireland, the Republic of Ireland, and the Isle of Man (including its 12NM sea).
