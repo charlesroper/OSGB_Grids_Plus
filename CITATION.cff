@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: "If you use OSGB Grids Plus, please cite it using these metadata."
+type: dataset
+title: "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) Grid Tiles and Administrative Bridge for Great Britain"
+abstract: >-
+  Ready-to-use British National Grid (EPSG:27700, OSGB36) Grid Tile layers for
+  Great Britain from 100km down to 1km, with a pre-computed Administrative Bridge
+  linking tiles to administrative, designated, and ecological boundary Domains.
+authors:
+  - family-names: Roper
+    given-names: Charles
+repository-code: "https://github.com/charlesroper/OSGB_Grids_Plus"
+url: "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest"
+license:
+  - MIT
+  - CC-BY-4.0
+  - OGL-UK-3.0
+  - GPL-3.0-only
+keywords:
+  - British National Grid
+  - BNG
+  - EPSG:27700
+  - OSGB36
+  - Great Britain
+  - geospatial
+  - grid reference
+  - administrative boundaries
+  - ecology

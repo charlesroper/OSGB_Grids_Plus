@@ -1,12 +1,12 @@
 # OSGB Grids Plus
 
-Canonical domain language for Great Britain's British National Grid tiling system and its administrative boundary enrichments.
+Canonical domain language for Great Britain's British National Grid tiling system and its boundary enrichments.
 
 ## Grid & Geography
 
 **British National Grid (BNG)**:
-The Ordnance Survey planar reference grid (`EPSG:27700`) covering Great Britain from 0–700 km East and 0–1,300 km North.
-_Avoid_: OSGB, UK Grid, National Grid
+The Ordnance Survey planar reference grid (`EPSG:27700`) on the `OSGB36` datum covering Great Britain from 0–700 km East and 0–1,300 km North. `BNG` refers specifically to the projected grid, while `OSGB` is appropriate for the agency, the `OSGB36` datum, proper names, and discovery keywords. In UK ecology bare `BNG` also means *Biodiversity Net Gain*, so spell out **British National Grid** in full on first mention and in all standalone titles and metadata, paired with `EPSG:27700` / `OSGB36`.
+_Avoid_: UK Grid, National Grid
 
 **Grid Tile**:
 A single square cell in the **British National Grid (BNG)** at one of seven standard resolutions (`100km`, `50km`, `20km`, `10km`, `5km`, `2km`, `1km`).
@@ -37,7 +37,7 @@ England, Wales, and Scotland from onshore land out to the 12 Nautical Mile terri
 _Avoid_: UK extent, GB coastline, British Isles
 
 **Onshore Extent**:
-Great Britain's landward boundary terminating at Mean Low Water, used by administrative **Domains** such as countries, **Upper-Tier Authorities**, and **ITL1 Regions**.
+Great Britain's landward boundary terminating at Mean Low Water, used by onshore **Domains** such as `country`, `county_unitary`, `itl1`, `national_park`, `national_landscape`, and `vice_county`.
 _Avoid_: land area, dry land, mainland
 
 **Offshore Tile**:
@@ -47,15 +47,15 @@ _Avoid_: sea tile, marine tile, ocean tile
 ## Administrative Enrichment
 
 **Administrative Bridge**:
-The many-to-many mapping (`bng_admin_bridge`) linking each **Grid Tile** at a given resolution to every overlapping administrative **Entity** with its overlap area and **Coverage Percentage**.
+The many-to-many mapping (`bng_admin_bridge`) linking each **Grid Tile** at a given resolution to every overlapping **Entity** with its overlap area and **Coverage Percentage**.
 _Avoid_: join table, lookup table, enrichment table
 
 **Domain**:
-A named administrative boundary family in the **Administrative Bridge**, such as `country`, `county_unitary`, or `itl1`.
+A named boundary family in the **Administrative Bridge**, spanning administrative (such as `country`, `county_unitary`, `itl1`, or `westminster_const`), designated (such as `national_park` or `national_landscape`), and ecological (such as `vice_county`) boundaries.
 _Avoid_: layer, dataset, category, theme
 
 **Entity**:
-A single named administrative unit within a **Domain**, identified by an official code (`entity_code`) and name (`entity_name`), such as `TLI` (`London`) or `E09000001` (`City of London`).
+A single named boundary unit within a **Domain**, identified by an official code (`entity_code`) and name (`entity_name`), such as `TLI` (`London`), `E09000001` (`City of London`), or `E26000006` (`Peak District`).
 _Avoid_: region, area, authority, feature
 
 **Upper-Tier Authority**:
@@ -77,3 +77,13 @@ _Avoid_: land share, overlap ratio, area share
 **Boundary Snapshot**:
 An immutable, geometry-repaired `EPSG:27700` boundary dataset for a **Domain** or the **Great Britain 12NM Extent**, decoupled from live upstream servers so builds remain reproducible during upstream outages.
 _Avoid_: raw dump, boundary backup, cached layer
+
+## Releases
+
+**CalVer**:
+Bare Calendar Versioning release tags in `YYYY.0M.MICRO` format (for example `2026.12.1`), with no `v` prefix; `MICRO` increments for extra releases in the same month.
+_Avoid_: SemVer, semantic versioning, v-prefixed tag
+
+**Latest**:
+The GitHub Release and `/releases/latest/download/` URL path resolving to the newest stable **CalVer** release, distinct from non-latest tags such as `boundaries-cache`.
+_Avoid_: current release, newest tag, main release

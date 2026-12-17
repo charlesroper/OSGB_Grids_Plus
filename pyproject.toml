@@ -20,6 +20,7 @@ Issues = "https://github.com/charlesroper/OSGB_Grids_Plus/issues"
 dev = [
     "osbng",
     "pytest",
+    "pyyaml>=6.0.5",
     "ruff",
     "ty>=1.4.0",
 ]

@@ -8,6 +8,7 @@ from pathlib import Path
 
 import osbng
 import pytest
+import yaml
 
 import build_grids
 
@@ -268,3 +269,18 @@ def test_mechanical_guardrail_package_license_and_urls():
     assert project["license"] == "MIT"
     assert {"Homepage", "Repository", "Issues"} <= project["urls"].keys()
     assert {"LICENSE", "LICENSES/*", "NOTICE"} <= set(project["license-files"])
+
+
+def test_mechanical_guardrail_discovery_metadata():
+    llms = REPO_ROOT / "llms.txt"
+    citation_path = REPO_ROOT / "CITATION.cff"
+    assert llms.is_file(), "llms.txt is missing"
+    assert citation_path.is_file(), "CITATION.cff is missing"
+
+    citation = yaml.safe_load(citation_path.read_text())
+    assert isinstance(citation, dict), "CITATION.cff must parse as a YAML mapping"
+    assert citation["cff-version"] == "1.2.0"
+    assert any(
+        author.get("given-names") == "Charles" and author.get("family-names") == "Roper"
+        for author in citation["authors"]
+    )
