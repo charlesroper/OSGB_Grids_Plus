@@ -1,10 +1,10 @@
 # OSGB Grids Plus
 
-OSGB Grids Plus provides ready-to-use **British National Grid (BNG)** (`EPSG:27700`) grid datasets for Great Britain from 100km down to 1km, plus a pre-computed **Administrative Bridge** that links each tile to official boundaries. Built for GIS analysts, ecologists and data engineers, the datasets ship as GeoParquet and GeoPackage files and update monthly.
+OSGB Grids Plus provides ready-to-use **British National Grid (BNG)** (`EPSG:27700`) grid datasets for Great Britain from 100km down to 1km, plus a pre-computed **Administrative Bridge** that links each tile to official boundaries (such as counties, parliamentary constituencies, national parks and vice-counties). Built for GIS analysts, ecologists and data engineers, the datasets ship as GeoParquet and GeoPackage files and update monthly.
 
 | National overview (`gb_overview.svg`) | Coastal **Hectad** inset (`coastal_hectad_inset.svg`) |
 | --- | --- |
-| ![Great Britain 12NM National Overview showing active 100km Grid Tiles and onshore countries](docs/assets/gb_overview.svg) | ![Coastal Hectad Inset for SS48 showing 2km DINTY Tetrads and 1km onshore/offshore Grid Tiles](docs/assets/coastal_hectad_inset.svg) |
+| [![Great Britain 12NM National Overview showing active 100km Grid Tiles and onshore countries](https://raw.githubusercontent.com/charlesroper/OSGB_Grids_Plus/main/docs/assets/gb_overview.svg)](https://raw.githubusercontent.com/charlesroper/OSGB_Grids_Plus/main/docs/assets/gb_overview.svg) | [![Coastal Hectad Inset for SS48 showing 2km DINTY Tetrads and 1km onshore/offshore Grid Tiles](https://raw.githubusercontent.com/charlesroper/OSGB_Grids_Plus/main/docs/assets/coastal_hectad_inset.svg)](https://raw.githubusercontent.com/charlesroper/OSGB_Grids_Plus/main/docs/assets/coastal_hectad_inset.svg) |
 
 ## Why use OSGB Grids Plus
 
@@ -25,7 +25,7 @@ Every release on the [Releases page](https://github.com/charlesroper/OSGB_Grids_
 
 ### Ways to explore right away
 
-- **DuckDB CLI or Python (no download needed):** Query the `Latest` release URLs directly over HTTPS with DuckDB `httpfs` and `spatial` (see the SQL recipe below).
+- **DuckDB CLI, UI or Python (no download needed):** Query the `Latest` release URLs directly over HTTPS with DuckDB `httpfs` and `spatial` (see the SQL recipe below).
 - **QGIS:** Drag downloaded `.parquet` files (or `osgb_grids.gpkg`) straight on to the map canvas, or open remote `.parquet` URLs through **Layer** -> **Add Layer** -> **Add Vector Layer**.
 
 > **Browser preview prerequisite:** GitHub Release asset URLs do not include browser CORS headers, so pure browser apps (`web.geolibre.app`, `web.rustgis.app`) cannot fetch release URLs directly from a `?url=` link. Download a `.parquet` file first before dropping it into either browser app below, or use desktop RustGIS/GeoLibre to stream from the URL directly.
@@ -102,7 +102,7 @@ To stream a remote file without downloading, open **Add Vector Layer** and selec
 
 **Filter tiles by boundary in QGIS without a slow one-to-many join:**
 
-Because `bng_admin_bridge` has 1.81m rows across seven resolutions and seven **Domains**, a standard one-to-one QGIS **Layer Join** can drop secondary overlapping areas or slow down the UI. Instead, filter with a QGIS **Virtual Layer** (**Layer** -> **Create Layer** -> **New Virtual Layer**):
+Because `bng_admin_bridge` has 1.81m rows across seven resolutions and seven **Domains**, a standard one-to-one QGIS **Layer Join** can slow down the UI and hide overlapping areas: when a tile straddles two counties (or sits inside both a county and a national park), QGIS keeps only the first matching row and discards the rest. Instead, filter with a QGIS **Virtual Layer** (**Layer** -> **Create Layer** -> **New Virtual Layer**):
 
 ```sql
 SELECT g.*, b.entity_code, b.entity_name, ROUND(b.coverage_pct, 1) AS coverage_pct
@@ -119,7 +119,7 @@ If you need a single local slice ready for QGIS (for example 1km **Monads** in t
 
 ### DuckDB SQL (query online and export slices)
 
-Run this in the [DuckDB CLI](https://duckdb.org) to query the `Latest` release over HTTPS with no manual download, or swap `/releases/latest/download/` for `/releases/download/2026.12.1/` to pin a CalVer release:
+Run this in the [DuckDB CLI](https://duckdb.org) or the [DuckDB UI](https://duckdb.org/docs/stable/core_extensions/ui) (`duckdb -ui`) to query the `Latest` release over HTTPS with no manual download, or swap `/releases/latest/download/` for `/releases/download/2026.12.1/` to pin a CalVer release. If you want a standalone desktop app on macOS or Windows, [dux](https://duckdb.org/dux) is also available as an official DuckDB preview (no Linux build yet).
 
 ```sql
 INSTALL httpfs; LOAD httpfs;
