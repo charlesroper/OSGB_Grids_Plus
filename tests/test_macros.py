@@ -267,3 +267,4 @@ def test_mechanical_guardrail_package_license_and_urls():
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["project"]
     assert project["license"] == "MIT"
     assert {"Homepage", "Repository", "Issues"} <= project["urls"].keys()
+    assert {"LICENSE", "LICENSES/*", "NOTICE"} <= set(project["license-files"])
