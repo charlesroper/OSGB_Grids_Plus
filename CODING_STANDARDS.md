@@ -1,6 +1,6 @@
 # Coding Standards — OSGB Grids Plus
 
-Judgement-call standards for `/code-review`. Mechanical rules (`ruff check`, `ruff format`, banned GDAL calls, mandatory DuckDB pragmas, PEP 723 headers) are enforced deterministically by `pytest` and `.github/workflows/ci.yml`.
+Judgement-call standards for `/code-review`. Mechanical rules (`ruff check`, `ruff format`, banned GDAL calls, mandatory DuckDB pragmas, PEP 723 standalone `--help`, `# noqa shortcut:`, `Authorization:` error handling, offline bridge imports, and workflow `curl --retry`) are enforced deterministically by `tests/test_macros.py` and `.github/workflows/ci.yml`.
 
 ## SQL & Geospatial Code
 - **No string-mutating SQL templates:** Pass macro or column names cleanly and interpolate `{macro}(x, y)` rather than mutating SQL strings with `.replace('x', ...)`.

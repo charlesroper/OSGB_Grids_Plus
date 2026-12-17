@@ -25,10 +25,10 @@ import urllib.request
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import duckdb
-import terrio
+if TYPE_CHECKING:
+    import duckdb
 
 ENRICHMENTS_PATH = Path("enrichments.toml")
 SNAPSHOTS_INDEX_PATH = Path("enrichment_snapshots.json")
@@ -233,6 +233,8 @@ def load_enrichments(path: Path) -> list[Enrichment]:
 
 
 def open_duckdb() -> duckdb.DuckDBPyConnection:
+    import duckdb
+
     con = duckdb.connect()
     con.execute("INSTALL spatial; LOAD spatial;")
     con.execute("SET geometry_always_xy = true;")
@@ -328,6 +330,8 @@ def _union_parquets(
 
 
 def _atomic_terrio_convert(src_path: Path, output_path: Path, **convert_kwargs: Any) -> None:
+    import terrio
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_raw = output_path.with_suffix(".tmp.parquet")
     try:
@@ -361,6 +365,12 @@ def _fetch_featureserver_chunks(
 
     out_fields = f"{code_column},{name_column}"
     chunk_pqs: list[Path] = []
+    if force or any(not (chunk_dir / f"{label}_{oid}.parquet").exists() for oid in oids):
+        import terrio
+
+        convert = terrio.convert
+    else:
+        convert = None
     for idx, oid in enumerate(oids, start=1):
         gj_path = chunk_dir / f"{label}_{oid}.geojson"
         pq_path = chunk_dir / f"{label}_{oid}.parquet"
@@ -377,7 +387,8 @@ def _fetch_featureserver_chunks(
             with urllib.request.urlopen(f"{url}?{params}", timeout=120) as r:
                 gj_path.write_bytes(r.read())
         if force or not pq_path.exists():
-            terrio.convert(str(gj_path), str(pq_path), a_srs="EPSG:27700")
+            assert convert is not None
+            convert(str(gj_path), str(pq_path), a_srs="EPSG:27700")
         chunk_pqs.append(pq_path)
     return chunk_pqs
 
@@ -404,6 +415,8 @@ def ensure_raw_parquet(
         if len(layers) == 1:
             _atomic_terrio_convert(src_path, enrichment.raw_parquet, layers=[layers[0]])
         else:
+            import terrio
+
             with tempfile.TemporaryDirectory() as tmpdir:
                 layer_pqs: list[Path] = []
                 for layer in layers:

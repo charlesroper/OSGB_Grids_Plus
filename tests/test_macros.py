@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import subprocess
 from pathlib import Path
 
 import osbng
@@ -210,3 +211,35 @@ def test_mechanical_guardrail_build_bridge_stays_offline():
     assert not banned, (
         f"build_bridge.py must stay offline and never import ingestion symbols: {banned}"
     )
+
+
+def test_mechanical_guardrail_zero_dep_pep723_scripts_run_help_standalone():
+    for script in CLI_SCRIPTS:
+        text = script.read_text()
+        if "dependencies = []" not in text:
+            continue
+        res = subprocess.run(
+            ["uv", "run", "--offline", str(script), "--help"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode == 0, (
+            f"{script.name}: failed standalone `uv run --offline {script.name} --help`:\n{res.stderr}"
+        )
+
+
+def test_mechanical_guardrail_workflows_curl_retries_and_no_process_sub():
+    workflows = sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml"))
+    assert workflows
+    for wf in workflows:
+        text = wf.read_text()
+        assert "2> >(" not in text, (
+            f"{wf.name}: avoid process-substitution stderr redirection `2> >(...)`"
+        )
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if "curl " in line and "-o " in line:
+                assert "--retry" in line, (
+                    f"{wf.name}:{lineno}: curl downloads must include `--retry`"
+                )

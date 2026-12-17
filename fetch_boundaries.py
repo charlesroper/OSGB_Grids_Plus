@@ -22,8 +22,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypedDict
 
-import duckdb
-
 from fetch_enrichments import DEFAULT_REPO, RELEASE_TAG, publish_release_assets
 
 RAW_DIR = Path("data/raw")
@@ -194,6 +192,8 @@ def fetch_marine_sources(force: bool) -> tuple[list[tuple[str, Path]], dict]:
 
 
 def build_subdivided_cache(marine_parquets: list[tuple[str, Path]]) -> dict:
+    import duckdb
+
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     con = duckdb.connect()
     con.execute("INSTALL spatial; LOAD spatial;")
