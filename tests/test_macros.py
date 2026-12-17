@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import tomllib
 from pathlib import Path
 
 import osbng
@@ -230,3 +231,39 @@ def test_mechanical_guardrail_workflows_curl_retries_and_no_process_sub():
                 assert "--retry" in line, (
                     f"{wf.name}:{lineno}: curl downloads must include `--retry`"
                 )
+
+
+def test_mechanical_guardrail_licensing_and_attribution_files_exist():
+    licence = (REPO_ROOT / "LICENSE").read_text()
+    assert "MIT License" in licence
+    assert "Charles Roper" in licence
+
+    expected_licence_headers = {
+        "CC-BY-4.0": "Attribution 4.0 International",
+        "OGL-UK-3.0": "Open Government Licence v3.0",
+        "GPL-3.0-only": "GNU GENERAL PUBLIC LICENSE",
+    }
+    for spdx_id, header in expected_licence_headers.items():
+        text = (REPO_ROOT / "LICENSES" / f"{spdx_id}.txt").read_text()
+        assert header in text, f"LICENSES/{spdx_id}.txt is missing its licence text header"
+
+    notice = (REPO_ROOT / "NOTICE").read_text()
+    for publisher in (
+        "Ordnance Survey",
+        "Office for National Statistics",
+        "Marine Management Organisation",
+        "Welsh National Marine Plan",
+        "Marine Scotland",
+        "Natural England",
+        "Natural Resources Wales",
+        "NatureScot",
+        "Biological Records Centre",
+    ):
+        assert publisher in notice
+    assert "https://github.com/BiologicalRecordsCentre/vice-counties" in notice
+
+
+def test_mechanical_guardrail_package_license_and_urls():
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["project"]
+    assert project["license"] == "MIT"
+    assert {"Homepage", "Repository", "Issues"} <= project["urls"].keys()

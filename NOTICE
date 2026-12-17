@@ -1,0 +1,27 @@
+# NOTICE — Attribution and Upstream Licences
+
+OSGB Grids Plus uses a three-layer licence model:
+
+- **Pipeline code:** `MIT` © 2026 Charles Roper (see `LICENSE`).
+- **Compiled and derived datasets:** `CC-BY-4.0` (see `LICENSES/CC-BY-4.0.txt`). When redistributing these datasets or derivatives, attribute OSGB Grids Plus by Charles Roper and link to https://github.com/charlesroper/OSGB_Grids_Plus.
+- **Upstream boundary data:** retained under the upstream licences recorded in `enrichments.toml` and `enrichment_snapshots.json` — `OGL-UK-3.0` for Crown, ONS and devolved administration sources, and `GPL-3.0-only` for Watsonian vice-county boundaries. Full licence texts are in `LICENSES/`.
+
+## Required attribution statements
+
+Contains public sector information licensed under the Open Government Licence v3.0 (`OGL-UK-3.0`).
+
+- **Ordnance Survey:** Contains OS data © Crown copyright and database right 2026. Boundary-Line data is licensed under `OGL-UK-3.0`.
+- **Office for National Statistics (ONS):** Contains Office for National Statistics (ONS) data © Crown copyright and database right 2026, licensed under `OGL-UK-3.0`.
+- **Marine Management Organisation (MMO):** Contains Marine Management Organisation (MMO) data © Crown copyright and database right 2026, licensed under `OGL-UK-3.0`.
+- **Welsh National Marine Plan:** Contains Welsh National Marine Plan data © Crown copyright and database right 2026, licensed under `OGL-UK-3.0`.
+- **Marine Scotland:** Contains Marine Scotland data © Crown copyright and database right 2026, licensed under `OGL-UK-3.0`.
+- **Natural England:** Contains Natural England data © Crown copyright and database right 2026, licensed under `OGL-UK-3.0`.
+- **Natural Resources Wales (NRW):** Contains Natural Resources Wales data © Crown copyright and database right 2026, licensed under `OGL-UK-3.0`.
+- **NatureScot:** Contains NatureScot data © Crown copyright and database right 2026, licensed under `OGL-UK-3.0`.
+- **Biological Records Centre (BRC):** Watsonian vice-county boundaries maintained by the Biological Records Centre (BRC) from NBN shapefiles, licensed under the GNU General Public License v3.0 only (`GPL-3.0-only`). Upstream repository: https://github.com/BiologicalRecordsCentre/vice-counties.
+
+## Upstream licence texts
+
+- `CC-BY-4.0`: `LICENSES/CC-BY-4.0.txt`
+- `OGL-UK-3.0`: `LICENSES/OGL-UK-3.0.txt`
+- `GPL-3.0-only`: `LICENSES/GPL-3.0-only.txt`

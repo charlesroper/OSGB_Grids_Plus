@@ -79,13 +79,13 @@ Included **Domains** (representative `2026.12.1` counts):
 
 | `domain` | Description | Source | **Entities** | Bridge rows | Licence |
 | --- | --- | --- | --- | --- | --- |
-| `country` | Great Britain countries (**Onshore Extent**) | Ordnance Survey Boundary-Line | 3 | 320,845 | OGL v3.0 |
-| `county_unitary` | **Upper-Tier Authorities** (counties, unitaries, metro districts, London boroughs) | Ordnance Survey Boundary-Line | 207 | 349,898 | OGL v3.0 |
-| `itl1` | **ITL1 Regions** (`TLC`–`TLM`, excluding Northern Ireland) | Office for National Statistics (January 2021) | 11 | 322,016 | OGL v3.0 |
-| `westminster_const` | Westminster parliamentary constituencies | Ordnance Survey Boundary-Line | 632 | 380,071 | OGL v3.0 |
-| `national_park` | National parks across Great Britain | Office for National Statistics (December 2022) | 15 | 34,989 | OGL v3.0 |
-| `national_landscape` | National Landscapes (England and Wales) and Scottish National Scenic Areas | Natural England, Natural Resources Wales and NatureScot | 78 | 56,787 | OGL v3.0 |
-| `vice_county` | Watsonian vice-counties | Biological Records Centre (BRC) | 111 | 346,955 | GPL-3.0 |
+| `country` | Great Britain countries (**Onshore Extent**) | Ordnance Survey Boundary-Line | 3 | 320,845 | OGL-UK-3.0 |
+| `county_unitary` | **Upper-Tier Authorities** (counties, unitaries, metro districts, London boroughs) | Ordnance Survey Boundary-Line | 207 | 349,898 | OGL-UK-3.0 |
+| `itl1` | **ITL1 Regions** (`TLC`–`TLM`, excluding Northern Ireland) | Office for National Statistics (January 2021) | 11 | 322,016 | OGL-UK-3.0 |
+| `westminster_const` | Westminster parliamentary constituencies | Ordnance Survey Boundary-Line | 632 | 380,071 | OGL-UK-3.0 |
+| `national_park` | National parks across Great Britain | Office for National Statistics (December 2022) | 15 | 34,989 | OGL-UK-3.0 |
+| `national_landscape` | National Landscapes (England and Wales) and Scottish National Scenic Areas | Natural England, Natural Resources Wales and NatureScot | 78 | 56,787 | OGL-UK-3.0 |
+| `vice_county` | Watsonian vice-counties | Biological Records Centre (BRC) | 111 | 346,955 | GPL-3.0-only |
 
 ## How to use it in your work
 
@@ -193,12 +193,27 @@ For deeper specifications, read [GLOSSARY.md](GLOSSARY.md), [DATA_MODEL.md](docs
 
 ## Licence and attribution
 
-The core BNG grid datasets, pipeline code and Crown/ONS enrichments are released under the **UK Open Government Licence v3.0 (OGL v3.0)**. Third-party enrichment **Domains** carry their upstream licence and attribution per entry in [enrichments.toml](enrichments.toml) and `enrichment_snapshots.json` (for example, Watsonian vice-counties use `GPL-3.0`).
+OSGB Grids Plus uses a three-layer licensing model:
+
+- **Pipeline code** (scripts, workflows and tests) is licensed under the [MIT Licence](LICENSE) © 2026 Charles Roper.
+- **Compiled and derived datasets** produced by the project are licensed under [CC-BY-4.0](LICENSES/CC-BY-4.0.txt).
+- **Upstream boundary data** retains its upstream licence: `OGL-UK-3.0` for Crown, ONS and devolved administration sources, and `GPL-3.0-only` for Watsonian vice-county boundaries. Full licence texts (`CC-BY-4.0`, `OGL-UK-3.0` and `GPL-3.0-only`) are in [`LICENSES/`](LICENSES/), and required attribution statements are in [`NOTICE`](NOTICE).
+
+> **Temporary licensing notice:** The current release still bundles `GPL-3.0-only` `vice_county` rows in the shared **Administrative Bridge** (`bng_admin_bridge.parquet`) and GeoPackage (`osgb_grids.gpkg`) pending the upcoming split into a separate `vice_county` asset. Until that split ships, downstream users redistributing those combined assets must comply with `GPL-3.0-only`.
+
+Third-party enrichment **Domains** carry their upstream licence and attribution per entry in [enrichments.toml](enrichments.toml) and `enrichment_snapshots.json`.
+
+Contains public sector information licensed under the Open Government Licence v3.0 (`OGL-UK-3.0`).
 
 - Contains OS data © Crown copyright and database right 2026.
 - Contains Office for National Statistics (ONS) data © Crown copyright and database right 2026.
-- Contains UK Hydrographic Office / JNCC / devolved administration maritime boundary data © Crown copyright and database right 2026.
-- Watsonian vice-county boundaries maintained by the Biological Records Centre (BRC) from NBN shapefiles (`GPL-3.0`).
+- Contains Marine Management Organisation (MMO) data © Crown copyright and database right 2026.
+- Contains Welsh National Marine Plan data © Crown copyright and database right 2026.
+- Contains Marine Scotland data © Crown copyright and database right 2026.
+- Contains Natural England data © Crown copyright and database right 2026.
+- Contains Natural Resources Wales (NRW) data © Crown copyright and database right 2026.
+- Contains NatureScot data © Crown copyright and database right 2026.
+- Watsonian vice-county boundaries maintained by the Biological Records Centre (BRC) from NBN shapefiles ([`BiologicalRecordsCentre/vice-counties`](https://github.com/BiologicalRecordsCentre/vice-counties)) under `GPL-3.0-only`.
 
 ## Build locally
 
