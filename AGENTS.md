@@ -23,3 +23,17 @@ Every issue requires gate 1 (and all `- [ ]` tasks checked off on the GitHub iss
 2. `uv run verify_pipeline.py` exits 0 with all parity, CRS, schema, and invariant checks green.
 3. `manifest.json` reflects the exact inputs, outputs, versions, and SHA-256 hashes.
 4. `docs/FIELD_NOTES.md` has the milestone's telemetry-backed entry appended (see the entry template at the top of `docs/FIELD_NOTES.md`).
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are tracked as GitHub Issues in `charlesroper/OSGB_Grids_Plus` via `gh`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default canonical triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
