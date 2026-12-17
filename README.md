@@ -31,7 +31,7 @@ Every release on the [Releases page](https://github.com/charlesroper/OSGB_Grids_
 > **Browser preview prerequisite:** GitHub Release asset URLs do not include browser CORS headers, so pure browser apps (`web.geolibre.app`, `web.rustgis.app`) cannot fetch release URLs directly from a `?url=` link. Download a `.parquet` file first before dropping it into either browser app below, or use desktop RustGIS/GeoLibre to stream from the URL directly.
 
 - **GeoLibre ([web.geolibre.app](https://web.geolibre.app)):** Drop a downloaded `.parquet` or `.gpkg` file into the browser workspace to inspect the map and run DuckDB-WASM SQL queries locally.
-- **RustGIS ([rustgis.app](https://rustgis.app)):** Open downloaded `.parquet` files in the desktop or browser app for GPU-rendered `EPSG:27700` inspection and print layouts.
+- **RustGIS ([rustgis.app](https://rustgis.app)):** Open downloaded `.parquet` files in the desktop, mobile (Android and iOS) or browser app for GPU-rendered `EPSG:27700` inspection and print layouts.
 
 ## What is inside the data
 
