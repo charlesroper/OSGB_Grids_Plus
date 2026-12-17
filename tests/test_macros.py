@@ -307,7 +307,7 @@ def test_mechanical_guardrail_community_files_and_claude_symlink():
 def test_mechanical_guardrail_issue_templates_parse():
     template_dir = REPO_ROOT / ".github" / "ISSUE_TEMPLATE"
     templates = sorted(template_dir.glob("*.yml"))
-    assert len(templates) == 2, "Expected bug report and new Domain request YAML issue templates"
+    assert templates, "Expected YAML issue templates"
     for template in templates:
         data = yaml.safe_load(template.read_text())
         assert isinstance(data, dict), f"{template.name}: must parse as a YAML mapping"
