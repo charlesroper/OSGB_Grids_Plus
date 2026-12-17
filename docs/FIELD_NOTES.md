@@ -1,6 +1,6 @@
 # Field Notes — OSGB Grids Plus
 
-An engineering journal documenting the greenfield construction of `OSGB_Grids_Plus` with DuckDB 2, Terrio, and GitHub Actions. Each milestone entry captures the problem, core geospatial/database concepts, implementation tradeoffs, empirical telemetry, and edge cases encountered.
+An engineering journal documenting the greenfield construction of `OSGB_Grids_Plus` with DuckDB, Terrio, and GitHub Actions. Each milestone entry captures the problem, core geospatial/database concepts, implementation tradeoffs, empirical telemetry, and edge cases encountered.
 
 <!--
 Entry Template (5 sections — describe the architecture as built, not diffs against earlier versions):
@@ -29,7 +29,7 @@ Generating British National Grid (`EPSG:27700`) grids across seven resolutions (
 - **DINTY Tetrads (2 km):** Used extensively in UK ecological recording, a 10 km hectad divides into 25 squares of 2 km × 2 km labelled `A`–`Z` omitting `O`, running South-to-North up each column and then West-to-East across columns. Row 4 spells **D-I-N-T-Y** (`TQ38D`, `TQ38I`, `TQ38N`, `TQ38T`, `TQ38Y`).
 - **Why `ST_Subdivide` Solves the Coastal Bounding-Box Problem:** A spatial join runs in two steps: a fast primary filter comparing Minimum Bounding Boxes (MBBs), followed by an exact secondary polygon intersection test. A single unsubdivided polygon for England or Scotland has an MBB covering half of Great Britain, defeating the primary filter for nearly every tile. `ST_Subdivide(geom, 256)` dices complex polygons into fragments capped at 256 vertices each, shrinking MBBs to tight local tiles so DuckDB's spatial join operator prunes >99% of candidates before exact geometry tests run.
 - **2D Sliver-Proof Intersection (`>= 1.0 m²`):** `ST_Intersects` alone returns `TRUE` for 0D corner touches and 1D shared edges, causing adjacent countries to bleed across borders. Requiring `ST_Area(ST_Intersection(tile, boundary)) >= 1.0` keeps only genuine 2D areal overlaps.
-- **Columnar Coordinate Shredding & Hilbert Curves:** Setting `geometry_minimum_shredding_size = 0` tells DuckDB 2 to shred geometries into columnar coordinate arrays rather than opaque WKB blobs. Sorting outputs by `ST_Hilbert(geometry, bounds::BOX_2D)` clusters spatially adjacent tiles into contiguous Parquet row groups, dramatically improving ZSTD compression and bounding-box pushdown.
+- **Columnar Coordinate Shredding & Hilbert Curves:** Setting `geometry_minimum_shredding_size = 0` tells DuckDB to shred geometries into columnar coordinate arrays rather than opaque WKB blobs. Sorting outputs by `ST_Hilbert(geometry, bounds::BOX_2D)` clusters spatially adjacent tiles into contiguous Parquet row groups, dramatically improving ZSTD compression and bounding-box pushdown.
 
 ### 3. Implementation & Tradeoffs
 

@@ -1,12 +1,12 @@
 # Data Model & Geospatial Conventions — OSGB Grids Plus
 
-Reference for SQL predicates, DuckDB 2 runtime settings, and Parquet/GeoPackage schemas. Mechanical rules below are enforced by `tests/test_macros.py` and `verify_pipeline.py`.
+Reference for SQL predicates, DuckDB runtime settings, and Parquet/GeoPackage schemas. Mechanical rules below are enforced by `tests/test_macros.py` and `verify_pipeline.py`.
 
 ## Tooling & Runtime Rules
 - **Vector I/O:** Use `terrio` (`terrio convert` / Python API) for all vector format conversions and OGC non-spatial `attributes` tables (`bng_admin_bridge`, see `docs/RUNBOOK.md`), with stdlib `sqlite3` fallback only if `terrio` fails.
-- **Compute:** Use DuckDB 2 native readers (`read_parquet()`, `read_json()`) and vectorised SQL Macros at full CPU/memory concurrency.
+- **Compute:** Use DuckDB native readers (`read_parquet()`, `read_json()`) and vectorised SQL Macros at full CPU/memory concurrency.
 - **Dependencies:** Keep `pyproject.toml` minimal (`uv.lock`) and run repo-root CLI scripts against the locked project environment via `#!/usr/bin/env -S uv run` (`uv run <script>.py`, no inline `# /// script` sandboxes).
-- **DuckDB 2 Connection Pragmas (mandatory on every connection):**
+- **DuckDB Connection Pragmas (mandatory on every connection):**
   ```sql
   INSTALL spatial; LOAD spatial;
   SET geometry_always_xy = true;

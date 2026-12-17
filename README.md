@@ -1,6 +1,6 @@
 # OSGB Grids Plus
 
-Ready-to-use **British National Grid (BNG)** (`EPSG:27700`) tiling datasets for Great Britain, paired with a pre-computed **Administrative Bridge** linking each tile to Great Britain boundaries. The data is generated with **DuckDB 2** and **Terrio** and updated monthly from official boundary releases.
+Ready-to-use **British National Grid (BNG)** (`EPSG:27700`) tiling datasets for Great Britain, paired with a pre-computed **Administrative Bridge** linking each tile to Great Britain boundaries. The data is generated with **DuckDB** and **Terrio** and updated monthly from official boundary releases.
 
 | National overview (`gb_overview.svg`) | Coastal **Hectad** inset (`coastal_hectad_inset.svg`) |
 | --- | --- |
@@ -181,7 +181,7 @@ If you use GeoPandas (`geopandas >= 1.0`), `geopandas.read_parquet("bng_grid_10k
 
 ## How it was made and released
 
-1. **Mathematical grid generation:** Vectorised DuckDB 2 SQL macros build tiles across the 0–700km East by 0–1,300km North **British National Grid (BNG)** domain (`EPSG:27700`) and compute each canonical `bng_ref`.
+1. **Mathematical grid generation:** Vectorised DuckDB SQL macros build tiles across the 0–700km East by 0–1,300km North **British National Grid (BNG)** domain (`EPSG:27700`) and compute each canonical `bng_ref`.
 2. **Maritime pruning and country flags:** Tiles are tested against a subdivided **Great Britain 12NM Extent** boundary. Only tiles with at least `1.0m²` overlap are kept, setting `england`, `wales` and `scotland` flags while discarding geometric **Slivers**.
 3. **Subdivided Administrative Bridge:** Upstream boundaries for all seven **Domains** are repaired, converted to `EPSG:27700` and subdivided (`ST_Subdivide`) into immutable **Boundary Snapshots**. Area-weighted intersections at `>= 1.0m²` populate `bng_admin_bridge`.
 4. **Spatial sorting and GeoParquet metadata:** Exported grid layers are Hilbert-sorted (`ST_Hilbert`) for spatial locality and tagged with `EPSG:27700` PROJJSON metadata in the GeoParquet footer.

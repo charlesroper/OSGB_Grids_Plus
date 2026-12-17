@@ -1,10 +1,10 @@
 # AGENTS.md — OSGB Grids Plus
 
-Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial pipeline built on DuckDB 2, Terrio, and GitHub Actions.
+Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial pipeline built on DuckDB, Terrio, and GitHub Actions.
 
 ## Navigation Pointers
 - **Domain vocabulary & canonical terms:** read `GLOSSARY.md`.
-- **Schemas, DuckDB 2 pragmas, CRS & spatial predicates:** read `docs/DATA_MODEL.md`.
+- **Schemas, DuckDB pragmas, CRS & spatial predicates:** read `docs/DATA_MODEL.md`.
 - **Mechanical guardrails:** enforced by `tests/test_macros.py` (BNG macros, DuckDB pragmas, `#!/usr/bin/env -S uv run` without PEP 723 sandboxes, `# noqa shortcut:`, `Authorization:` error wrapping, offline `build_bridge.py` imports, and workflow `curl --retry`).
 - **Architecture decisions (ADRs):** read `docs/adr/`.
 - **DuckDB spatial gotchas, spatial joins, subdivision, SVG inspection, `curl` / GitHub Release uploads, or UK upstream URLs:** read `docs/RUNBOOK.md`.
