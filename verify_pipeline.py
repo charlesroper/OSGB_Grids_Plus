@@ -1,11 +1,4 @@
 #!/usr/bin/env -S uv run
-# /// script
-# requires-python = ">=3.11"
-# dependencies = [
-#     "duckdb>=2.0.0",
-#     "osbng",
-# ]
-# ///
 """Verification gate for OSGB Grids Plus: osbng parity, DINTY/20km unit tests, GeoParquet CRS, and schema invariants."""
 
 from __future__ import annotations

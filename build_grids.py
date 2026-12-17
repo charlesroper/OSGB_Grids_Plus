@@ -1,11 +1,4 @@
 #!/usr/bin/env -S uv run
-# /// script
-# requires-python = ">=3.11"
-# dependencies = [
-#     "duckdb>=2.0.0",
-#     "terrio",
-# ]
-# ///
 """Generate all 7 British National Grid (EPSG:27700) core layers via DuckDB 2 SQL Macros and package with Terrio."""
 
 from __future__ import annotations

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import subprocess
 from pathlib import Path
 
 import osbng
@@ -95,7 +94,12 @@ def test_mechanical_guardrails_no_gdal_and_required_pragmas():
         text = script.read_text()
         assert "ST_Read" not in text, f"{script.name}: GDAL ST_Read is banned"
         assert "FORMAT GDAL" not in text, f"{script.name}: GDAL FORMAT GDAL is banned"
-        assert "# /// script" in text, f"{script.name}: missing PEP 723 inline metadata"
+        assert text.startswith("#!/usr/bin/env -S uv run\n"), (
+            f"{script.name}: expected '#!/usr/bin/env -S uv run' shebang"
+        )
+        assert "# /// script" not in text, (
+            f"{script.name}: do not use PEP 723 '# /// script' blocks; use pyproject.toml + uv.lock"
+        )
         if "duckdb.connect(" in text:
             assert "geometry_always_xy = true" in text, (
                 f"{script.name}: missing mandatory pragma geometry_always_xy = true"
@@ -211,23 +215,6 @@ def test_mechanical_guardrail_build_bridge_stays_offline():
     assert not banned, (
         f"build_bridge.py must stay offline and never import ingestion symbols: {banned}"
     )
-
-
-def test_mechanical_guardrail_zero_dep_pep723_scripts_run_help_standalone():
-    for script in CLI_SCRIPTS:
-        text = script.read_text()
-        if "dependencies = []" not in text:
-            continue
-        res = subprocess.run(
-            ["uv", "run", "--offline", str(script), "--help"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert res.returncode == 0, (
-            f"{script.name}: failed standalone `uv run --offline {script.name} --help`:\n{res.stderr}"
-        )
 
 
 def test_mechanical_guardrail_workflows_curl_retries_and_no_process_sub():

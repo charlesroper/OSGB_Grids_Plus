@@ -1,11 +1,4 @@
 #!/usr/bin/env -S uv run
-# /// script
-# requires-python = ">=3.11"
-# dependencies = [
-#     "duckdb>=2.0.0",
-#     "terrio",
-# ]
-# ///
 """Fetch GB onshore (OS Boundary-Line) + 0-12NM devolved marine boundaries and build the subdivided GeoParquet cache."""
 
 from __future__ import annotations

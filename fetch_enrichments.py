@@ -1,11 +1,4 @@
 #!/usr/bin/env -S uv run
-# /// script
-# requires-python = ">=3.11"
-# dependencies = [
-#     "duckdb>=2.0.0",
-#     "terrio",
-# ]
-# ///
 """Fetch, repair, and subdivide registered enrichment Domains into dual EPSG:27700 Boundary Snapshots."""
 
 from __future__ import annotations

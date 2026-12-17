@@ -32,8 +32,10 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.14"
       - run: uv sync
       - name: Run 100km-10km subdivision benchmark
         run: |
@@ -60,7 +62,7 @@ jobs:
             --resolutions 100km 50km 20km 10km | tee /tmp/bench.md
           echo "::endgroup::"
 
-          uv run python ci_sync.py step-summary \
+          uv run ci_sync.py step-summary \
             --mode benchmark \
             --status benchmark_done \
             --extra-md-file /tmp/bench.md \
@@ -74,10 +76,12 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.14"
       - run: uv sync
 
       - name: Probe upstream UK endpoints
@@ -97,7 +101,7 @@ jobs:
           fi
 
           echo "::group::Probe upstream UK agencies"
-          uv run python check_upstream.py $FORCE_FLAG --json-out /tmp/sync/probe.json
+          uv run check_upstream.py $FORCE_FLAG --json-out /tmp/sync/probe.json
           echo "::endgroup::"
 
           uv run python - <<'PY'
@@ -118,7 +122,7 @@ jobs:
               failures.append({"domain": target, "stage": "probe", "error": err})
               res = subprocess.run(
                   [
-                      "uv", "run", "python", "ci_sync.py", "alert",
+                      "uv", "run", "ci_sync.py", "alert",
                       "--repo", repo,
                       "--alert-key", f"probe:{target}",
                       "--title", f"[pipeline-alert] Upstream probe failed for {target}",
@@ -173,7 +177,7 @@ jobs:
             if [ "$FB_RC" -eq 0 ]; then
               BOUNDARIES_OK="true"
             else
-              ALERT_URL=$(uv run python ci_sync.py alert \
+              ALERT_URL=$(uv run ci_sync.py alert \
                 --repo "$REPO" \
                 --alert-key "stage:fetch_boundaries" \
                 --title "[pipeline-alert] Core 12NM boundary fetch failed" \
@@ -264,7 +268,7 @@ jobs:
                   failures.append({"domain": dom, "stage": stage, "error": err})
                   res = subprocess.run(
                       [
-                          "uv", "run", "python", "ci_sync.py", "alert",
+                          "uv", "run", "ci_sync.py", "alert",
                           "--repo", repo,
                           "--alert-key", f"domain:{dom}",
                           "--title", f"[pipeline-alert] Enrichment sync failed for {dom}",
@@ -331,7 +335,7 @@ jobs:
               )
           )
           PY
-            ALERT_URL=$(uv run python ci_sync.py alert \
+            ALERT_URL=$(uv run ci_sync.py alert \
               --repo "$REPO" \
               --alert-key "stage:verify_pipeline" \
               --title "[pipeline-alert] Pipeline verification failed during monthly sync" \
@@ -364,7 +368,7 @@ jobs:
             echo "STATUS=no_diff" >> /tmp/sync/state.env
             exit 0
           fi
-          if ! uv run python ci_sync.py has-data-diff \
+          if ! uv run ci_sync.py has-data-diff \
             --old-manifest /tmp/baseline/manifest.json \
             --new-manifest manifest.json \
             --old-snapshots /tmp/baseline/enrichment_snapshots.json \
@@ -382,7 +386,7 @@ jobs:
           git push --force-with-lease origin "HEAD:${BRANCH}"
           echo "::endgroup::"
 
-          uv run python ci_sync.py diff-summary \
+          uv run ci_sync.py diff-summary \
             --old-manifest /tmp/baseline/manifest.json \
             --new-manifest manifest.json \
             --old-snapshots /tmp/baseline/enrichment_snapshots.json \
@@ -444,4 +448,4 @@ jobs:
           [ -n "$VERIFY_STATUS" ] && ARGS+=(--verify-status "$VERIFY_STATUS")
           [ -n "$PR_URL" ] && ARGS+=(--pr-url "$PR_URL")
           # shellcheck disable=SC2086
-          uv run python ci_sync.py step-summary "${ARGS[@]}" $ALERT_ARGS
+          uv run ci_sync.py step-summary "${ARGS[@]}" $ALERT_ARGS

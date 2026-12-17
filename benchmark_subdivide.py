@@ -1,10 +1,4 @@
 #!/usr/bin/env -S uv run
-# /// script
-# requires-python = ">=3.11"
-# dependencies = [
-#     "duckdb>=2.0.0",
-# ]
-# ///
 """Benchmark raw (unsubdivided) vs. ST_Subdivide(256) spatial join throughput in DuckDB 2."""
 
 from __future__ import annotations

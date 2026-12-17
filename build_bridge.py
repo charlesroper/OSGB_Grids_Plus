@@ -1,11 +1,4 @@
 #!/usr/bin/env -S uv run
-# /// script
-# requires-python = ">=3.11"
-# dependencies = [
-#     "duckdb>=2.0.0",
-#     "terrio",
-# ]
-# ///
 """Build the Star Schema administrative bridge (`dist/bng_admin_bridge.parquet` and GPKG attributes table)."""
 
 from __future__ import annotations
@@ -402,7 +395,7 @@ def register_gpkg_attributes(
             ).fetchone()
             if row and row[0] == "attributes":
                 return "terrio"
-    except (subprocess.CalledProcessError, FileNotFoundError):
+    except subprocess.CalledProcessError, FileNotFoundError:
         pass
 
     # Fallback: register OGC attributes table directly via stdlib sqlite3

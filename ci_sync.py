@@ -1,8 +1,4 @@
 #!/usr/bin/env -S uv run
-# /// script
-# requires-python = ">=3.11"
-# dependencies = []
-# ///
 """CI helpers for STE-80 PR/alert/summary generation, staging promotion, and CalVer releases."""
 
 from __future__ import annotations

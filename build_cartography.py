@@ -1,10 +1,4 @@
 #!/usr/bin/env -S uv run
-# /// script
-# requires-python = ">=3.11"
-# dependencies = [
-#     "duckdb>=2.0.0",
-# ]
-# ///
 """Zero-dependency DuckDB-to-SVG cartography generator for OSGB Grids Plus."""
 
 from __future__ import annotations

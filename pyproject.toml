@@ -3,7 +3,7 @@ name = "osgb-grids-plus"
 version = "0.1.0"
 description = "Mathematically generated British National Grid (EPSG:27700) datasets and automated geospatial pipeline powered by DuckDB 2 and Terrio"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.14,<3.15"
 license = { text = "OGL-UK-3.0" }
 dependencies = [
     "duckdb>=2.0.0",
@@ -20,7 +20,7 @@ dev = [
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py314"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W"]

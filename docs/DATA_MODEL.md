@@ -5,7 +5,7 @@ Reference for SQL predicates, DuckDB 2 runtime settings, and Parquet/GeoPackage 
 ## Tooling & Runtime Rules
 - **Vector I/O:** Use `terrio` (`terrio convert` / Python API) for all vector format conversions and OGC non-spatial `attributes` tables (`bng_admin_bridge`, see `docs/RUNBOOK.md`), with stdlib `sqlite3` fallback only if `terrio` fails.
 - **Compute:** Use DuckDB 2 native readers (`read_parquet()`, `read_json()`) and vectorised SQL Macros at full CPU/memory concurrency.
-- **Dependencies:** Keep `pyproject.toml` minimal and add PEP 723 inline script metadata (`#!/usr/bin/env -S uv run`) to every standalone CLI script.
+- **Dependencies:** Keep `pyproject.toml` minimal (`uv.lock`) and run repo-root CLI scripts against the locked project environment via `#!/usr/bin/env -S uv run` (`uv run <script>.py`, no inline `# /// script` sandboxes).
 - **DuckDB 2 Connection Pragmas (mandatory on every connection):**
   ```sql
   INSTALL spatial; LOAD spatial;

@@ -20,15 +20,17 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.14"
       - run: uv sync
 
       - name: Promote staged Boundary Snapshots to boundaries-cache
         run: |
           set -euo pipefail
           echo "::group::Promote changed assets from boundaries-cache-staging"
-          uv run python ci_sync.py promote-staging \
+          uv run ci_sync.py promote-staging \
             --repo "${{ github.repository }}" \
             --json-out /tmp/promote.json
           echo "::endgroup::"
@@ -66,8 +68,8 @@ jobs:
         run: |
           set -euo pipefail
           echo "::group::Compute bare CalVer tag and publish Release"
-          CALVER_TAG=$(uv run python ci_sync.py next-calver --repo "${{ github.repository }}")
-          uv run python ci_sync.py publish-release \
+          CALVER_TAG=$(uv run ci_sync.py next-calver --repo "${{ github.repository }}")
+          uv run ci_sync.py publish-release \
             --tag "$CALVER_TAG" \
             --repo "${{ github.repository }}" \
             --json-out /tmp/release.json
@@ -94,4 +96,4 @@ jobs:
           [ -n "${{ steps.verify.outputs.status }}" ] && ARGS+=(--verify-status "${{ steps.verify.outputs.status }}")
           [ -n "${{ steps.publish.outputs.tag }}" ] && ARGS+=(--release-tag "${{ steps.publish.outputs.tag }}")
           [ -n "${{ steps.publish.outputs.url }}" ] && ARGS+=(--release-url "${{ steps.publish.outputs.url }}")
-          uv run python ci_sync.py step-summary "${ARGS[@]}"
+          uv run ci_sync.py step-summary "${ARGS[@]}"

@@ -1,8 +1,4 @@
 #!/usr/bin/env -S uv run
-# /// script
-# requires-python = ">=3.11"
-# dependencies = []
-# ///
 """Probe upstream geospatial endpoints for changes before running full Boundary Snapshot downloads."""
 
 from __future__ import annotations
