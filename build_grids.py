@@ -1,11 +1,10 @@
 #!/usr/bin/env -S uv run
-"""Generate all 7 British National Grid (EPSG:27700) core layers via DuckDB 2 SQL Macros and package with Terrio."""
+"""Generate all 7 British National Grid (EPSG:27700) core layers via DuckDB SQL Macros and package with Terrio."""
 
 from __future__ import annotations
 
 import argparse
 import contextlib
-import hashlib
 import json
 import subprocess
 import time
@@ -14,6 +13,9 @@ from pathlib import Path
 
 import duckdb
 import terrio
+
+from pipeline_common import open_duckdb as _open_duckdb
+from pipeline_common import sha256_file
 
 BOUNDARY_CACHE = Path("data/cache/gb_12nm_subdivided.parquet")
 RAW_META_PATH = Path("data/cache/boundary_sources.json")
@@ -80,19 +82,8 @@ CREATE OR REPLACE MACRO bng_1km(x, y) AS (
 """
 
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def open_duckdb() -> duckdb.DuckDBPyConnection:
-    con = duckdb.connect()
-    con.execute("INSTALL spatial; LOAD spatial;")
-    con.execute("SET geometry_always_xy = true;")
-    con.execute("SET geometry_minimum_shredding_size = 0;")
+    con = _open_duckdb()
     con.execute(BNG_MACROS_SQL)
     return con
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run
-"""Benchmark raw (unsubdivided) vs. ST_Subdivide(256) spatial join throughput in DuckDB 2."""
+"""Benchmark raw (unsubdivided) vs. ST_Subdivide(256) spatial join throughput in DuckDB."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
+
+from pipeline_common import open_duckdb
 
 DIST_DIR = Path("dist")
 DEFAULT_RAW = Path("data/raw/country_region.parquet")
@@ -33,14 +35,6 @@ class BenchmarkResult:
     subdivided_seconds: float
     speedup: float | None
     raw_status: str = "ok"
-
-
-def open_duckdb() -> duckdb.DuckDBPyConnection:
-    con = duckdb.connect()
-    con.execute("INSTALL spatial; LOAD spatial;")
-    con.execute("SET geometry_always_xy = true;")
-    con.execute("SET geometry_minimum_shredding_size = 0;")
-    return con
 
 
 def _time_bridge_join(

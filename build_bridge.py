@@ -19,15 +19,12 @@ from typing import Any
 import duckdb
 
 from fetch_enrichments import (
-    DEFAULT_REPO,
     ENRICHMENTS_PATH,
-    RELEASE_TAG,
     SNAPSHOTS_INDEX_PATH,
     Enrichment,
     load_enrichments,
-    open_duckdb,
-    sha256_file,
 )
+from pipeline_common import DEFAULT_REPO, RELEASE_TAG, open_duckdb, sha256_file
 
 DIST_DIR = Path("dist")
 BRIDGE_CACHE_DIR = Path("data/cache/bridge")

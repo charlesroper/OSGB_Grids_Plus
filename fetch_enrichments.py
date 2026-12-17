@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import hashlib
 import json
 import shutil
 import subprocess
@@ -20,6 +19,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from pipeline_common import DEFAULT_REPO, RELEASE_TAG, open_duckdb, sha256_file
+
 if TYPE_CHECKING:
     import duckdb
 
@@ -29,8 +30,6 @@ BNG_BOUNDS_SQL = "ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000))"
 DEFAULT_OGL_ATTRIBUTION = (
     "Contains public sector information licensed under the Open Government Licence v3.0."
 )
-RELEASE_TAG = "boundaries-cache"
-DEFAULT_REPO = "charlesroper/OSGB_Grids_Plus"
 LARGE_ASSET_THRESHOLD_BYTES = 25 * 1024 * 1024
 SHAPEFILE_SIDECAR_EXTS = (".shp", ".shx", ".dbf", ".prj")
 
@@ -223,24 +222,6 @@ def load_enrichments(path: Path) -> list[Enrichment]:
             )
         )
     return entries
-
-
-def open_duckdb() -> duckdb.DuckDBPyConnection:
-    import duckdb
-
-    con = duckdb.connect()
-    con.execute("INSTALL spatial; LOAD spatial;")
-    con.execute("SET geometry_always_xy = true;")
-    con.execute("SET geometry_minimum_shredding_size = 0;")
-    return con
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _atomic_replace(src: Path, dst: Path) -> None:

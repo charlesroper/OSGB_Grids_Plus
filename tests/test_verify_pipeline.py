@@ -23,6 +23,13 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def test_main_help_exits_zero(capsys):
+    with pytest.raises(SystemExit) as excinfo:
+        verify_pipeline.main(["--help"])
+    assert excinfo.value.code == 0
+    assert "usage:" in capsys.readouterr().out
+
+
 def _write_snapshot(con, path: Path, crs: str | None = "EPSG:27700") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     geom_expr = "ST_MakeEnvelope(0, 0, 1000, 1000)"

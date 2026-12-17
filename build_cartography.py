@@ -11,20 +11,13 @@ from pathlib import Path
 
 import duckdb
 
+from pipeline_common import open_duckdb
+
 DIST_DIR = Path("dist")
 COUNTRY_PARQUET = Path("data/cache/enrichments/country.parquet")
 OUTPUT_DIR = Path("docs/assets")
 DEFAULT_HECTAD = "SS48"
 MAX_SVG_BYTES = 100_000
-
-
-def open_duckdb() -> duckdb.DuckDBPyConnection:
-    """Open DuckDB 2 with spatial extension and mandatory geometry pragmas."""
-    con = duckdb.connect()
-    con.execute("INSTALL spatial; LOAD spatial;")
-    con.execute("SET geometry_always_xy = true;")
-    con.execute("SET geometry_minimum_shredding_size = 0;")
-    return con
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:

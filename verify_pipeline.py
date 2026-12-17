@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
+import argparse
 import contextlib
-import hashlib
 import json
 import sqlite3
 import sys
@@ -18,6 +18,7 @@ import duckdb
 import osbng
 
 import build_cartography
+from pipeline_common import open_duckdb, sha256_file
 
 ENRICHMENTS_PATH = Path("enrichments.toml")
 SNAPSHOTS_INDEX_PATH = Path("enrichment_snapshots.json")
@@ -99,17 +100,9 @@ def _one(
     return row
 
 
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def _assert_sha256(path: Path, expected_sha256: str, label: str) -> None:
     assert path.exists(), f"{label} missing on disk: {path}"
-    actual = _sha256_file(path)
+    actual = sha256_file(path)
     assert actual == expected_sha256, (
         f"SHA-256 mismatch for {label} ({path}): expected={expected_sha256} != disk={actual}"
     )
@@ -141,14 +134,6 @@ def check_manifest_hashes() -> None:
                 enrichments_meta["registry_sha256"],
                 "manifest.json enrichments.registry",
             )
-
-
-def open_duckdb() -> duckdb.DuckDBPyConnection:
-    con = duckdb.connect()
-    con.execute("INSTALL spatial; LOAD spatial;")
-    con.execute("SET geometry_always_xy = true;")
-    con.execute("SET geometry_minimum_shredding_size = 0;")
-    return con
 
 
 def check_boundary_snapshots(con: duckdb.DuckDBPyConnection, configured_domains: list[str]) -> None:
@@ -262,7 +247,11 @@ def check_osbng_parity(
     return len(rows)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(
+        description="Verify OSGB Grids Plus CRS, schemas, parity, snapshots, and manifest hashes."
+    )
+    parser.parse_args(argv)
     with contextlib.closing(open_duckdb()) as con:
         _run_checks(con)
 

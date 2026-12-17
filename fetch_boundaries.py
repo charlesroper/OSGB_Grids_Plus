@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import subprocess
 import time
@@ -15,7 +14,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypedDict
 
-from fetch_enrichments import DEFAULT_REPO, RELEASE_TAG, publish_release_assets
+from fetch_enrichments import publish_release_assets
+from pipeline_common import DEFAULT_REPO, RELEASE_TAG, open_duckdb, sha256_file
 
 RAW_DIR = Path("data/raw")
 MARINE_DIR = RAW_DIR / "marine"
@@ -55,14 +55,6 @@ MARINE_SOURCES: dict[str, MarineSource] = {
         "chunked": True,
     },
 }
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        for chunk in iter(lambda: f.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def fetch_os_boundary_line(force: bool) -> dict:
@@ -185,13 +177,8 @@ def fetch_marine_sources(force: bool) -> tuple[list[tuple[str, Path]], dict]:
 
 
 def build_subdivided_cache(marine_parquets: list[tuple[str, Path]]) -> dict:
-    import duckdb
-
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    con = duckdb.connect()
-    con.execute("INSTALL spatial; LOAD spatial;")
-    con.execute("SET geometry_always_xy = true;")
-    con.execute("SET geometry_minimum_shredding_size = 0;")
+    con = open_duckdb()
 
     t0 = time.perf_counter()
 

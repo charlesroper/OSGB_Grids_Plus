@@ -13,7 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from fetch_enrichments import DEFAULT_REPO, RELEASE_TAG, publish_release_assets
+from fetch_enrichments import publish_release_assets
+from pipeline_common import DEFAULT_REPO, RELEASE_TAG
 
 GRID_LAYER_ORDER = (
     "bng_grid_100km",

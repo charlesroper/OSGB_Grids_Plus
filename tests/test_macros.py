@@ -13,7 +13,8 @@ import yaml
 import build_grids
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CLI_SCRIPTS = sorted(REPO_ROOT.glob("*.py"))
+SHARED_HELPER = REPO_ROOT / "pipeline_common.py"
+CLI_SCRIPTS = sorted(p for p in REPO_ROOT.glob("*.py") if p != SHARED_HELPER)
 
 
 @pytest.fixture(scope="module")
@@ -92,13 +93,11 @@ def test_bng_2km_dinty_full_25_cell_layout(con):
 
 def test_mechanical_guardrails_no_gdal_and_required_pragmas():
     assert CLI_SCRIPTS, "Expected standalone CLI scripts at repo root"
-    for script in CLI_SCRIPTS:
+    assert SHARED_HELPER.is_file(), f"Missing shared helper module: {SHARED_HELPER.name}"
+    for script in (*CLI_SCRIPTS, SHARED_HELPER):
         text = script.read_text()
         assert "ST_Read" not in text, f"{script.name}: GDAL ST_Read is banned"
         assert "FORMAT GDAL" not in text, f"{script.name}: GDAL FORMAT GDAL is banned"
-        assert text.startswith("#!/usr/bin/env -S uv run\n"), (
-            f"{script.name}: expected '#!/usr/bin/env -S uv run' shebang"
-        )
         assert "# /// script" not in text, (
             f"{script.name}: do not use PEP 723 '# /// script' blocks; use pyproject.toml + uv.lock"
         )
@@ -114,6 +113,12 @@ def test_mechanical_guardrails_no_gdal_and_required_pragmas():
                 assert "shortcut:" in line, (
                     f"{script.name}:{lineno}: '# noqa' suppression must include a 'shortcut:' explanation"
                 )
+    for script in CLI_SCRIPTS:
+        text = script.read_text()
+        assert text.startswith("#!/usr/bin/env -S uv run\n"), (
+            f"{script.name}: expected '#!/usr/bin/env -S uv run' shebang"
+        )
+        assert script.stat().st_mode & 0o111, f"{script.name}: expected executable permission bit"
 
 
 def _is_subprocess_run(node: ast.Call) -> bool:
