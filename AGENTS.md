@@ -12,7 +12,7 @@ Greenfield British National Grid (`EPSG:27700`) dataset generator and geospatial
 - **Milestone engineering journal:** append telemetry-backed entries to `docs/FIELD_NOTES.md`.
 
 ## Scope & Licensing
-- **Geography & Licence:** Great Britain (`england`, `wales`, `scotland`) in `EPSG:27700` across the **Great Britain 12NM Extent**. Core grids and Crown/ONS domains are `OGL v3.0`; third-party domains declare per-entry `licence` and `attribution` in `enrichments.toml` (see `README.md`).
+- **Geography & Licence:** Great Britain (`england`, `wales`, `scotland`) in `EPSG:27700` across the **Great Britain 12NM Extent**. Pipeline code is `MIT`, compiled and derived datasets are `CC-BY-4.0`, and upstream boundary data retains its upstream licence (`OGL-UK-3.0` or `GPL-3.0-only`) declared per entry in `enrichments.toml` (see `README.md` and `NOTICE`).
 
 ## Testing Loop
 - During TDD iterations, target individual tests with `uv run pytest -k <test>` (stays under 10s); run `uv run pytest` in full before completing a change.

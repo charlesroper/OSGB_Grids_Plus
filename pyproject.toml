@@ -5,6 +5,7 @@ description = "Mathematically generated British National Grid (EPSG:27700) datas
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
 license = "MIT"
+license-files = ["LICENSE", "LICENSES/*", "NOTICE"]
 dependencies = [
     "duckdb>=2.0.0",
     "terrio",

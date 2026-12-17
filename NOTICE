@@ -4,7 +4,7 @@ OSGB Grids Plus uses a three-layer licence model:
 
 - **Pipeline code:** `MIT` © 2026 Charles Roper (see `LICENSE`).
 - **Compiled and derived datasets:** `CC-BY-4.0` (see `LICENSES/CC-BY-4.0.txt`). When redistributing these datasets or derivatives, attribute OSGB Grids Plus by Charles Roper and link to https://github.com/charlesroper/OSGB_Grids_Plus.
-- **Upstream boundary data:** retained under the upstream licences recorded in `enrichments.toml` and `enrichment_snapshots.json` — `OGL-UK-3.0` for Crown, ONS and devolved administration sources, and `GPL-3.0-only` for Watsonian vice-county boundaries. Full licence texts are in `LICENSES/`.
+- **Upstream boundary data:** retains its upstream licence — `OGL-UK-3.0` for Crown, ONS and devolved administration sources, and `GPL-3.0-only` for Watsonian vice-county boundaries. Per-entry provenance and upstream licence notes are recorded in `enrichments.toml` and `enrichment_snapshots.json`; full licence texts are in `LICENSES/`.
 
 ## Required attribution statements
 
