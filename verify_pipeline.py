@@ -67,6 +67,8 @@ EXPECTED_ENTITIES_COLUMNS = [
     "licence",
     "target_bridge_file",
 ]
+REQUIRED_KV_KEYS = ("title", "licence", "attribution", "version")
+REQUIRED_BRIDGE_INDEX_COLUMNS = ("domain", "resolution", "bng_ref", "entity_code")
 
 RESOLUTION_AREAS: dict[str, float] = {
     layer_name.removeprefix("bng_grid_"): float(size * size) for layer_name, size, _ in LAYERS
@@ -261,6 +263,43 @@ def check_geoparquet_crs(con: duckdb.DuckDBPyConnection, path: Path) -> None:
     )
 
 
+def check_parquet_kv_metadata(
+    con: duckdb.DuckDBPyConnection,
+    path: Path,
+    *,
+    expected_licence: str | None = None,
+) -> dict[str, str]:
+    kv = dict(
+        con.execute(
+            f"SELECT decode(key), decode(value) FROM parquet_kv_metadata('{path}')"
+        ).fetchall()
+    )
+    missing = [key for key in REQUIRED_KV_KEYS if not kv.get(key)]
+    assert not missing, f"{path}: missing Parquet metadata key(s): {missing}"
+    assert "British National Grid" in kv["title"] and "EPSG:27700" in kv["title"], (
+        f"{path}: title metadata must spell out 'British National Grid' and 'EPSG:27700'"
+    )
+    if expected_licence is not None:
+        assert kv["licence"] == expected_licence, (
+            f"{path}: expected licence={expected_licence!r}, got {kv['licence']!r}"
+        )
+    return kv
+
+
+def check_gpkg_bridge_indexes(
+    gcon: sqlite3.Connection, table_name: str = "bng_admin_bridge"
+) -> None:
+    leading_cols = {
+        info[2]
+        for (_, idx_name, *_rest) in gcon.execute(f'PRAGMA index_list("{table_name}")').fetchall()
+        if (info := gcon.execute(f'PRAGMA index_info("{idx_name}")').fetchone()) is not None
+    }
+    missing = [col for col in REQUIRED_BRIDGE_INDEX_COLUMNS if col not in leading_cols]
+    assert not missing, (
+        f"{table_name}: missing SQLite index(es) led by {missing} (found {sorted(leading_cols)})"
+    )
+
+
 def check_dinty_and_20km_unit_tests(con: duckdb.DuckDBPyConnection) -> None:
     # 2km DINTY known vectors
     dinty_checks = [
@@ -349,8 +388,9 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
         path = DIST_DIR / f"{layer_name}.parquet"
         assert path.exists(), f"Missing {path}"
 
-        # 1. GeoParquet CRS check
+        # 1. GeoParquet CRS & embedded Parquet key-value metadata checks
         check_geoparquet_crs(con, path)
+        check_parquet_kv_metadata(con, path, expected_licence="CC-BY-4.0")
 
         # 2. Schema uniformity
         cols = [
@@ -448,12 +488,14 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
         forbidden_domain_sql="domain = 'vice_county'",
         forbidden_label="vice_county rows leaked into permissive bridge",
     )
+    check_parquet_kv_metadata(con, BRIDGE_PARQUET, expected_licence="CC-BY-4.0")
     vc_total = _check_bridge_parquet(
         con,
         VICE_COUNTY_BRIDGE_PARQUET,
         forbidden_domain_sql="domain <> 'vice_county'",
         forbidden_label="non-vice_county rows",
     )
+    check_parquet_kv_metadata(con, VICE_COUNTY_BRIDGE_PARQUET, expected_licence="GPL-3.0-only")
 
     # Referential integrity: every (bng_ref, resolution) exists in its core grid layer
     for bridge_pq in (BRIDGE_PARQUET, VICE_COUNTY_BRIDGE_PARQUET):
@@ -533,6 +575,7 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
             )
 
     assert ENTITIES_PARQUET.exists(), f"Missing {ENTITIES_PARQUET}"
+    check_parquet_kv_metadata(con, ENTITIES_PARQUET, expected_licence="CC-BY-4.0")
     entity_cols = [
         r[0]
         for r in con.execute(
@@ -618,6 +661,7 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
         assert not gcon.execute(
             "SELECT 1 FROM gpkg_contents WHERE table_name = 'bng_admin_bridge_vice_county'"
         ).fetchone(), f"{GPKG_PATH}: vice_county bridge must be Parquet-only"
+        check_gpkg_bridge_indexes(gcon, "bng_admin_bridge")
     print(
         f"  [PASS] {BRIDGE_PARQUET}: {b_total:,} rows | schema/sliver/coverage/FK OK | "
         f"{offshore_1km:,} offshore 1km tiles | GPKG attributes parity OK"

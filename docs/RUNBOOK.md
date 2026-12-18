@@ -14,6 +14,8 @@ Operational gotchas, verified commands, and authoritative UK geospatial endpoint
    Run `free -h` before full builds on constrained environments. Never run unsubdivided GB coastline joins finer than `100km` on a small container (`50km`+ can OOM when replicating multi-million-vertex polygons across candidate tiles). Use `flush=True` on long-running CLI progress lines.
 5. **`ST_AsSVG` precision & `ST_ReducePrecision`:**
    `ST_AsSVG(geom, relative, precision)` requires all 3 arguments and does **not** truncate IEEE-754 float tails after `ST_Scale`. Always call `ST_ReducePrecision` *before* `ST_Scale` when exporting compact SVGs.
+6. **GeoParquet 1.1 `covering.bbox` limitation in DuckDB `2.0.1`:**
+   `COPY ... (FORMAT PARQUET, GEOPARQUET_VERSION ...)` only accepts `'NONE'`, `'V1'` (default), or `'BOTH'`. Neither `'V1'` nor `'BOTH'` emits GeoParquet `1.1.0` `covering.bbox` metadata (even when a `bbox` struct column `{xmin, ymin, xmax, ymax}` is present), and supplying a custom `geo` entry via `KV_METADATA` emits a duplicate `'geo'` footer key alongside DuckDB's own `1.0.0` entry. Grid exports use `GEOPARQUET_VERSION 'BOTH'` to keep GeoParquet `1.0.0` `geo` metadata while also writing native Parquet `GeometryType(crs=...)` logical types and row-group `geo_bbox` statistics.
 
 ## GeoPackage Non-Spatial `attributes` Tables
 

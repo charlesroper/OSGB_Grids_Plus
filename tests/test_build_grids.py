@@ -57,6 +57,12 @@ def _assert_crs_and_schema(con, parquet_path: Path) -> None:
     assert cols == verify_pipeline.EXPECTED_COLUMNS
 
 
+def _read_kv_metadata(con, parquet_path: Path) -> list[tuple[str, str]]:
+    return con.execute(
+        f"SELECT decode(key), decode(value) FROM parquet_kv_metadata('{parquet_path}')"
+    ).fetchall()
+
+
 def test_build_grids_default_filters_to_gb_12nm_extent(synthetic_grid_env: Path) -> None:
     build_grids.main([])
 
@@ -70,6 +76,31 @@ def test_build_grids_default_filters_to_gb_12nm_extent(synthetic_grid_env: Path)
         p50 = dist_dir / "bng_grid_50km.parquet"
         _assert_crs_and_schema(con, p100)
         _assert_crs_and_schema(con, p50)
+
+        for res, path in (("100km", p100), ("50km", p50)):
+            kv_pairs = _read_kv_metadata(con, path)
+            geo_entries = [v for k, v in kv_pairs if k == "geo"]
+            assert len(geo_entries) == 1
+            kv = dict(kv_pairs)
+            assert kv["title"] == (
+                f"OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) {res} Grid Tiles"
+            )
+            assert kv["licence"] == "CC-BY-4.0"
+            assert "Ordnance Survey" in kv["attribution"]
+            assert "OGL-UK-3.0" in kv["attribution"]
+            assert kv["version"]
+            # GEOPARQUET_VERSION 'BOTH' writes native Parquet GeometryType + geo_bbox stats
+            lt_row = con.execute(
+                f"SELECT logical_type FROM parquet_schema('{path}') WHERE name = 'geometry'"
+            ).fetchone()
+            assert lt_row is not None and lt_row[0].startswith("GeometryType(")
+            bbox_row = con.execute(
+                f"SELECT geo_bbox FROM parquet_metadata('{path}') WHERE path_in_schema = 'geometry'"
+            ).fetchone()
+            assert bbox_row is not None and bbox_row[0] is not None
+            geo_bbox = bbox_row[0]
+            assert geo_bbox["xmin"] < geo_bbox["xmax"]
+            assert geo_bbox["ymin"] < geo_bbox["ymax"]
 
         rows_100 = con.execute(
             f"SELECT bng_ref, england, wales, scotland FROM read_parquet('{p100}')"

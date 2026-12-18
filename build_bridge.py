@@ -24,7 +24,15 @@ from fetch_enrichments import (
     Enrichment,
     load_enrichments,
 )
-from pipeline_common import DEFAULT_REPO, RELEASE_TAG, open_duckdb, sha256_file
+from pipeline_common import (
+    ATTRIBUTION_PREFIX,
+    DEFAULT_REPO,
+    RELEASE_TAG,
+    dataset_version,
+    open_duckdb,
+    parquet_kv_metadata_sql,
+    sha256_file,
+)
 
 DIST_DIR = Path("dist")
 BRIDGE_CACHE_DIR = Path("data/cache/bridge")
@@ -37,6 +45,32 @@ ENTITIES_PARQUET = DIST_DIR / "bng_entities.parquet"
 GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
 MANIFEST_PATH = Path("manifest.json")
 DEFAULT_RELEASE_BASE_URL = f"https://github.com/{DEFAULT_REPO}/releases/download/{RELEASE_TAG}"
+BRIDGE_INDEX_COLUMNS = ("domain", "resolution", "bng_ref", "entity_code")
+PRIMARY_BRIDGE_TITLE = (
+    "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) "
+    "Administrative Bridge (OGL-UK-3.0 Domains)"
+)
+PRIMARY_BRIDGE_ATTRIBUTION = (
+    f"{ATTRIBUTION_PREFIX} Contains Ordnance Survey, Office for National Statistics (ONS), "
+    "Natural England, Natural Resources Wales (NRW), and NatureScot data "
+    "© Crown copyright and database right 2026, licensed under OGL-UK-3.0."
+)
+VICE_COUNTY_BRIDGE_TITLE = (
+    "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) "
+    "Watsonian Vice-Counties Administrative Bridge"
+)
+VICE_COUNTY_BRIDGE_ATTRIBUTION = (
+    f"{ATTRIBUTION_PREFIX} Watsonian vice-county boundaries maintained by the "
+    "Biological Records Centre (BRC) from NBN shapefiles "
+    "(https://github.com/BiologicalRecordsCentre/vice-counties), licensed under GPL-3.0-only."
+)
+ENTITIES_TITLE = "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) Entity Lookup"
+ENTITIES_ATTRIBUTION = (
+    f"{ATTRIBUTION_PREFIX} Contains public sector information licensed under OGL-UK-3.0 "
+    "(Ordnance Survey, ONS, Natural England, NRW, NatureScot) and factual Watsonian vice-county "
+    "identifiers derived from BRC/NBN data "
+    "(https://github.com/BiologicalRecordsCentre/vice-counties)."
+)
 
 RESOLUTIONS: list[tuple[str, int]] = [
     ("100km", 100_000),
@@ -151,13 +185,20 @@ def ensure_subdivided_snapshot(
 
 
 def _copy_parquet_atomic(
-    con: duckdb.DuckDBPyConnection, select_sql: str, output_path: Path
+    con: duckdb.DuckDBPyConnection,
+    select_sql: str,
+    output_path: Path,
+    *,
+    kv_sql: str = "",
 ) -> None:
     """Write a sorted ZSTD Parquet output via a temporary file to preserve prior caches on failure."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_pq = output_path.with_suffix(".tmp.parquet")
+    kv_option = f", {kv_sql}" if kv_sql else ""
     try:
-        con.execute(f"COPY ({select_sql}) TO '{tmp_pq}' (FORMAT PARQUET, COMPRESSION ZSTD)")
+        con.execute(
+            f"COPY ({select_sql}) TO '{tmp_pq}' (FORMAT PARQUET, COMPRESSION ZSTD{kv_option})"
+        )
         tmp_pq.replace(output_path)
     except Exception:
         tmp_pq.unlink(missing_ok=True)
@@ -165,7 +206,11 @@ def _copy_parquet_atomic(
 
 
 def _write_bridge_subset(
-    con: duckdb.DuckDBPyConnection, domain_pqs: list[Path], output_path: Path
+    con: duckdb.DuckDBPyConnection,
+    domain_pqs: list[Path],
+    output_path: Path,
+    *,
+    kv_sql: str = "",
 ) -> None:
     if domain_pqs:
         sources_sql = ", ".join(f"'{p}'" for p in domain_pqs)
@@ -193,7 +238,7 @@ def _write_bridge_subset(
                 CAST(NULL AS DOUBLE) AS coverage_pct
             WHERE FALSE
         """
-    _copy_parquet_atomic(con, select_sql, output_path)
+    _copy_parquet_atomic(con, select_sql, output_path, kv_sql=kv_sql)
 
 
 def _spdx_licence(licence: str) -> str:
@@ -206,7 +251,11 @@ def _target_bridge_file(domain: str) -> str:
 
 
 def _write_entities_lookup(
-    con: duckdb.DuckDBPyConnection, enrichments: list[Enrichment], output_path: Path
+    con: duckdb.DuckDBPyConnection,
+    enrichments: list[Enrichment],
+    output_path: Path,
+    *,
+    kv_sql: str = "",
 ) -> None:
     con.execute("""
         CREATE OR REPLACE TEMP TABLE entities_lookup_source (
@@ -243,6 +292,7 @@ def _write_entities_lookup(
         ORDER BY domain, entity_code, entity_name
         """,
         output_path,
+        kv_sql=kv_sql,
     )
 
 
@@ -432,11 +482,42 @@ def build_bridge_parquet(
                 "join_seconds": round(join_elapsed, 3),
             }
 
-        _write_bridge_subset(con, primary_pqs, output_path)
+        version = dataset_version()
+        _write_bridge_subset(
+            con,
+            primary_pqs,
+            output_path,
+            kv_sql=parquet_kv_metadata_sql(
+                title=PRIMARY_BRIDGE_TITLE,
+                licence="CC-BY-4.0",
+                attribution=PRIMARY_BRIDGE_ATTRIBUTION,
+                version=version,
+            ),
+        )
         if vice_county_output_path is not None:
-            _write_bridge_subset(con, vice_county_pqs, vice_county_output_path)
+            _write_bridge_subset(
+                con,
+                vice_county_pqs,
+                vice_county_output_path,
+                kv_sql=parquet_kv_metadata_sql(
+                    title=VICE_COUNTY_BRIDGE_TITLE,
+                    licence="GPL-3.0-only",
+                    attribution=VICE_COUNTY_BRIDGE_ATTRIBUTION,
+                    version=version,
+                ),
+            )
         if entities_output_path is not None:
-            _write_entities_lookup(con, enrichments, entities_output_path)
+            _write_entities_lookup(
+                con,
+                enrichments,
+                entities_output_path,
+                kv_sql=parquet_kv_metadata_sql(
+                    title=ENTITIES_TITLE,
+                    licence="CC-BY-4.0",
+                    attribution=ENTITIES_ATTRIBUTION,
+                    version=version,
+                ),
+            )
 
     def _parquet_rows(path: Path) -> int:
         row = con.execute(f"SELECT COUNT(*) FROM read_parquet('{path}')").fetchone()
@@ -453,6 +534,13 @@ def build_bridge_parquet(
         else 0,
         "domains": domain_telemetry,
     }
+
+
+def _create_bridge_indexes(gcon: sqlite3.Connection, table_name: str) -> None:
+    for col in BRIDGE_INDEX_COLUMNS:
+        gcon.execute(
+            f'CREATE INDEX IF NOT EXISTS "idx_{table_name}_{col}" ON "{table_name}" ("{col}")'
+        )
 
 
 def register_gpkg_attributes(
@@ -483,6 +571,8 @@ def register_gpkg_attributes(
                 [table_name],
             ).fetchone()
             if row and row[0] == "attributes":
+                _create_bridge_indexes(gcon, table_name)
+                gcon.commit()
                 return "terrio"
     except subprocess.CalledProcessError, FileNotFoundError:
         pass
@@ -530,6 +620,7 @@ def register_gpkg_attributes(
             """,
             (table_name, table_name, now_iso),
         )
+        _create_bridge_indexes(gcon, table_name)
         gcon.commit()
     return "sqlite3"
 

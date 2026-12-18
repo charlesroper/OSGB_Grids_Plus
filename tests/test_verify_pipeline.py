@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import sqlite3
 import tomllib
 from pathlib import Path
 
@@ -209,3 +211,39 @@ def test_check_bridge_parquet_and_domain_routing(con, tmp_path: Path):
             forbidden_domain_sql="domain = 'vice_county'",
             forbidden_label="leaked vice_county",
         )
+
+
+def test_check_parquet_kv_metadata_and_gpkg_bridge_indexes(con, tmp_path: Path):
+    pq_ok = tmp_path / "ok.parquet"
+    con.execute(f"""
+        COPY (SELECT 1 AS a) TO '{pq_ok}' (
+            FORMAT PARQUET,
+            KV_METADATA {{
+                'title': 'OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) Test',
+                'licence': 'GPL-3.0-only',
+                'attribution': 'BRC',
+                'version': '2026.12'
+            }}
+        )
+    """)
+    verify_pipeline.check_parquet_kv_metadata(con, pq_ok, expected_licence="GPL-3.0-only")
+
+    with pytest.raises(AssertionError, match="licence"):
+        verify_pipeline.check_parquet_kv_metadata(con, pq_ok, expected_licence="CC-BY-4.0")
+
+    pq_missing = tmp_path / "missing.parquet"
+    con.execute(f"COPY (SELECT 1 AS a) TO '{pq_missing}' (FORMAT PARQUET)")
+    with pytest.raises(AssertionError, match="missing Parquet metadata"):
+        verify_pipeline.check_parquet_kv_metadata(con, pq_missing)
+
+    gpkg_path = tmp_path / "bridge.gpkg"
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        gcon.execute(
+            "CREATE TABLE bng_admin_bridge (domain TEXT, resolution TEXT, bng_ref TEXT, entity_code TEXT)"
+        )
+        with pytest.raises(AssertionError, match="missing SQLite index"):
+            verify_pipeline.check_gpkg_bridge_indexes(gcon)
+
+        for col in ("domain", "resolution", "bng_ref", "entity_code"):
+            gcon.execute(f'CREATE INDEX "idx_bng_admin_bridge_{col}" ON bng_admin_bridge ("{col}")')
+        verify_pipeline.check_gpkg_bridge_indexes(gcon)

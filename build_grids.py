@@ -14,14 +14,24 @@ from pathlib import Path
 import duckdb
 import terrio
 
+from pipeline_common import (
+    ATTRIBUTION_PREFIX,
+    dataset_version,
+    parquet_kv_metadata_sql,
+    sha256_file,
+)
 from pipeline_common import open_duckdb as _open_duckdb
-from pipeline_common import sha256_file
 
 BOUNDARY_CACHE = Path("data/cache/gb_12nm_subdivided.parquet")
 RAW_META_PATH = Path("data/cache/boundary_sources.json")
 DIST_DIR = Path("dist")
 GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
 MANIFEST_PATH = Path("manifest.json")
+GRID_ATTRIBUTION = (
+    f"{ATTRIBUTION_PREFIX} Contains Ordnance Survey, Marine Management Organisation (MMO), "
+    "Welsh National Marine Plan, and Marine Scotland data © Crown copyright and database right "
+    "2026, licensed under OGL-UK-3.0."
+)
 
 LAYERS: list[tuple[str, int, str]] = [
     ("bng_grid_100km", 100_000, "bng_100km"),
@@ -171,6 +181,7 @@ def _run_build(con: duckdb.DuckDBPyConnection, *, full_extent: bool, t_total: fl
 
     outputs_meta: dict[str, dict] = {}
     bng_bounds = "ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000))"
+    version = dataset_version()
 
     for idx, (layer_name, size, macro_name) in enumerate(LAYERS):
         t_layer = time.perf_counter()
@@ -242,10 +253,18 @@ def _run_build(con: duckdb.DuckDBPyConnection, *, full_extent: bool, t_total: fl
                 ORDER BY ST_Hilbert(geometry, {bng_bounds})
             """
 
+        res_label = layer_name.removeprefix("bng_grid_")
+        kv_sql = parquet_kv_metadata_sql(
+            title=f"OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) {res_label} Grid Tiles",
+            licence="CC-BY-4.0",
+            attribution=GRID_ATTRIBUTION,
+            version=version,
+        )
+        # GEOPARQUET_VERSION 'BOTH' preserves GeoParquet 1.0 'geo' metadata and adds native Parquet GeometryType/geo_bbox stats.
         con.execute(f"""
             COPY ({select_sql})
             TO '{parquet_path}'
-            (FORMAT PARQUET, COMPRESSION ZSTD)
+            (FORMAT PARQUET, COMPRESSION ZSTD, GEOPARQUET_VERSION 'BOTH', {kv_sql})
         """)
 
         count_row = con.execute(f"SELECT COUNT(*) FROM read_parquet('{parquet_path}')").fetchone()

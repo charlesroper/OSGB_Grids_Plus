@@ -564,12 +564,36 @@ def test_build_bridge_splits_vice_county_and_writes_entities_lookup(con, tmp_pat
     """).fetchall()
     assert primary_rows == [("T1", "1km", "country", "E1", "England", 100.0)]
 
+    primary_kv = dict(
+        con.execute(
+            f"SELECT decode(key), decode(value) FROM parquet_kv_metadata('{primary_pq}')"
+        ).fetchall()
+    )
+    assert "British National Grid" in primary_kv["title"]
+    assert "EPSG:27700" in primary_kv["title"]
+    assert primary_kv["licence"] == "CC-BY-4.0"
+    assert "Ordnance Survey" in primary_kv["attribution"]
+    assert "OGL-UK-3.0" in primary_kv["attribution"]
+    assert primary_kv["version"]
+
     vice_rows = con.execute(f"""
         SELECT bng_ref, resolution, domain, entity_code, entity_name,
                ROUND(coverage_pct, 3)
         FROM read_parquet('{vice_pq}')
     """).fetchall()
     assert vice_rows == [("T1", "1km", "vice_county", "VC1", "VC 1", 100.0)]
+
+    vice_kv = dict(
+        con.execute(
+            f"SELECT decode(key), decode(value) FROM parquet_kv_metadata('{vice_pq}')"
+        ).fetchall()
+    )
+    assert "British National Grid" in vice_kv["title"]
+    assert "EPSG:27700" in vice_kv["title"]
+    assert vice_kv["licence"] == "GPL-3.0-only"
+    assert "Biological Records Centre" in vice_kv["attribution"]
+    assert "GPL-3.0-only" in vice_kv["attribution"]
+    assert vice_kv["version"]
 
     entity_cols = [
         r[0]
@@ -605,6 +629,17 @@ def test_build_bridge_splits_vice_county_and_writes_entities_lookup(con, tmp_pat
             "bng_admin_bridge_vice_county.parquet",
         ),
     ]
+
+    entities_kv = dict(
+        con.execute(
+            f"SELECT decode(key), decode(value) FROM parquet_kv_metadata('{entities_pq}')"
+        ).fetchall()
+    )
+    assert "British National Grid" in entities_kv["title"]
+    assert "EPSG:27700" in entities_kv["title"]
+    assert entities_kv["licence"] == "CC-BY-4.0"
+    assert "OGL-UK-3.0" in entities_kv["attribution"]
+    assert entities_kv["version"]
 
 
 def test_main_cli_splits_vice_county_and_keeps_gpkg_permissive(con, tmp_path: Path, monkeypatch):
@@ -804,6 +839,13 @@ def _assert_gpkg_bridge_registered(gpkg_path: Path) -> None:
             ("SO08", "10km", "country", "W92000004", "Wales", 45_000_000.0, 45.0),
             ("TQ38", "10km", "country", "E92000001", "England", 100_000_000.0, 100.0),
         ]
+        leading_cols = {
+            gcon.execute(f'PRAGMA index_info("{idx_name}")').fetchone()[2]
+            for (_, idx_name, *_rest) in gcon.execute(
+                'PRAGMA index_list("bng_admin_bridge")'
+            ).fetchall()
+        }
+        assert {"domain", "resolution", "bng_ref", "entity_code"} <= leading_cols
 
 
 def test_register_gpkg_attributes_terrio_and_idempotency(con, tmp_path: Path):
