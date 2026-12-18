@@ -15,8 +15,7 @@ If either file is missing, **proceed silently**. Don't flag its absence; don't s
 /
 ├── GLOSSARY.md
 ├── docs/adr/
-│   ├── 0001-decoupled-boundary-snapshots.md
-│   └── 0002-staged-sync-and-calver-releases.md
+│   └── *.md
 └── ...
 ```
 

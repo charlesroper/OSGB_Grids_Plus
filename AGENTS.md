@@ -43,7 +43,7 @@ Every issue requires gate 1. Non-behavioural refactors also require gate 2 verif
 3. `manifest.json` reflects the exact inputs, outputs, versions, and SHA-256 hashes.
 4. `docs/FIELD_NOTES.md` has a telemetry-backed entry appended for epics, milestones, or changes that meaningfully alter built outputs, schema, or performance (see the entry template at the top of `docs/FIELD_NOTES.md`).
 
-Check off each `- [ ]` acceptance criterion in the GitHub issue body when it passes. Run the close procedure in `docs/agents/issue-tracker.md` only when the user asks to close the issue or merge the branch.
+Check off each `- [ ]` acceptance criterion in the GitHub issue body when it passes. Run the close procedure in `docs/agents/issue-tracker.md` only when the user asks to close the issue or merge the branch. Pushing `main` with a `manifest.json` edit triggers `.github/workflows/release.yml` and publishes a live `Latest` **CalVer** release immediately.
 
 ## Agent skills
 

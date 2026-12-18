@@ -22,6 +22,7 @@ Operational gotchas, verified commands, and authoritative UK geospatial endpoint
   terrio convert dist/bng_admin_bridge.parquet dist/osgb_grids.gpkg --nln bng_admin_bridge --nlt NONE --overwrite
   ```
 - This sets `gpkg_contents.data_type = 'attributes'` and is idempotent on re-run.
+- In consumer DuckDB exports of non-spatial Parquet tables, `COPY (...) TO '...gpkg' (FORMAT GDAL, DRIVER 'GPKG')` writes `data_type = 'features'` (no geometry) named after the file stem unless `LAYER_NAME '<name>'` is passed.
 
 ## HTTP Transfers & Large GitHub Release Uploads
 

@@ -470,3 +470,63 @@ def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
         == 0
     )
     assert json.loads(rel_out.read_text())["tag"] == "2026.12.0"
+
+
+def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
+    tmp_path: Path, monkeypatch
+):
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    for layer in ci_sync.GRID_LAYER_ORDER:
+        (dist_dir / f"{layer}.parquet").write_bytes(b"g")
+    for extra in (
+        "bng_admin_bridge.parquet",
+        "bng_admin_bridge_vice_county.parquet",
+        "bng_entities.parquet",
+        "osgb_grids.gpkg",
+    ):
+        (dist_dir / extra).write_bytes(b"x")
+    manifest = _manifest()
+    manifest["outputs"]["bng_admin_bridge_vice_county"] = {"rows": 346955}
+    manifest["outputs"]["bng_entities"] = {"rows": 1057}
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest))
+    snapshots_path = tmp_path / "enrichment_snapshots.json"
+    snapshots_path.write_text("{}\n")
+
+    captured_cmds: list[list[str]] = []
+    uploaded_assets: list[str] = []
+
+    def fake_run(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+        captured_cmds.append(cmd)
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout="https://github.com/owner/repo/releases/tag/2026.12.2\n", stderr=""
+        )
+
+    monkeypatch.setattr(ci_sync.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        ci_sync,
+        "publish_release_assets",
+        lambda assets, **_kw: uploaded_assets.extend(p.name for p in assets),
+    )
+
+    url = ci_sync.publish_calver_release(
+        tag="2026.12.2",
+        repo="owner/repo",
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+    )
+    assert url == "https://github.com/owner/repo/releases/tag/2026.12.2"
+    assert {
+        "bng_admin_bridge.parquet",
+        "bng_admin_bridge_vice_county.parquet",
+        "bng_entities.parquet",
+        "osgb_grids.gpkg",
+        "manifest.json",
+        "enrichment_snapshots.json",
+    } <= set(uploaded_assets)
+    notes = captured_cmds[0][captured_cmds[0].index("--notes") + 1]
+    assert "| `bng_admin_bridge.parquet` | 320,000 |" in notes
+    assert "| `bng_admin_bridge_vice_county.parquet` | 346,955 |" in notes
+    assert "| `bng_entities.parquet` | 1,057 |" in notes

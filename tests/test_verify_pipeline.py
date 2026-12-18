@@ -149,3 +149,63 @@ def test_configured_domains_indexed_and_covered_by_verify_invariants():
     assert not missing_invariants, (
         f"Configured domains missing from verify_pipeline.DOMAIN_INVARIANTS: {missing_invariants}"
     )
+
+
+def test_check_bridge_parquet_and_domain_routing(con, tmp_path: Path):
+    assert verify_pipeline._domain_bridge_path("country") == verify_pipeline.BRIDGE_PARQUET
+    assert (
+        verify_pipeline._domain_bridge_path("vice_county")
+        == verify_pipeline.VICE_COUNTY_BRIDGE_PARQUET
+    )
+
+    clean_pq = tmp_path / "bridge_clean.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT
+                'TQ3080' AS bng_ref,
+                '1km' AS resolution,
+                'country' AS domain,
+                'E92000001' AS entity_code,
+                'England' AS entity_name,
+                500000.0 AS intersection_area_m2,
+                50.0 AS coverage_pct
+        ) TO '{clean_pq}' (FORMAT PARQUET)
+    """)
+    assert (
+        verify_pipeline._check_bridge_parquet(
+            con,
+            clean_pq,
+            forbidden_domain_sql="domain = 'vice_county'",
+            forbidden_label="leaked vice_county",
+        )
+        == 1
+    )
+
+    with pytest.raises(AssertionError, match="leaked country"):
+        verify_pipeline._check_bridge_parquet(
+            con,
+            clean_pq,
+            forbidden_domain_sql="domain <> 'vice_county'",
+            forbidden_label="leaked country",
+        )
+
+    sliver_pq = tmp_path / "bridge_sliver.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT
+                'TQ3080' AS bng_ref,
+                '1km' AS resolution,
+                'country' AS domain,
+                'E92000001' AS entity_code,
+                'England' AS entity_name,
+                0.5 AS intersection_area_m2,
+                0.00005 AS coverage_pct
+        ) TO '{sliver_pq}' (FORMAT PARQUET)
+    """)
+    with pytest.raises(AssertionError, match="sliver"):
+        verify_pipeline._check_bridge_parquet(
+            con,
+            sliver_pq,
+            forbidden_domain_sql="domain = 'vice_county'",
+            forbidden_label="leaked vice_county",
+        )
