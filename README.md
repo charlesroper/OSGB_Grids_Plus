@@ -14,14 +14,14 @@ Generating a national grid yourself usually leaves thousands of unwanted tiles o
 - **Canonical Grid References:** Every **Grid Tile** carries its official unspaced `bng_ref` from 100km down to 1km, including **Quadrants**, **Hectads**, **DINTY Tetrads** and **Monads**.
 - **Pre-computed Administrative Bridge:** Overlap areas and **Coverage Percentages** against seven Great Britain boundary **Domains** are already calculated, so you can filter tiles by county, national park or vice-county without running spatial overlays.
 - **Sliver-free geometry:** Both country flags and administrative overlaps exclude **Slivers** (point touches, shared edges or overlaps smaller than `1.0m²`).
-- **Cloud-native GeoParquet and GeoPackage:** Compact, Hilbert-sorted GeoParquet files (`3.9KB` to `9.9MB`) give fast downloads and direct remote SQL queries, alongside an all-in-one GeoPackage (`osgb_grids.gpkg`) for ArcGIS and older desktop GIS tools.
+- **Cloud-native GeoParquet and GeoPackage:** Compact, Hilbert-sorted GeoParquet files (`3.9KB` to `7.8MB`) give fast downloads and direct remote SQL queries, alongside an all-in-one GeoPackage (`osgb_grids.gpkg`) for ArcGIS and older desktop GIS tools.
 
 ## Download and preview the data
 
 Every release on the [Releases page](https://github.com/charlesroper/OSGB_Grids_Plus/releases) provides **GeoParquet** files (recommended for size and speed) and a single **GeoPackage** fallback.
 
-- **Recommended (GeoParquet):** Download individual resolutions (`bng_grid_100km.parquet` to `bng_grid_1km.parquet`, `3.9KB` to `5.0MB`) and optionally `bng_admin_bridge.parquet` (`9.9MB`) from the [Latest release](https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest).
-- **All-in-one fallback (GeoPackage):** Download `osgb_grids.gpkg` (`238MB`) if you want all seven grid layers and the `bng_admin_bridge` table in one file for ArcGIS, older GIS tools or QGIS builds without Arrow/Parquet support.
+- **Recommended (GeoParquet):** Download individual resolutions (`bng_grid_100km.parquet` to `bng_grid_1km.parquet`, `3.9KB` to `5.0MB`), optionally `bng_admin_bridge.parquet` (`7.8MB`, six `OGL-UK-3.0` **Domains**), `bng_admin_bridge_vice_county.parquet` (`2.0MB`, `GPL-3.0-only`, Parquet-only) and `bng_entities.parquet` (`13KB`, **Entity** lookup across all seven **Domains**) from the [Latest release](https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest).
+- **All-in-one fallback (GeoPackage):** Download `osgb_grids.gpkg` (`238MB`) if you want all seven grid layers and the permissive `bng_admin_bridge` table (no `vice_county` rows) in one file for ArcGIS, older GIS tools or QGIS builds without Arrow/Parquet support.
 - **Intact per-Domain Boundary Snapshots (GIS polygons):** Download intact, geometry-repaired `EPSG:27700` **Boundary Snapshot** Parquet files directly for GIS inspection from the [`boundaries-cache` release](https://github.com/charlesroper/OSGB_Grids_Plus/releases/tag/boundaries-cache): `<domain>.parquet` with `(entity_code, entity_name, geometry)` for all seven **Domains**, plus subdivided `<domain>_subdivided.parquet` caches and `gb_12nm_subdivided.parquet`. `enrichment_snapshots.json` records source references, licences, attribution, and SHA-256 hashes, with upstream download URLs in `boundary_sources.json`; each **Domain** retains its upstream licence (see [Licence and attribution](#licence-and-attribution)).
 
 ### Ways to explore right away
@@ -60,13 +60,16 @@ Every **Grid Tile** layer contains seven columns:
 - `england`, `wales`, `scotland` (`BOOLEAN`): `true` when the tile overlaps that country's **Great Britain 12NM Extent** by at least `1.0m²`.
 - `geometry` (`GEOMETRY('EPSG:27700')`): Tile geometry in **British National Grid (BNG)**.
 
-### Administrative Bridge (`bng_admin_bridge.parquet`)
+### Administrative Bridge and Entity lookup
 
-The **Administrative Bridge** (`bng_admin_bridge.parquet`, `1,811,561` rows, `9.9MB` in `2026.12.1`) is a non-spatial mapping table connecting each **Grid Tile** to every overlapping boundary **Entity** across seven **Domains**. Using a separate bridge avoids duplicating tile geometries when one tile straddles multiple boundaries.
+The **Administrative Bridge** ships in two separate non-spatial Parquet files so the default outputs stay free of strong-copyleft `GPL-3.0-only` data (see [ADR 0003](docs/adr/0003-vice-county-bridge-split.md)):
 
-**Offshore Tiles** lie inside the **Great Britain 12NM Extent** but seaward of the **Onshore Extent** (Mean Low Water). They carry `england`, `wales` or `scotland` flags on the grid layers while having zero rows in `bng_admin_bridge`, because **Domains** cover onshore boundaries only.
+- `bng_admin_bridge.parquet` (`1,464,606` rows, `7.8MB`): six `OGL-UK-3.0` **Domains**. Also bundled as the `bng_admin_bridge` attributes table in `osgb_grids.gpkg`.
+- `bng_admin_bridge_vice_county.parquet` (`346,955` rows, `2.0MB`): `GPL-3.0-only` Watsonian vice-counties (`vice_county`), Parquet-only.
 
-Bridge columns:
+Using separate bridge tables avoids duplicating tile geometries when one tile straddles multiple boundaries. **Offshore Tiles** lie inside the **Great Britain 12NM Extent** but seaward of the **Onshore Extent** (Mean Low Water). They carry `england`, `wales` or `scotland` flags on the grid layers while having zero rows in either bridge file, because **Domains** cover onshore boundaries only.
+
+Bridge columns (shared by both bridge Parquet files):
 
 - `bng_ref` (`VARCHAR`): **Grid Reference** matching a **Grid Tile** at `resolution`.
 - `resolution` (`VARCHAR`): Lowercase tile resolution (`'100km'`, `'50km'`, `'20km'`, `'10km'`, `'5km'`, `'2km'` or `'1km'`).
@@ -76,17 +79,19 @@ Bridge columns:
 - `intersection_area_m2` (`DOUBLE`): Overlap area between tile and boundary in square metres (`>= 1.0`).
 - `coverage_pct` (`DOUBLE`): **Coverage Percentage** (`intersection_area_m2 / tile_area_m2 * 100`), which can sum to under `100%` on coastal tiles.
 
-Included **Domains** (representative `2026.12.1` counts):
+For fast **Entity** discovery without downloading either bridge file, `bng_entities.parquet` (`1,057` rows, `13KB`) lists every distinct **Entity** across all seven **Domains** (including factual Watsonian vice-county numbers and names) with five columns: `domain`, `entity_code`, `entity_name`, `licence` (SPDX identifier) and `target_bridge_file` (`bng_admin_bridge.parquet` or `bng_admin_bridge_vice_county.parquet`).
 
-| `domain` | Description | Source | **Entities** | Bridge rows | Licence |
-| --- | --- | --- | --- | --- | --- |
-| `country` | Great Britain countries (**Onshore Extent**) | Ordnance Survey Boundary-Line | 3 | 320,845 | OGL-UK-3.0 |
-| `county_unitary` | **Upper-Tier Authorities** (counties, unitaries, metro districts, London boroughs) | Ordnance Survey Boundary-Line | 207 | 349,898 | OGL-UK-3.0 |
-| `itl1` | **ITL1 Regions** (`TLC`–`TLM`, excluding Northern Ireland) | Office for National Statistics (January 2021) | 11 | 322,016 | OGL-UK-3.0 |
-| `westminster_const` | Westminster parliamentary constituencies | Ordnance Survey Boundary-Line | 632 | 380,071 | OGL-UK-3.0 |
-| `national_park` | National parks across Great Britain | Office for National Statistics (December 2022) | 15 | 34,989 | OGL-UK-3.0 |
-| `national_landscape` | National Landscapes (England and Wales) and Scottish National Scenic Areas | Natural England, Natural Resources Wales and NatureScot | 78 | 56,787 | OGL-UK-3.0 |
-| `vice_county` | Watsonian vice-counties | Biological Records Centre (BRC) | 111 | 346,955 | GPL-3.0-only |
+Included **Domains** (representative build counts; exact figures are in `manifest.json`):
+
+| `domain` | Description | Source | **Entities** | Bridge rows | Bridge file | Licence |
+| --- | --- | --- | --- | --- | --- | --- |
+| `country` | Great Britain countries (**Onshore Extent**) | Ordnance Survey Boundary-Line | 3 | 320,845 | `bng_admin_bridge.parquet` | OGL-UK-3.0 |
+| `county_unitary` | **Upper-Tier Authorities** (counties, unitaries, metro districts, London boroughs) | Ordnance Survey Boundary-Line | 207 | 349,898 | `bng_admin_bridge.parquet` | OGL-UK-3.0 |
+| `itl1` | **ITL1 Regions** (`TLC`–`TLM`, excluding Northern Ireland) | Office for National Statistics (January 2021) | 11 | 322,016 | `bng_admin_bridge.parquet` | OGL-UK-3.0 |
+| `westminster_const` | Westminster parliamentary constituencies | Ordnance Survey Boundary-Line | 632 | 380,071 | `bng_admin_bridge.parquet` | OGL-UK-3.0 |
+| `national_park` | National parks across Great Britain | Office for National Statistics (December 2022) | 15 | 34,989 | `bng_admin_bridge.parquet` | OGL-UK-3.0 |
+| `national_landscape` | National Landscapes (England and Wales) and Scottish National Scenic Areas | Natural England, Natural Resources Wales and NatureScot | 78 | 56,787 | `bng_admin_bridge.parquet` | OGL-UK-3.0 |
+| `vice_county` | Watsonian vice-counties | Biological Records Centre (BRC) | 111 | 346,955 | `bng_admin_bridge_vice_county.parquet` | GPL-3.0-only |
 
 ## How to use it in your work
 
@@ -96,14 +101,14 @@ Modern QGIS (Windows and most Linux installers) opens both spatial `.parquet` la
 
 **Load GeoParquet directly (smallest download):**
 
-1. Download the grid resolution you need (for example `bng_grid_10km.parquet`, `66KB`) and `bng_admin_bridge.parquet` (`9.9MB`).
+1. Download the grid resolution you need (for example `bng_grid_10km.parquet`, `66KB`) and `bng_admin_bridge.parquet` (`7.8MB`), or `bng_admin_bridge_vice_county.parquet` (`2.0MB`) for Watsonian vice-counties.
 2. Drag both `.parquet` files into QGIS, or press `Ctrl+Shift+V` (`Cmd+Shift+V` on macOS) and open them via **Layer** -> **Add Layer** -> **Add Vector Layer**.
 
 To stream a remote file without downloading, open **Add Vector Layer** and select **Protocol: HTTP(S), cloud, etc.** (or use **File** with `/vsicurl/https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_10km.parquet`).
 
 **Filter tiles by boundary in QGIS without a slow one-to-many join:**
 
-Because `bng_admin_bridge` has 1.81m rows across seven resolutions and seven **Domains**, a standard one-to-one QGIS **Layer Join** can slow down the UI and hide overlapping areas: when a tile straddles two counties (or sits inside both a county and a national park), QGIS keeps only the first matching row and discards the rest. Instead, filter with a QGIS **Virtual Layer** (**Layer** -> **Create Layer** -> **New Virtual Layer**):
+Because `bng_admin_bridge` has 1.46m rows across seven resolutions and six **Domains**, a standard one-to-one QGIS **Layer Join** can slow down the UI and hide overlapping areas: when a tile straddles two counties (or sits inside both a county and a national park), QGIS keeps only the first matching row and discards the rest. Instead, filter with a QGIS **Virtual Layer** (**Layer** -> **Create Layer** -> **New Virtual Layer**):
 
 ```sql
 SELECT g.*, b.entity_code, b.entity_name, ROUND(b.coverage_pct, 1) AS coverage_pct
@@ -157,6 +162,12 @@ COPY (
 -- DuckDB's GDAL GeoPackage export preserves EPSG:27700 automatically; add SRS 'EPSG:27700' if needed.
 ```
 
+Because `bng_admin_bridge_vice_county.parquet` ships as Parquet-only, export it to GeoPackage with this one-line DuckDB command (requires `httpfs` and `spatial` loaded as above; swap the query for a join to a grid layer if you want polygons):
+
+```sql
+COPY (SELECT * FROM read_parquet('https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_admin_bridge_vice_county.parquet')) TO 'bng_admin_bridge_vice_county.gpkg' (FORMAT GDAL, DRIVER 'GPKG', LAYER_NAME 'bng_admin_bridge_vice_county');
+```
+
 ### Python (`duckdb`)
 
 Read remote or local GeoParquet files directly with `duckdb`:
@@ -201,7 +212,7 @@ OSGB Grids Plus uses a three-layer licensing model:
 - **Compiled and derived datasets** produced by the project are licensed under [CC-BY-4.0](LICENSES/CC-BY-4.0.txt).
 - **Upstream boundary data** retains its upstream licence: `OGL-UK-3.0` for Crown, ONS and devolved administration sources, and `GPL-3.0-only` for Watsonian vice-county boundaries. Full licence texts (`CC-BY-4.0`, `OGL-UK-3.0` and `GPL-3.0-only`) are in [`LICENSES/`](LICENSES/), and required attribution statements are in [`NOTICE`](NOTICE).
 
-> **Temporary licensing notice:** The current release still bundles `GPL-3.0-only` `vice_county` rows in the shared **Administrative Bridge** (`bng_admin_bridge.parquet`) and GeoPackage (`osgb_grids.gpkg`) pending the upcoming split into a separate `vice_county` asset. Until that split ships, downstream users redistributing those combined assets must comply with `GPL-3.0-only`.
+The `GPL-3.0-only` `vice_county` rows ship exclusively in the standalone Parquet asset `bng_admin_bridge_vice_county.parquet` (see [ADR 0003](docs/adr/0003-vice-county-bridge-split.md)). Both `bng_admin_bridge.parquet` and `osgb_grids.gpkg` contain only `OGL-UK-3.0` upstream boundary data alongside `CC-BY-4.0` derived attributes. Users who redistribute `bng_admin_bridge_vice_county.parquet` itself must comply with `GPL-3.0-only`.
 
 Third-party enrichment **Domains** carry their upstream licence and attribution per entry in [enrichments.toml](enrichments.toml) and `enrichment_snapshots.json`.
 
@@ -247,7 +258,7 @@ Install Python 3.14 and [`uv`](https://docs.astral.sh/uv/) before you build loca
    uv run fetch_enrichments.py
    ```
 
-5. Build `dist/bng_admin_bridge.parquet` and `dist/osgb_grids.gpkg`:
+5. Build `dist/bng_admin_bridge.parquet`, `dist/bng_admin_bridge_vice_county.parquet`, `dist/bng_entities.parquet` and `dist/osgb_grids.gpkg`:
 
    ```bash
    uv run build_bridge.py

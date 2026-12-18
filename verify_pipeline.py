@@ -25,6 +25,8 @@ SNAPSHOTS_INDEX_PATH = Path("enrichment_snapshots.json")
 BOUNDARY_CACHE = Path("data/cache/gb_12nm_subdivided.parquet")
 DIST_DIR = Path("dist")
 BRIDGE_PARQUET = DIST_DIR / "bng_admin_bridge.parquet"
+VICE_COUNTY_BRIDGE_PARQUET = DIST_DIR / "bng_admin_bridge_vice_county.parquet"
+ENTITIES_PARQUET = DIST_DIR / "bng_entities.parquet"
 GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
 MANIFEST_PATH = Path("manifest.json")
 
@@ -56,6 +58,14 @@ EXPECTED_BRIDGE_COLUMNS = [
     "entity_name",
     "intersection_area_m2",
     "coverage_pct",
+]
+
+EXPECTED_ENTITIES_COLUMNS = [
+    "domain",
+    "entity_code",
+    "entity_name",
+    "licence",
+    "target_bridge_file",
 ]
 
 RESOLUTION_AREAS: dict[str, float] = {
@@ -98,6 +108,35 @@ def _one(
     row = (con.execute(sql, params) if params is not None else con.execute(sql)).fetchone()
     assert row is not None, f"Query returned no rows: {sql}"
     return row
+
+
+def _bridge_quality_stats(con: duckdb.DuckDBPyConnection, parquet_path: Path) -> tuple[Any, ...]:
+    area_case = (
+        "CASE resolution "
+        + " ".join(f"WHEN '{res}' THEN {area}::DOUBLE" for res, area in RESOLUTION_AREAS.items())
+        + " END"
+    )
+    valid_res_sql = ", ".join(f"'{r}'" for r in RESOLUTION_AREAS)
+    return _one(
+        con,
+        f"""
+        SELECT
+            COUNT(*) AS total,
+            COUNT(DISTINCT (bng_ref, resolution, domain, entity_code)) AS distinct_keys,
+            COUNT(*) FILTER (
+                WHERE bng_ref IS NULL OR resolution IS NULL OR domain IS NULL
+                   OR entity_code IS NULL OR entity_name IS NULL
+                   OR intersection_area_m2 IS NULL OR coverage_pct IS NULL
+            ) AS bad_nulls,
+            COUNT(*) FILTER (WHERE resolution NOT IN ({valid_res_sql})) AS bad_res,
+            COUNT(*) FILTER (WHERE intersection_area_m2 < 1.0) AS slivers,
+            COUNT(*) FILTER (
+                WHERE coverage_pct <= 0 OR coverage_pct > 100.0001
+                   OR ABS(coverage_pct - (intersection_area_m2 / ({area_case}) * 100.0)) > 1e-6
+            ) AS bad_cov
+        FROM read_parquet('{parquet_path}')
+    """,
+    )
 
 
 def _assert_sha256(path: Path, expected_sha256: str, label: str) -> None:
@@ -373,32 +412,7 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
         f"{BRIDGE_PARQUET}: schema {bridge_cols} != {EXPECTED_BRIDGE_COLUMNS}"
     )
 
-    area_case = (
-        "CASE resolution "
-        + " ".join(f"WHEN '{res}' THEN {area}::DOUBLE" for res, area in RESOLUTION_AREAS.items())
-        + " END"
-    )
-    valid_res_sql = ", ".join(f"'{r}'" for r in RESOLUTION_AREAS)
-    b_stats = _one(
-        con,
-        f"""
-        SELECT
-            COUNT(*) AS total,
-            COUNT(DISTINCT (bng_ref, resolution, domain, entity_code)) AS distinct_keys,
-            COUNT(*) FILTER (
-                WHERE bng_ref IS NULL OR resolution IS NULL OR domain IS NULL
-                   OR entity_code IS NULL OR entity_name IS NULL
-                   OR intersection_area_m2 IS NULL OR coverage_pct IS NULL
-            ) AS bad_nulls,
-            COUNT(*) FILTER (WHERE resolution NOT IN ({valid_res_sql})) AS bad_res,
-            COUNT(*) FILTER (WHERE intersection_area_m2 < 1.0) AS slivers,
-            COUNT(*) FILTER (
-                WHERE coverage_pct <= 0 OR coverage_pct > 100.0001
-                   OR ABS(coverage_pct - (intersection_area_m2 / ({area_case}) * 100.0)) > 1e-6
-            ) AS bad_cov
-        FROM read_parquet('{BRIDGE_PARQUET}')
-    """,
-    )
+    b_stats = _bridge_quality_stats(con, BRIDGE_PARQUET)
     b_total, b_distinct, b_nulls, b_bad_res, b_slivers, b_bad_cov = b_stats
     assert b_total > 0, f"{BRIDGE_PARQUET}: empty bridge table"
     assert b_total == b_distinct, (
@@ -409,6 +423,47 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     assert b_bad_res == 0, f"{BRIDGE_PARQUET}: {b_bad_res} invalid resolution strings"
     assert b_slivers == 0, f"{BRIDGE_PARQUET}: {b_slivers} sliver rows (< 1.0 m^2)"
     assert b_bad_cov == 0, f"{BRIDGE_PARQUET}: {b_bad_cov} invalid coverage_pct values"
+    vice_leaks = _one(
+        con,
+        f"SELECT COUNT(*) FROM read_parquet('{BRIDGE_PARQUET}') WHERE domain = 'vice_county'",
+    )[0]
+    assert vice_leaks == 0, (
+        f"{BRIDGE_PARQUET}: {vice_leaks} vice_county rows leaked into permissive bridge"
+    )
+
+    assert VICE_COUNTY_BRIDGE_PARQUET.exists(), f"Missing {VICE_COUNTY_BRIDGE_PARQUET}"
+    vice_cols = [
+        r[0]
+        for r in con.execute(
+            f"DESCRIBE SELECT * FROM read_parquet('{VICE_COUNTY_BRIDGE_PARQUET}')"
+        ).fetchall()
+    ]
+    assert vice_cols == EXPECTED_BRIDGE_COLUMNS, (
+        f"{VICE_COUNTY_BRIDGE_PARQUET}: schema {vice_cols} != {EXPECTED_BRIDGE_COLUMNS}"
+    )
+    vc_stats = _bridge_quality_stats(con, VICE_COUNTY_BRIDGE_PARQUET)
+    vc_total, vc_distinct, vc_nulls, vc_bad_res, vc_slivers, vc_bad_cov = vc_stats
+    assert vc_total > 0, f"{VICE_COUNTY_BRIDGE_PARQUET}: empty bridge table"
+    assert vc_total == vc_distinct, (
+        f"{VICE_COUNTY_BRIDGE_PARQUET}: duplicate (bng_ref, resolution, domain, entity_code) keys "
+        f"({vc_total} != {vc_distinct})"
+    )
+    assert vc_nulls == 0, f"{VICE_COUNTY_BRIDGE_PARQUET}: {vc_nulls} unexpected NULLs"
+    assert vc_bad_res == 0, f"{VICE_COUNTY_BRIDGE_PARQUET}: {vc_bad_res} invalid resolution strings"
+    assert vc_slivers == 0, f"{VICE_COUNTY_BRIDGE_PARQUET}: {vc_slivers} sliver rows (< 1.0 m^2)"
+    assert vc_bad_cov == 0, (
+        f"{VICE_COUNTY_BRIDGE_PARQUET}: {vc_bad_cov} invalid coverage_pct values"
+    )
+    vc_other_domains = _one(
+        con,
+        f"""
+        SELECT COUNT(*) FROM read_parquet('{VICE_COUNTY_BRIDGE_PARQUET}')
+        WHERE domain <> 'vice_county'
+        """,
+    )[0]
+    assert vc_other_domains == 0, (
+        f"{VICE_COUNTY_BRIDGE_PARQUET}: {vc_other_domains} non-vice_county rows"
+    )
 
     # Referential integrity: every (bng_ref, resolution) exists in its core grid layer
     for res_label in RESOLUTION_AREAS:
@@ -442,47 +497,116 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
 
     # Domain coverage & spot-check invariants
     for domain_name in configured_domains:
+        domain_bridge = (
+            VICE_COUNTY_BRIDGE_PARQUET if domain_name == "vice_county" else BRIDGE_PARQUET
+        )
         res_cnt = _one(
             con,
             f"""
-            SELECT COUNT(DISTINCT resolution) FROM read_parquet('{BRIDGE_PARQUET}')
+            SELECT COUNT(DISTINCT resolution) FROM read_parquet('{domain_bridge}')
             WHERE domain = ?
             """,
             [domain_name],
         )[0]
         assert res_cnt == len(RESOLUTION_AREAS), (
-            f"{BRIDGE_PARQUET}: domain={domain_name} present in {res_cnt}/{len(RESOLUTION_AREAS)} resolutions"
+            f"{domain_bridge}: domain={domain_name} present in {res_cnt}/{len(RESOLUTION_AREAS)} resolutions"
         )
 
     for domain_name, expected_count, excluded_sql, spot_checks in DOMAIN_INVARIANTS:
+        domain_bridge = (
+            VICE_COUNTY_BRIDGE_PARQUET if domain_name == "vice_county" else BRIDGE_PARQUET
+        )
         stats = _one(
             con,
             f"""
             SELECT
                 COUNT(DISTINCT entity_code),
                 COUNT(*) FILTER (WHERE {excluded_sql})
-            FROM read_parquet('{BRIDGE_PARQUET}')
+            FROM read_parquet('{domain_bridge}')
             WHERE domain = ?
             """,
             [domain_name],
         )
         assert stats == (expected_count, 0), (
-            f"{BRIDGE_PARQUET}: {domain_name} stats {stats} != ({expected_count}, 0)"
+            f"{domain_bridge}: {domain_name} stats {stats} != ({expected_count}, 0)"
         )
         for ref_10km, expected_code in spot_checks:
             tile_codes = {
                 r[0]
                 for r in con.execute(
                     f"""
-                    SELECT entity_code FROM read_parquet('{BRIDGE_PARQUET}')
+                    SELECT entity_code FROM read_parquet('{domain_bridge}')
                     WHERE domain = ? AND resolution = '10km' AND bng_ref = ?
                     """,
                     [domain_name, ref_10km],
                 ).fetchall()
             }
             assert expected_code in tile_codes, (
-                f"{BRIDGE_PARQUET}: {ref_10km} 10km missing {expected_code} for {domain_name} ({tile_codes})"
+                f"{domain_bridge}: {ref_10km} 10km missing {expected_code} for {domain_name} ({tile_codes})"
             )
+
+    assert ENTITIES_PARQUET.exists(), f"Missing {ENTITIES_PARQUET}"
+    entity_cols = [
+        r[0]
+        for r in con.execute(
+            f"DESCRIBE SELECT * FROM read_parquet('{ENTITIES_PARQUET}')"
+        ).fetchall()
+    ]
+    assert entity_cols == EXPECTED_ENTITIES_COLUMNS, (
+        f"{ENTITIES_PARQUET}: schema {entity_cols} != {EXPECTED_ENTITIES_COLUMNS}"
+    )
+    e_stats = _one(
+        con,
+        f"""
+        SELECT
+            COUNT(*),
+            COUNT(DISTINCT (domain, entity_code, entity_name)),
+            COUNT(*) FILTER (
+                WHERE domain IS NULL OR entity_code IS NULL OR entity_name IS NULL
+                   OR licence IS NULL OR target_bridge_file IS NULL
+            ),
+            COUNT(DISTINCT domain),
+            COUNT(*) FILTER (
+                WHERE domain = 'vice_county'
+                  AND (licence <> 'GPL-3.0-only'
+                       OR target_bridge_file <> 'bng_admin_bridge_vice_county.parquet')
+            ),
+            COUNT(*) FILTER (
+                WHERE domain <> 'vice_county'
+                  AND target_bridge_file <> 'bng_admin_bridge.parquet'
+            )
+        FROM read_parquet('{ENTITIES_PARQUET}')
+    """,
+    )
+    e_total, e_distinct, e_nulls, e_domains, e_bad_vice, e_bad_bridge = e_stats
+    snapshots = json.loads(SNAPSHOTS_INDEX_PATH.read_text())
+    expected_entities = sum(
+        int(snapshots["domains"][domain_name]["entity_count"]) for domain_name in configured_domains
+    )
+    assert e_total == expected_entities, (
+        f"{ENTITIES_PARQUET}: {e_total} rows != snapshot entity total {expected_entities}"
+    )
+    assert e_total == e_distinct, (
+        f"{ENTITIES_PARQUET}: duplicate (domain, entity_code, entity_name) rows "
+        f"({e_total} != {e_distinct})"
+    )
+    assert e_nulls == 0, f"{ENTITIES_PARQUET}: {e_nulls} unexpected NULLs"
+    assert e_domains == len(configured_domains), (
+        f"{ENTITIES_PARQUET}: {e_domains} domains != {len(configured_domains)} configured"
+    )
+    assert e_bad_vice == 0, f"{ENTITIES_PARQUET}: {e_bad_vice} bad vice_county hints"
+    assert e_bad_bridge == 0, f"{ENTITIES_PARQUET}: {e_bad_bridge} bad target_bridge_file hints"
+    for domain_name in configured_domains:
+        expected_count = int(snapshots["domains"][domain_name]["entity_count"])
+        actual_count = _one(
+            con,
+            f"SELECT COUNT(*) FROM read_parquet('{ENTITIES_PARQUET}') WHERE domain = ?",
+            [domain_name],
+        )[0]
+        assert actual_count == expected_count, (
+            f"{ENTITIES_PARQUET}: domain={domain_name} has {actual_count} entities, "
+            f"expected {expected_count}"
+        )
 
     with contextlib.closing(sqlite3.connect(GPKG_PATH)) as gcon:
         row = gcon.execute(
@@ -495,9 +619,22 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
         assert g_bridge_count == b_total, (
             f"bng_admin_bridge: GPKG rows ({g_bridge_count}) != Parquet rows ({b_total})"
         )
+        g_vice_count = gcon.execute(
+            "SELECT COUNT(*) FROM \"bng_admin_bridge\" WHERE domain = 'vice_county'"
+        ).fetchone()[0]
+        assert g_vice_count == 0, (
+            f"{GPKG_PATH}: bng_admin_bridge has {g_vice_count} leaked vice_county rows"
+        )
+        assert not gcon.execute(
+            "SELECT 1 FROM gpkg_contents WHERE table_name = 'bng_admin_bridge_vice_county'"
+        ).fetchone(), f"{GPKG_PATH}: vice_county bridge must be Parquet-only"
     print(
         f"  [PASS] {BRIDGE_PARQUET}: {b_total:,} rows | schema/sliver/coverage/FK OK | "
         f"{offshore_1km:,} offshore 1km tiles | GPKG attributes parity OK"
+    )
+    print(
+        f"  [PASS] {VICE_COUNTY_BRIDGE_PARQUET}: {vc_total:,} rows | standalone GPL bridge OK | "
+        f"{ENTITIES_PARQUET}: {e_total:,} entities with licence/bridge hints"
     )
     check_manifest_hashes()
     print("  [PASS] manifest.json: all output SHA-256 hashes verified")

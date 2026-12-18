@@ -646,6 +646,8 @@ def publish_calver_release(
     assets = [
         *(dist_dir / f"{layer}.parquet" for layer in GRID_LAYER_ORDER),
         dist_dir / "bng_admin_bridge.parquet",
+        dist_dir / "bng_admin_bridge_vice_county.parquet",
+        dist_dir / "bng_entities.parquet",
         dist_dir / "osgb_grids.gpkg",
         manifest_path,
         snapshots_path,
@@ -671,6 +673,13 @@ def publish_calver_release(
         )
     notes_lines.append(
         f"| `bng_admin_bridge.parquet` | {_fmt_int(outputs.get('bng_admin_bridge', {}).get('rows'))} |"
+    )
+    notes_lines.append(
+        f"| `bng_admin_bridge_vice_county.parquet` | "
+        f"{_fmt_int(outputs.get('bng_admin_bridge_vice_county', {}).get('rows'))} |"
+    )
+    notes_lines.append(
+        f"| `bng_entities.parquet` | {_fmt_int(outputs.get('bng_entities', {}).get('rows'))} |"
     )
     notes_lines.extend(["", term_key_markdown(repo)])
     notes = "\n".join(notes_lines) + "\n"

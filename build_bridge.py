@@ -1,5 +1,5 @@
 #!/usr/bin/env -S uv run
-"""Build the Star Schema administrative bridge (`dist/bng_admin_bridge.parquet` and GPKG attributes table)."""
+"""Build the Star Schema administrative bridges, `bng_entities` lookup, and GPKG attributes table."""
 
 from __future__ import annotations
 
@@ -28,7 +28,12 @@ from pipeline_common import DEFAULT_REPO, RELEASE_TAG, open_duckdb, sha256_file
 
 DIST_DIR = Path("dist")
 BRIDGE_CACHE_DIR = Path("data/cache/bridge")
-BRIDGE_PARQUET = DIST_DIR / "bng_admin_bridge.parquet"
+BRIDGE_ASSET_NAME = "bng_admin_bridge.parquet"
+VICE_COUNTY_BRIDGE_ASSET_NAME = "bng_admin_bridge_vice_county.parquet"
+VICE_COUNTY_DOMAIN = "vice_county"
+BRIDGE_PARQUET = DIST_DIR / BRIDGE_ASSET_NAME
+VICE_COUNTY_BRIDGE_PARQUET = DIST_DIR / VICE_COUNTY_BRIDGE_ASSET_NAME
+ENTITIES_PARQUET = DIST_DIR / "bng_entities.parquet"
 GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
 MANIFEST_PATH = Path("manifest.json")
 DEFAULT_RELEASE_BASE_URL = f"https://github.com/{DEFAULT_REPO}/releases/download/{RELEASE_TAG}"
@@ -159,6 +164,87 @@ def _copy_parquet_atomic(
         raise
 
 
+def _write_bridge_subset(
+    con: duckdb.DuckDBPyConnection, domain_pqs: list[Path], output_path: Path
+) -> None:
+    if domain_pqs:
+        sources_sql = ", ".join(f"'{p}'" for p in domain_pqs)
+        select_sql = f"""
+            SELECT
+                bng_ref,
+                resolution,
+                domain,
+                entity_code,
+                entity_name,
+                intersection_area_m2,
+                coverage_pct
+            FROM read_parquet([{sources_sql}])
+            ORDER BY domain, resolution, bng_ref, entity_code
+        """
+    else:
+        select_sql = """
+            SELECT
+                CAST(NULL AS VARCHAR) AS bng_ref,
+                CAST(NULL AS VARCHAR) AS resolution,
+                CAST(NULL AS VARCHAR) AS domain,
+                CAST(NULL AS VARCHAR) AS entity_code,
+                CAST(NULL AS VARCHAR) AS entity_name,
+                CAST(NULL AS DOUBLE) AS intersection_area_m2,
+                CAST(NULL AS DOUBLE) AS coverage_pct
+            WHERE FALSE
+        """
+    _copy_parquet_atomic(con, select_sql, output_path)
+
+
+def _spdx_licence(licence: str) -> str:
+    return {"OGL v3.0": "OGL-UK-3.0", "GPL-3.0": "GPL-3.0-only"}.get(licence, licence)
+
+
+def _target_bridge_file(domain: str) -> str:
+    return VICE_COUNTY_BRIDGE_ASSET_NAME if domain == VICE_COUNTY_DOMAIN else BRIDGE_ASSET_NAME
+
+
+def _write_entities_lookup(
+    con: duckdb.DuckDBPyConnection, enrichments: list[Enrichment], output_path: Path
+) -> None:
+    con.execute("""
+        CREATE OR REPLACE TEMP TABLE entities_lookup_source (
+            domain VARCHAR,
+            entity_code VARCHAR,
+            entity_name VARCHAR,
+            licence VARCHAR,
+            target_bridge_file VARCHAR
+        )
+    """)
+    for enrichment in enrichments:
+        con.execute(
+            f"""
+            INSERT INTO entities_lookup_source
+            SELECT DISTINCT
+                CAST(? AS VARCHAR) AS domain,
+                CAST(entity_code AS VARCHAR) AS entity_code,
+                CAST(entity_name AS VARCHAR) AS entity_name,
+                CAST(? AS VARCHAR) AS licence,
+                CAST(? AS VARCHAR) AS target_bridge_file
+            FROM read_parquet('{enrichment.cache_parquet}')
+            """,
+            [
+                enrichment.domain,
+                _spdx_licence(enrichment.licence),
+                _target_bridge_file(enrichment.domain),
+            ],
+        )
+    _copy_parquet_atomic(
+        con,
+        """
+        SELECT domain, entity_code, entity_name, licence, target_bridge_file
+        FROM entities_lookup_source
+        ORDER BY domain, entity_code, entity_name
+        """,
+        output_path,
+    )
+
+
 def validate_domain_bridge_invariants(
     con: duckdb.DuckDBPyConnection, domain: str, source_sql: str
 ) -> int:
@@ -269,6 +355,8 @@ def build_bridge_parquet(
     *,
     grids_dir: Path,
     output_path: Path,
+    vice_county_output_path: Path | None = None,
+    entities_output_path: Path | None = None,
     resolutions: list[tuple[str, int]] = RESOLUTIONS,
     bridge_cache_dir: Path | None = None,
     domains: list[str] | set[str] | None = None,
@@ -301,7 +389,8 @@ def build_bridge_parquet(
 
     max_grid_mtime = max(p.stat().st_mtime for _, _, p in grid_paths)
     domain_telemetry: dict[str, dict] = {}
-    domain_pqs: list[Path] = []
+    primary_pqs: list[Path] = []
+    vice_county_pqs: list[Path] = []
 
     with tempfile.TemporaryDirectory() as tmpdir:
         cache_dir = bridge_cache_dir if bridge_cache_dir is not None else Path(tmpdir)
@@ -332,35 +421,37 @@ def build_bridge_parquet(
                     con, enrichment, grid_paths, domain_bridge_pq
                 )
 
-            domain_pqs.append(domain_bridge_pq)
+            if enrichment.domain == VICE_COUNTY_DOMAIN:
+                vice_county_pqs.append(domain_bridge_pq)
+            else:
+                primary_pqs.append(domain_bridge_pq)
             domain_telemetry[enrichment.domain] = {
                 **cache_meta,
                 "bridge_rows": domain_rows,
                 "join_seconds": round(join_elapsed, 3),
             }
 
-        sources_sql = ", ".join(f"'{p}'" for p in domain_pqs)
-        _copy_parquet_atomic(
-            con,
-            f"""
-            SELECT
-                bng_ref,
-                resolution,
-                domain,
-                entity_code,
-                entity_name,
-                intersection_area_m2,
-                coverage_pct
-            FROM read_parquet([{sources_sql}])
-            ORDER BY domain, resolution, bng_ref, entity_code
-            """,
-            output_path,
-        )
+        _write_bridge_subset(con, primary_pqs, output_path)
+        if vice_county_output_path is not None:
+            _write_bridge_subset(con, vice_county_pqs, vice_county_output_path)
+        if entities_output_path is not None:
+            _write_entities_lookup(con, enrichments, entities_output_path)
 
-    total_row = con.execute(f"SELECT COUNT(*) FROM read_parquet('{output_path}')").fetchone()
-    assert total_row is not None
-    total_rows = total_row[0]
-    return {"total_rows": total_rows, "domains": domain_telemetry}
+    def _parquet_rows(path: Path) -> int:
+        row = con.execute(f"SELECT COUNT(*) FROM read_parquet('{path}')").fetchone()
+        assert row is not None
+        return int(row[0])
+
+    return {
+        "total_rows": _parquet_rows(output_path),
+        "vice_county_rows": _parquet_rows(vice_county_output_path)
+        if vice_county_output_path is not None
+        else 0,
+        "entities_rows": _parquet_rows(entities_output_path)
+        if entities_output_path is not None
+        else 0,
+        "domains": domain_telemetry,
+    }
 
 
 def register_gpkg_attributes(
@@ -470,6 +561,20 @@ def update_manifest(
         "gpkg_registration_method": gpkg_method,
         "gpkg_registration_seconds": round(gpkg_seconds, 3),
     }
+    if VICE_COUNTY_BRIDGE_PARQUET.exists():
+        manifest["outputs"]["bng_admin_bridge_vice_county"] = {
+            "path": str(VICE_COUNTY_BRIDGE_PARQUET),
+            "rows": telemetry["vice_county_rows"],
+            "size_bytes": VICE_COUNTY_BRIDGE_PARQUET.stat().st_size,
+            "sha256": sha256_file(VICE_COUNTY_BRIDGE_PARQUET),
+        }
+    if ENTITIES_PARQUET.exists():
+        manifest["outputs"]["bng_entities"] = {
+            "path": str(ENTITIES_PARQUET),
+            "rows": telemetry["entities_rows"],
+            "size_bytes": ENTITIES_PARQUET.stat().st_size,
+            "sha256": sha256_file(ENTITIES_PARQUET),
+        }
     if GPKG_PATH.exists():
         manifest["outputs"]["osgb_grids_gpkg"] = {
             "path": str(GPKG_PATH),
@@ -520,6 +625,8 @@ def main() -> None:
             enrichments,
             grids_dir=DIST_DIR,
             output_path=BRIDGE_PARQUET,
+            vice_county_output_path=VICE_COUNTY_BRIDGE_PARQUET,
+            entities_output_path=ENTITIES_PARQUET,
             bridge_cache_dir=BRIDGE_CACHE_DIR,
             domains=args.domains,
             snapshot_index=snapshot_index,
@@ -539,8 +646,13 @@ def main() -> None:
     method = register_gpkg_attributes(BRIDGE_PARQUET, GPKG_PATH)
     gpkg_elapsed = time.perf_counter() - t_gpkg
     size_mb = BRIDGE_PARQUET.stat().st_size / (1024 * 1024)
+    vice_size_mb = VICE_COUNTY_BRIDGE_PARQUET.stat().st_size / (1024 * 1024)
+    entities_size_mb = ENTITIES_PARQUET.stat().st_size / (1024 * 1024)
     print(
         f"Wrote {BRIDGE_PARQUET} ({telemetry['total_rows']:,} rows, {size_mb:.2f} MB) | "
+        f"{VICE_COUNTY_BRIDGE_PARQUET} ({telemetry['vice_county_rows']:,} rows, "
+        f"{vice_size_mb:.2f} MB) | {ENTITIES_PARQUET} ({telemetry['entities_rows']:,} rows, "
+        f"{entities_size_mb:.2f} MB) | "
         f"registered in {GPKG_PATH} via {method} ({gpkg_elapsed:.2f}s) | "
         f"total={time.perf_counter() - t_total:.2f}s"
     )

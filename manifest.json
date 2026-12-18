@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "built_at": "2026-12-16T01:36:13.749815+00:00",
+  "built_at": "2026-12-18T00:19:27.725716+00:00",
   "versions": {
     "duckdb": "2.0.1",
     "terrio": "0.14.0"
@@ -138,15 +138,27 @@
     "osgb_grids_gpkg": {
       "path": "dist/osgb_grids.gpkg",
       "size_bytes": 238489600,
-      "sha256": "e1e6a31220b6968bd23cf21376ef58ab3f7be3ffda21fdffe988d8cb6d724ec8"
+      "sha256": "1e16f0023fe02f7cdd800d4f4397e2c7311ea6d5eb5b21ae5683509eb531d21f"
     },
     "bng_admin_bridge": {
       "path": "dist/bng_admin_bridge.parquet",
-      "rows": 1811561,
-      "size_bytes": 9923301,
-      "sha256": "b48eff91087255dbd7372a8dd2a5a2b3737e43ff52496376490a15e457fa2d41",
+      "rows": 1464606,
+      "size_bytes": 7765543,
+      "sha256": "2cff178db787674774f47b33d249f529574e20b5be252b95e6878d321f5f0e3c",
       "gpkg_registration_method": "terrio",
-      "gpkg_registration_seconds": 23.812
+      "gpkg_registration_seconds": 28.878
+    },
+    "bng_admin_bridge_vice_county": {
+      "path": "dist/bng_admin_bridge_vice_county.parquet",
+      "rows": 346955,
+      "size_bytes": 1987865,
+      "sha256": "9404828ac0b09090d4d78b3adcb0cd718229afdb79782ba0cf7dad7281b7a90c"
+    },
+    "bng_entities": {
+      "path": "dist/bng_entities.parquet",
+      "rows": 1057,
+      "size_bytes": 12502,
+      "sha256": "bf19957117107aef85877f36291eef860ca4ecd848632f021c2f2e1beac8edf9"
     }
   },
   "enrichments": {
@@ -228,7 +240,7 @@
         "hydrated": false,
         "hydrate_seconds": 0.0,
         "bridge_rows": 346955,
-        "join_seconds": 36.61
+        "join_seconds": 0.0
       }
     },
     "snapshot_index": "enrichment_snapshots.json",

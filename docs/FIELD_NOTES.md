@@ -429,3 +429,39 @@ Measured live on GitHub Actions (`ubuntu-latest`, 16 GiB RAM) across runs [`4993
 1. **Isolated PEP 723 Script Environments vs `.venv`:** Running `uv run check_upstream.py` in CI ignores `pyproject.toml` because `# /// script` is present, failing with `ModuleNotFoundError: No module named 'duckdb'` when importing `fetch_boundaries`. Invoking `uv run python check_upstream.py` and `uv run python ci_sync.py` inside workflows uses the already-synced `.venv` cleanly.
 2. **Multi-Line `$GITHUB_OUTPUT` Capture:** Capturing stdout from `publish-release` directly (`RELEASE_URL=$(...)`) included `Uploading ...` progress lines and broke `$GITHUB_OUTPUT`; reading `url` from `--json-out /tmp/release.json` keeps progress logs visible and outputs clean.
 3. **Transient GitHub CDN `HTTP 504` on Release Downloads:** `curl -fsSL` without retries failed once on a 70 MB `boundaries-cache` download; adding `--retry 3 --retry-delay 5` resolved it cleanly.
+
+---
+
+## Issue #19 — Isolated `vice_county` Bridge Asset & `bng_entities` Lookup
+
+### 1. The Engineering Problem & Why It Matters
+
+Bundling `346,955` `GPL-3.0-only` Watsonian vice-county (`vice_county`) rows into `bng_admin_bridge.parquet` and `osgb_grids.gpkg` forced permissive downstream users to comply with strong copyleft terms even when they never queried vice-counties. Consuming agents also had to scan the full bridge table to list valid **Entities** across the seven **Domains**.
+
+### 2. Concept Primer
+
+- **Mere Aggregation vs Combined Work:** Publishing `bng_admin_bridge_vice_county.parquet` as a standalone release file keeps `bng_admin_bridge.parquet` and `osgb_grids.gpkg` strictly `OGL-UK-3.0` / `CC-BY-4.0` (see [ADR 0003](adr/0003-vice-county-bridge-split.md)).
+- **SPDX Routing Hints (`bng_entities.parquet`):** Recording `licence` and `target_bridge_file` per distinct `(domain, entity_code, entity_name)` lets consumers discover **Entities** from a `13KB` Parquet scan and route queries to the right bridge file before loading multi-megabyte tables.
+
+### 3. Implementation & Tradeoffs
+
+- `build_bridge.py` partitions per-**Domain** bridge Parquet caches into `bng_admin_bridge.parquet` (six `OGL-UK-3.0` **Domains**) and `bng_admin_bridge_vice_county.parquet` (`vice_county` only), registering only `bng_admin_bridge.parquet` into `osgb_grids.gpkg` via `terrio`.
+- `_write_entities_lookup()` emits `bng_entities.parquet` directly from the subdivided snapshot caches with SPDX normalisation (`OGL v3.0` -> `OGL-UK-3.0`, `GPL-3.0` -> `GPL-3.0-only`).
+- `ci_sync.py` publishes both new Parquet files and lists their row counts in release notes; `verify_pipeline.py` enforces zero `vice_county` leakage in `bng_admin_bridge.parquet` and `osgb_grids.gpkg`, Parquet-only placement of `bng_admin_bridge_vice_county`, and exact entity-count parity against `enrichment_snapshots.json`.
+- GeoPackage users wanting `vice_county` use a one-line DuckDB `COPY ... (FORMAT GDAL, DRIVER 'GPKG', LAYER_NAME 'bng_admin_bridge_vice_county')` recipe rather than shipping a duplicate GeoPackage asset.
+
+### 4. Empirical Telemetry
+
+Measured locally from `manifest.json` and `uv run verify_pipeline.py` (DuckDB `2.0.1`, Terrio `0.14.0`):
+
+| Output | Rows | Size (bytes) | Notes |
+| --- | ---: | ---: | --- |
+| `dist/bng_admin_bridge.parquet` | `1,464,606` | `7,765,543` (`7.8MB`) | 0 `vice_county` rows; 144,918 offshore 1km tiles |
+| `dist/bng_admin_bridge_vice_county.parquet` | `346,955` | `1,987,865` (`2.0MB`) | 0 non-`vice_county` rows; Parquet-only |
+| `dist/bng_entities.parquet` | `1,057` | `12,502` (`13KB`) | All 7 **Domains** with SPDX licence and bridge hint |
+| `dist/osgb_grids.gpkg` | — | `238,489,600` (`238MB`) | `terrio` registration `28.878 s`; 0 `vice_county` rows |
+
+### 5. Gotchas & Edge Cases
+
+1. **DuckDB Non-Spatial GeoPackage Export Metadata:** `COPY (...) TO '...gpkg' (FORMAT GDAL, DRIVER 'GPKG')` writes a valid table named after the file stem with `data_type = 'features'` in `gpkg_contents` (no geometry) unless `LAYER_NAME` is passed; adding `LAYER_NAME 'bng_admin_bridge_vice_county'` keeps the table name consistent with the Parquet asset.
+2. **Existing `bng_admin_bridge` Join Cache Reuse:** Because per-**Domain** bridge caches stayed valid on disk, rebuilding after the split rewrote all three Parquet outputs and refreshed `osgb_grids.gpkg` (`28.878 s`) without re-running spatial joins (`join_seconds: 0.0`).

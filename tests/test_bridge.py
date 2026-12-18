@@ -328,7 +328,11 @@ def _write_subdivided_snapshot(con, path: Path, select_sql: str) -> None:
 
 
 def _make_enrichment(
-    domain: str, cache_pq: Path, name: str = "Test Domain"
+    domain: str,
+    cache_pq: Path,
+    name: str = "Test Domain",
+    *,
+    licence: str = "OGL v3.0",
 ) -> build_bridge.Enrichment:
     return build_bridge.Enrichment(
         domain=domain,
@@ -339,6 +343,7 @@ def _make_enrichment(
         cache_parquet=cache_pq,
         code_column="entity_code",
         name_column="entity_name",
+        licence=licence,
     )
 
 
@@ -504,6 +509,259 @@ def test_build_bridge_parquet_reuses_per_domain_cache(con, tmp_path: Path):
     )
     assert t3["total_rows"] == 2
     assert cached_a.stat().st_mtime_ns > mtime_a
+
+
+def test_build_bridge_splits_vice_county_and_writes_entities_lookup(con, tmp_path: Path):
+    grids_dir = _setup_grid_1km(con, tmp_path)
+    country_cache = tmp_path / "country_subdivided.parquet"
+    vice_cache = tmp_path / "vice_county_subdivided.parquet"
+    _write_subdivided_snapshot(
+        con,
+        country_cache,
+        """
+        SELECT 'E1' AS entity_code, 'England' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+        UNION ALL
+        SELECT 'W1' AS entity_code, 'Wales' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(5000, 5000, 6000, 6000), 'EPSG:27700') AS geom
+        """,
+    )
+    _write_subdivided_snapshot(
+        con,
+        vice_cache,
+        """
+        SELECT 'VC1' AS entity_code, 'VC 1' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+        UNION ALL
+        SELECT 'VC2' AS entity_code, 'VC 2' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(5000, 5000, 6000, 6000), 'EPSG:27700') AS geom
+        """,
+    )
+    country = _make_enrichment("country", country_cache, "Country")
+    vice_county = _make_enrichment("vice_county", vice_cache, "Vice County", licence="GPL-3.0")
+
+    primary_pq = tmp_path / "bng_admin_bridge.parquet"
+    vice_pq = tmp_path / "bng_admin_bridge_vice_county.parquet"
+    entities_pq = tmp_path / "bng_entities.parquet"
+    telemetry = build_bridge.build_bridge_parquet(
+        con,
+        [country, vice_county],
+        grids_dir=grids_dir,
+        output_path=primary_pq,
+        vice_county_output_path=vice_pq,
+        entities_output_path=entities_pq,
+        resolutions=[("1km", 1_000)],
+    )
+
+    assert telemetry["total_rows"] == 1
+    assert telemetry["vice_county_rows"] == 1
+    assert telemetry["entities_rows"] == 4
+
+    primary_rows = con.execute(f"""
+        SELECT bng_ref, resolution, domain, entity_code, entity_name,
+               ROUND(coverage_pct, 3)
+        FROM read_parquet('{primary_pq}')
+    """).fetchall()
+    assert primary_rows == [("T1", "1km", "country", "E1", "England", 100.0)]
+
+    vice_rows = con.execute(f"""
+        SELECT bng_ref, resolution, domain, entity_code, entity_name,
+               ROUND(coverage_pct, 3)
+        FROM read_parquet('{vice_pq}')
+    """).fetchall()
+    assert vice_rows == [("T1", "1km", "vice_county", "VC1", "VC 1", 100.0)]
+
+    entity_cols = [
+        r[0]
+        for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{entities_pq}')").fetchall()
+    ]
+    assert entity_cols == [
+        "domain",
+        "entity_code",
+        "entity_name",
+        "licence",
+        "target_bridge_file",
+    ]
+    entity_rows = con.execute(f"""
+        SELECT domain, entity_code, entity_name, licence, target_bridge_file
+        FROM read_parquet('{entities_pq}')
+        ORDER BY domain, entity_code
+    """).fetchall()
+    assert entity_rows == [
+        ("country", "E1", "England", "OGL-UK-3.0", "bng_admin_bridge.parquet"),
+        ("country", "W1", "Wales", "OGL-UK-3.0", "bng_admin_bridge.parquet"),
+        (
+            "vice_county",
+            "VC1",
+            "VC 1",
+            "GPL-3.0-only",
+            "bng_admin_bridge_vice_county.parquet",
+        ),
+        (
+            "vice_county",
+            "VC2",
+            "VC 2",
+            "GPL-3.0-only",
+            "bng_admin_bridge_vice_county.parquet",
+        ),
+    ]
+
+
+def test_main_cli_splits_vice_county_and_keeps_gpkg_permissive(con, tmp_path: Path, monkeypatch):
+    grids_dir = tmp_path / "dist"
+    grids_dir.mkdir()
+    for res_label, size in build_bridge.RESOLUTIONS:
+        con.execute(f"""
+            COPY (
+                SELECT 'T1' AS bng_ref,
+                       ST_SetCRS(ST_MakeEnvelope(0, 0, {size}, {size}), 'EPSG:27700') AS geometry
+            ) TO '{grids_dir / f"bng_grid_{res_label}.parquet"}' (FORMAT PARQUET)
+        """)
+    gpkg_path = grids_dir / "osgb_grids.gpkg"
+    terrio.convert(str(grids_dir / "bng_grid_1km.parquet"), str(gpkg_path), nln="bng_grid_1km")
+
+    cli_cache = tmp_path / "cli_dom_subdivided.parquet"
+    vice_cache = tmp_path / "vice_county_subdivided.parquet"
+    _write_subdivided_snapshot(
+        con,
+        cli_cache,
+        """
+        SELECT 'C01' AS entity_code, 'CLI Entity' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+        """,
+    )
+    _write_subdivided_snapshot(
+        con,
+        vice_cache,
+        """
+        SELECT 'V01' AS entity_code, 'VC 1' AS entity_name,
+               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+        """,
+    )
+    registry_path = tmp_path / "enrichments.toml"
+    registry_path.write_text(
+        f"""
+[[enrichments]]
+domain = "cli_dom"
+name = "CLI Domain"
+source_type = "parquet"
+source = "{cli_cache}"
+cache_parquet = "{cli_cache}"
+code_column = "entity_code"
+name_column = "entity_name"
+
+[[enrichments]]
+domain = "vice_county"
+name = "Vice County"
+source_type = "parquet"
+source = "{vice_cache}"
+cache_parquet = "{vice_cache}"
+code_column = "entity_code"
+name_column = "entity_name"
+licence = "GPL-3.0"
+attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
+""".strip()
+        + "\n"
+    )
+    snapshots_index_path = tmp_path / "enrichment_snapshots.json"
+    snapshots_index_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "domains": {
+                    "cli_dom": {
+                        "fragments": 1,
+                        "max_vertices": 5,
+                        "subdivided": {
+                            "filename": cli_cache.name,
+                            "sha256": build_bridge.sha256_file(cli_cache),
+                        },
+                    },
+                    "vice_county": {
+                        "fragments": 1,
+                        "max_vertices": 5,
+                        "subdivided": {
+                            "filename": vice_cache.name,
+                            "sha256": build_bridge.sha256_file(vice_cache),
+                        },
+                    },
+                },
+            }
+        )
+    )
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text("{}\n")
+
+    monkeypatch.setattr(build_bridge, "DIST_DIR", grids_dir)
+    monkeypatch.setattr(build_bridge, "BRIDGE_CACHE_DIR", tmp_path / "bridge_cache")
+    monkeypatch.setattr(build_bridge, "BRIDGE_PARQUET", grids_dir / "bng_admin_bridge.parquet")
+    monkeypatch.setattr(
+        build_bridge,
+        "VICE_COUNTY_BRIDGE_PARQUET",
+        grids_dir / "bng_admin_bridge_vice_county.parquet",
+    )
+    monkeypatch.setattr(build_bridge, "ENTITIES_PARQUET", grids_dir / "bng_entities.parquet")
+    monkeypatch.setattr(build_bridge, "GPKG_PATH", gpkg_path)
+    monkeypatch.setattr(build_bridge, "MANIFEST_PATH", manifest_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "build_bridge.py",
+            "--registry",
+            str(registry_path),
+            "--snapshots-index",
+            str(snapshots_index_path),
+        ],
+    )
+
+    build_bridge.main()
+
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        gpkg_contents = dict(
+            gcon.execute("SELECT table_name, data_type FROM gpkg_contents").fetchall()
+        )
+        assert gpkg_contents["bng_admin_bridge"] == "attributes"
+        assert "bng_admin_bridge_vice_county" not in gpkg_contents
+        gpkg_rows = gcon.execute(
+            "SELECT domain, COUNT(*) FROM bng_admin_bridge GROUP BY domain"
+        ).fetchall()
+        assert gpkg_rows == [("cli_dom", len(build_bridge.RESOLUTIONS))]
+
+    primary_rows = con.execute(
+        f"SELECT domain, COUNT(*) FROM read_parquet('{build_bridge.BRIDGE_PARQUET}') "
+        "GROUP BY domain"
+    ).fetchall()
+    assert primary_rows == [("cli_dom", len(build_bridge.RESOLUTIONS))]
+
+    vice_rows = con.execute(
+        f"SELECT domain, COUNT(*) FROM read_parquet('{build_bridge.VICE_COUNTY_BRIDGE_PARQUET}') "
+        "GROUP BY domain"
+    ).fetchall()
+    assert vice_rows == [("vice_county", len(build_bridge.RESOLUTIONS))]
+
+    entity_rows = con.execute(f"""
+        SELECT domain, entity_code, entity_name, licence, target_bridge_file
+        FROM read_parquet('{build_bridge.ENTITIES_PARQUET}')
+        ORDER BY domain
+    """).fetchall()
+    assert entity_rows == [
+        ("cli_dom", "C01", "CLI Entity", "OGL-UK-3.0", "bng_admin_bridge.parquet"),
+        (
+            "vice_county",
+            "V01",
+            "VC 1",
+            "GPL-3.0-only",
+            "bng_admin_bridge_vice_county.parquet",
+        ),
+    ]
+
+    manifest = json.loads(manifest_path.read_text())
+    assert manifest["outputs"]["bng_admin_bridge"]["rows"] == len(build_bridge.RESOLUTIONS)
+    assert manifest["outputs"]["bng_admin_bridge_vice_county"]["rows"] == len(
+        build_bridge.RESOLUTIONS
+    )
+    assert manifest["outputs"]["bng_entities"]["rows"] == 2
 
 
 def _make_sample_gpkg_and_bridge(con, tmp_path: Path) -> tuple[Path, Path]:
@@ -1031,6 +1289,12 @@ name_column = "entity_name"
     monkeypatch.setattr(build_bridge, "DIST_DIR", grids_dir)
     monkeypatch.setattr(build_bridge, "BRIDGE_CACHE_DIR", tmp_path / "bridge_cache")
     monkeypatch.setattr(build_bridge, "BRIDGE_PARQUET", grids_dir / "bng_admin_bridge.parquet")
+    monkeypatch.setattr(
+        build_bridge,
+        "VICE_COUNTY_BRIDGE_PARQUET",
+        grids_dir / "bng_admin_bridge_vice_county.parquet",
+    )
+    monkeypatch.setattr(build_bridge, "ENTITIES_PARQUET", grids_dir / "bng_entities.parquet")
     monkeypatch.setattr(build_bridge, "GPKG_PATH", gpkg_path)
     monkeypatch.setattr(build_bridge, "MANIFEST_PATH", manifest_path)
     monkeypatch.setattr(
