@@ -269,11 +269,13 @@ def check_parquet_kv_metadata(
     *,
     expected_licence: str | None = None,
 ) -> dict[str, str]:
-    kv = dict(
-        con.execute(
-            f"SELECT decode(key), decode(value) FROM parquet_kv_metadata('{path}')"
-        ).fetchall()
-    )
+    pairs = con.execute(
+        f"SELECT decode(key), decode(value) FROM parquet_kv_metadata('{path}')"
+    ).fetchall()
+    keys = [k for k, _ in pairs]
+    duplicates = sorted({k for k in keys if keys.count(k) > 1})
+    assert not duplicates, f"{path}: duplicate Parquet metadata key(s): {duplicates}"
+    kv = dict(pairs)
     missing = [key for key in REQUIRED_KV_KEYS if not kv.get(key)]
     assert not missing, f"{path}: missing Parquet metadata key(s): {missing}"
     assert "British National Grid" in kv["title"] and "EPSG:27700" in kv["title"], (

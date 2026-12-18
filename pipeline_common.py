@@ -15,9 +15,9 @@ DEFAULT_REPO = "charlesroper/OSGB_Grids_Plus"
 ATTRIBUTION_PREFIX = f"OSGB Grids Plus by Charles Roper (https://github.com/{DEFAULT_REPO})."
 
 
-def dataset_version(now: datetime | None = None) -> str:
+def dataset_version() -> str:
     """Return the UTC CalVer series (YYYY.0M); release.yml computes the MICRO tag post-build."""
-    ts = now if now is not None else datetime.now(timezone.utc)
+    ts = datetime.now(timezone.utc)
     return f"{ts.year}.{ts.month:02d}"
 
 

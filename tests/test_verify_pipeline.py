@@ -236,6 +236,15 @@ def test_check_parquet_kv_metadata_and_gpkg_bridge_indexes(con, tmp_path: Path):
     with pytest.raises(AssertionError, match="missing Parquet metadata"):
         verify_pipeline.check_parquet_kv_metadata(con, pq_missing)
 
+    pq_dup_geo = tmp_path / "dup_geo.parquet"
+    geo_stub = json.dumps({"version": "1.1.0", "primary_column": "geometry", "columns": {}})
+    con.execute(f"""
+        COPY (SELECT ST_SetCRS(ST_MakeEnvelope(0, 0, 1, 1), 'EPSG:27700') AS geometry)
+        TO '{pq_dup_geo}' (FORMAT PARQUET, KV_METADATA {{'geo': '{geo_stub}'}})
+    """)
+    with pytest.raises(AssertionError, match="duplicate Parquet metadata key"):
+        verify_pipeline.check_parquet_kv_metadata(con, pq_dup_geo)
+
     gpkg_path = tmp_path / "bridge.gpkg"
     with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
         gcon.execute(

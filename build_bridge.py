@@ -210,7 +210,7 @@ def _write_bridge_subset(
     domain_pqs: list[Path],
     output_path: Path,
     *,
-    kv_sql: str = "",
+    kv_sql: str,
 ) -> None:
     if domain_pqs:
         sources_sql = ", ".join(f"'{p}'" for p in domain_pqs)
@@ -255,7 +255,7 @@ def _write_entities_lookup(
     enrichments: list[Enrichment],
     output_path: Path,
     *,
-    kv_sql: str = "",
+    kv_sql: str,
 ) -> None:
     con.execute("""
         CREATE OR REPLACE TEMP TABLE entities_lookup_source (
