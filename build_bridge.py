@@ -197,6 +197,7 @@ def _write_bridge_subset(
 
 
 def _spdx_licence(licence: str) -> str:
+    # shortcut: passes unmapped strings through; raise ValueError if enrichments.toml adds new licences
     return {"OGL v3.0": "OGL-UK-3.0", "GPL-3.0": "GPL-3.0-only"}.get(licence, licence)
 
 

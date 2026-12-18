@@ -139,6 +139,45 @@ def _bridge_quality_stats(con: duckdb.DuckDBPyConnection, parquet_path: Path) ->
     )
 
 
+def _domain_bridge_path(domain_name: str) -> Path:
+    return VICE_COUNTY_BRIDGE_PARQUET if domain_name == "vice_county" else BRIDGE_PARQUET
+
+
+def _check_bridge_parquet(
+    con: duckdb.DuckDBPyConnection,
+    parquet_path: Path,
+    *,
+    forbidden_domain_sql: str,
+    forbidden_label: str,
+) -> int:
+    assert parquet_path.exists(), f"Missing {parquet_path}"
+    cols = [
+        r[0]
+        for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{parquet_path}')").fetchall()
+    ]
+    assert cols == EXPECTED_BRIDGE_COLUMNS, (
+        f"{parquet_path}: schema {cols} != {EXPECTED_BRIDGE_COLUMNS}"
+    )
+    total, distinct_keys, bad_nulls, bad_res, slivers, bad_cov = _bridge_quality_stats(
+        con, parquet_path
+    )
+    assert total > 0, f"{parquet_path}: empty bridge table"
+    assert total == distinct_keys, (
+        f"{parquet_path}: duplicate (bng_ref, resolution, domain, entity_code) keys "
+        f"({total} != {distinct_keys})"
+    )
+    assert bad_nulls == 0, f"{parquet_path}: {bad_nulls} unexpected NULLs"
+    assert bad_res == 0, f"{parquet_path}: {bad_res} invalid resolution strings"
+    assert slivers == 0, f"{parquet_path}: {slivers} sliver rows (< 1.0 m^2)"
+    assert bad_cov == 0, f"{parquet_path}: {bad_cov} invalid coverage_pct values"
+    forbidden_rows = _one(
+        con,
+        f"SELECT COUNT(*) FROM read_parquet('{parquet_path}') WHERE {forbidden_domain_sql}",
+    )[0]
+    assert forbidden_rows == 0, f"{parquet_path}: {forbidden_rows} {forbidden_label}"
+    return total
+
+
 def _assert_sha256(path: Path, expected_sha256: str, label: str) -> None:
     assert path.exists(), f"{label} missing on disk: {path}"
     actual = sha256_file(path)
@@ -403,83 +442,35 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     ]
     check_boundary_snapshots(con, configured_domains)
 
-    assert BRIDGE_PARQUET.exists(), f"Missing {BRIDGE_PARQUET}"
-    bridge_cols = [
-        r[0]
-        for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{BRIDGE_PARQUET}')").fetchall()
-    ]
-    assert bridge_cols == EXPECTED_BRIDGE_COLUMNS, (
-        f"{BRIDGE_PARQUET}: schema {bridge_cols} != {EXPECTED_BRIDGE_COLUMNS}"
-    )
-
-    b_stats = _bridge_quality_stats(con, BRIDGE_PARQUET)
-    b_total, b_distinct, b_nulls, b_bad_res, b_slivers, b_bad_cov = b_stats
-    assert b_total > 0, f"{BRIDGE_PARQUET}: empty bridge table"
-    assert b_total == b_distinct, (
-        f"{BRIDGE_PARQUET}: duplicate (bng_ref, resolution, domain, entity_code) keys "
-        f"({b_total} != {b_distinct})"
-    )
-    assert b_nulls == 0, f"{BRIDGE_PARQUET}: {b_nulls} unexpected NULLs"
-    assert b_bad_res == 0, f"{BRIDGE_PARQUET}: {b_bad_res} invalid resolution strings"
-    assert b_slivers == 0, f"{BRIDGE_PARQUET}: {b_slivers} sliver rows (< 1.0 m^2)"
-    assert b_bad_cov == 0, f"{BRIDGE_PARQUET}: {b_bad_cov} invalid coverage_pct values"
-    vice_leaks = _one(
+    b_total = _check_bridge_parquet(
         con,
-        f"SELECT COUNT(*) FROM read_parquet('{BRIDGE_PARQUET}') WHERE domain = 'vice_county'",
-    )[0]
-    assert vice_leaks == 0, (
-        f"{BRIDGE_PARQUET}: {vice_leaks} vice_county rows leaked into permissive bridge"
+        BRIDGE_PARQUET,
+        forbidden_domain_sql="domain = 'vice_county'",
+        forbidden_label="vice_county rows leaked into permissive bridge",
     )
-
-    assert VICE_COUNTY_BRIDGE_PARQUET.exists(), f"Missing {VICE_COUNTY_BRIDGE_PARQUET}"
-    vice_cols = [
-        r[0]
-        for r in con.execute(
-            f"DESCRIBE SELECT * FROM read_parquet('{VICE_COUNTY_BRIDGE_PARQUET}')"
-        ).fetchall()
-    ]
-    assert vice_cols == EXPECTED_BRIDGE_COLUMNS, (
-        f"{VICE_COUNTY_BRIDGE_PARQUET}: schema {vice_cols} != {EXPECTED_BRIDGE_COLUMNS}"
-    )
-    vc_stats = _bridge_quality_stats(con, VICE_COUNTY_BRIDGE_PARQUET)
-    vc_total, vc_distinct, vc_nulls, vc_bad_res, vc_slivers, vc_bad_cov = vc_stats
-    assert vc_total > 0, f"{VICE_COUNTY_BRIDGE_PARQUET}: empty bridge table"
-    assert vc_total == vc_distinct, (
-        f"{VICE_COUNTY_BRIDGE_PARQUET}: duplicate (bng_ref, resolution, domain, entity_code) keys "
-        f"({vc_total} != {vc_distinct})"
-    )
-    assert vc_nulls == 0, f"{VICE_COUNTY_BRIDGE_PARQUET}: {vc_nulls} unexpected NULLs"
-    assert vc_bad_res == 0, f"{VICE_COUNTY_BRIDGE_PARQUET}: {vc_bad_res} invalid resolution strings"
-    assert vc_slivers == 0, f"{VICE_COUNTY_BRIDGE_PARQUET}: {vc_slivers} sliver rows (< 1.0 m^2)"
-    assert vc_bad_cov == 0, (
-        f"{VICE_COUNTY_BRIDGE_PARQUET}: {vc_bad_cov} invalid coverage_pct values"
-    )
-    vc_other_domains = _one(
+    vc_total = _check_bridge_parquet(
         con,
-        f"""
-        SELECT COUNT(*) FROM read_parquet('{VICE_COUNTY_BRIDGE_PARQUET}')
-        WHERE domain <> 'vice_county'
-        """,
-    )[0]
-    assert vc_other_domains == 0, (
-        f"{VICE_COUNTY_BRIDGE_PARQUET}: {vc_other_domains} non-vice_county rows"
+        VICE_COUNTY_BRIDGE_PARQUET,
+        forbidden_domain_sql="domain <> 'vice_county'",
+        forbidden_label="non-vice_county rows",
     )
 
     # Referential integrity: every (bng_ref, resolution) exists in its core grid layer
-    for res_label in RESOLUTION_AREAS:
-        grid_pq = DIST_DIR / f"bng_grid_{res_label}.parquet"
-        orphans = _one(
-            con,
-            f"""
-            SELECT COUNT(*) FROM read_parquet('{BRIDGE_PARQUET}') b
-            LEFT JOIN read_parquet('{grid_pq}') g ON b.bng_ref = g.bng_ref
-            WHERE b.resolution = ? AND g.bng_ref IS NULL
-            """,
-            [res_label],
-        )[0]
-        assert orphans == 0, (
-            f"{BRIDGE_PARQUET}: {orphans} orphan bng_ref rows at resolution={res_label}"
-        )
+    for bridge_pq in (BRIDGE_PARQUET, VICE_COUNTY_BRIDGE_PARQUET):
+        for res_label in RESOLUTION_AREAS:
+            grid_pq = DIST_DIR / f"bng_grid_{res_label}.parquet"
+            orphans = _one(
+                con,
+                f"""
+                SELECT COUNT(*) FROM read_parquet('{bridge_pq}') b
+                LEFT JOIN read_parquet('{grid_pq}') g ON b.bng_ref = g.bng_ref
+                WHERE b.resolution = ? AND g.bng_ref IS NULL
+                """,
+                [res_label],
+            )[0]
+            assert orphans == 0, (
+                f"{bridge_pq}: {orphans} orphan bng_ref rows at resolution={res_label}"
+            )
 
     # Offshore invariant: 1km core grid includes offshore 0-12NM tiles with zero onshore country rows
     offshore_1km = _one(
@@ -497,9 +488,7 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
 
     # Domain coverage & spot-check invariants
     for domain_name in configured_domains:
-        domain_bridge = (
-            VICE_COUNTY_BRIDGE_PARQUET if domain_name == "vice_county" else BRIDGE_PARQUET
-        )
+        domain_bridge = _domain_bridge_path(domain_name)
         res_cnt = _one(
             con,
             f"""
@@ -513,9 +502,7 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
         )
 
     for domain_name, expected_count, excluded_sql, spot_checks in DOMAIN_INVARIANTS:
-        domain_bridge = (
-            VICE_COUNTY_BRIDGE_PARQUET if domain_name == "vice_county" else BRIDGE_PARQUET
-        )
+        domain_bridge = _domain_bridge_path(domain_name)
         stats = _one(
             con,
             f"""
@@ -573,7 +560,8 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
             ),
             COUNT(*) FILTER (
                 WHERE domain <> 'vice_county'
-                  AND target_bridge_file <> 'bng_admin_bridge.parquet'
+                  AND (licence <> 'OGL-UK-3.0'
+                       OR target_bridge_file <> 'bng_admin_bridge.parquet')
             )
         FROM read_parquet('{ENTITIES_PARQUET}')
     """,
@@ -595,7 +583,9 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
         f"{ENTITIES_PARQUET}: {e_domains} domains != {len(configured_domains)} configured"
     )
     assert e_bad_vice == 0, f"{ENTITIES_PARQUET}: {e_bad_vice} bad vice_county hints"
-    assert e_bad_bridge == 0, f"{ENTITIES_PARQUET}: {e_bad_bridge} bad target_bridge_file hints"
+    assert e_bad_bridge == 0, (
+        f"{ENTITIES_PARQUET}: {e_bad_bridge} bad licence or target_bridge_file hints"
+    )
     for domain_name in configured_domains:
         expected_count = int(snapshots["domains"][domain_name]["entity_count"])
         actual_count = _one(
