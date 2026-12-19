@@ -6,8 +6,10 @@ import json
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import pytest
 import yaml
 
 import ci_sync
@@ -873,7 +875,7 @@ def test_render_hf_dataset_card_frontmatter_configs_and_licences():
 
 def _make_hf_fixture_tree(tmp_path: Path) -> dict[str, Any]:
     dist_dir = tmp_path / "dist"
-    dist_dir.mkdir()
+    dist_dir.mkdir(parents=True)
     for layer in ci_sync.GRID_LAYER_ORDER:
         (dist_dir / f"{layer}.parquet").write_bytes(f"grid:{layer}".encode())
     (dist_dir / "bng_admin_bridge.parquet").write_bytes(b"bridge-permissive")
@@ -960,14 +962,10 @@ def test_stage_hf_repo_separates_permissive_and_vice_county_strictly(tmp_path: P
     assert (v_dir / "bng_admin_bridge_vice_county.parquet").read_bytes() == b"bridge-vice-county"
 
     (fx["dist_dir"] / "bng_admin_bridge.parquet").unlink()
-    try:
+    with pytest.raises(FileNotFoundError, match="bng_admin_bridge.parquet"):
         ci_sync.stage_hf_repo(
             variant="permissive", tag="2026.12.2", stage_dir=tmp_path / "missing", **fx
         )
-    except FileNotFoundError as exc:
-        assert "bng_admin_bridge.parquet" in str(exc)
-    else:
-        raise AssertionError("Expected FileNotFoundError for missing parquet")
 
 
 class _FakeHfApi:
@@ -987,7 +985,6 @@ class _FakeHfApi:
         folder_path: str | Path,
         commit_message: str | None = None,
         repo_type: str | None = None,
-        delete_patterns: list[str] | str | None = None,
     ):
         root = Path(folder_path)
         self.uploaded_files[repo_id] = {
@@ -1000,10 +997,10 @@ class _FakeHfApi:
                     "repo_id": repo_id,
                     "commit_message": commit_message,
                     "repo_type": repo_type,
-                    "delete_patterns": delete_patterns,
                 },
             )
         )
+        return SimpleNamespace(oid=f"oid-{repo_id}")
 
     def create_tag(
         self,
@@ -1011,6 +1008,7 @@ class _FakeHfApi:
         *,
         tag: str,
         tag_message: str | None = None,
+        revision: str | None = None,
         repo_type: str | None = None,
         exist_ok: bool = False,
     ):
@@ -1021,6 +1019,7 @@ class _FakeHfApi:
                     "repo_id": repo_id,
                     "tag": tag,
                     "tag_message": tag_message,
+                    "revision": revision,
                     "repo_type": repo_type,
                     "exist_ok": exist_ok,
                 },
@@ -1058,7 +1057,6 @@ def test_sync_huggingface_mirror_and_cli_dispatch(tmp_path: Path, capsys, monkey
                 "repo_id": "owner/osgb-grids-plus",
                 "commit_message": "chore(release): sync 2026.12.2",
                 "repo_type": "dataset",
-                "delete_patterns": None,
             },
         ),
         (
@@ -1067,6 +1065,7 @@ def test_sync_huggingface_mirror_and_cli_dispatch(tmp_path: Path, capsys, monkey
                 "repo_id": "owner/osgb-grids-plus",
                 "tag": "2026.12.2",
                 "tag_message": "Mirror of GitHub Release 2026.12.2",
+                "revision": "oid-owner/osgb-grids-plus",
                 "repo_type": "dataset",
                 "exist_ok": True,
             },
@@ -1085,7 +1084,6 @@ def test_sync_huggingface_mirror_and_cli_dispatch(tmp_path: Path, capsys, monkey
                 "repo_id": "owner/osgb-grids-plus-vice-county",
                 "commit_message": "chore(release): sync 2026.12.2",
                 "repo_type": "dataset",
-                "delete_patterns": None,
             },
         ),
         (
@@ -1094,6 +1092,7 @@ def test_sync_huggingface_mirror_and_cli_dispatch(tmp_path: Path, capsys, monkey
                 "repo_id": "owner/osgb-grids-plus-vice-county",
                 "tag": "2026.12.2",
                 "tag_message": "Mirror of GitHub Release 2026.12.2",
+                "revision": "oid-owner/osgb-grids-plus-vice-county",
                 "repo_type": "dataset",
                 "exist_ok": True,
             },
@@ -1110,6 +1109,21 @@ def test_sync_huggingface_mirror_and_cli_dispatch(tmp_path: Path, capsys, monkey
     assert "osgb_grids.gpkg" not in fake_api.uploaded_files["owner/osgb-grids-plus"]
     assert "osgb_grids.gpkg" not in fake_api.uploaded_files["owner/osgb-grids-plus-vice-county"]
 
+    # Staging validates both repos before any API mutation occurs.
+    partial_fx = _make_hf_fixture_tree(tmp_path / "partial")
+    (partial_fx["dist_dir"] / "bng_admin_bridge_vice_county.parquet").unlink()
+    untouched_api = _FakeHfApi()
+    with pytest.raises(FileNotFoundError, match="bng_admin_bridge_vice_county.parquet"):
+        ci_sync.sync_huggingface_mirror(
+            tag="2026.12.2",
+            hf_repo="owner/osgb-grids-plus",
+            hf_vice_county_repo="owner/osgb-grids-plus-vice-county",
+            repo="owner/repo",
+            api=untouched_api,
+            **partial_fx,
+        )
+    assert untouched_api.calls == []
+
     json_out = tmp_path / "hf_sync.json"
     seen: dict[str, Any] = {}
 
@@ -1118,6 +1132,11 @@ def test_sync_huggingface_mirror_and_cli_dispatch(tmp_path: Path, capsys, monkey
         return {"status": "synced", "tag": kw["tag"], "repos": {}}
 
     monkeypatch.setattr(ci_sync, "sync_huggingface_mirror", _fake_sync)
+    monkeypatch.setenv("HF_TOKEN", "")
+    rc_empty = ci_sync.main(["sync-huggingface", "--tag", "2026.12.5"])
+    assert rc_empty == 0
+    assert seen["token"] is None
+
     monkeypatch.setenv("HF_TOKEN", "hf_test_token")
     rc = ci_sync.main(
         [
@@ -1149,9 +1168,19 @@ def test_sync_huggingface_mirror_and_cli_dispatch(tmp_path: Path, capsys, monkey
         ]
     )
     assert rc == 0
-    assert seen["token"] == "hf_test_token"
-    assert seen["hf_repo"] == "owner/primary"
-    assert seen["hf_vice_county_repo"] == "owner/vc"
-    assert seen["dist_dir"] == fx["dist_dir"]
+    assert seen == {
+        "tag": "2026.12.5",
+        "token": "hf_test_token",
+        "repo": "owner/repo",
+        "hf_repo": "owner/primary",
+        "hf_vice_county_repo": "owner/vc",
+        "dist_dir": fx["dist_dir"],
+        "manifest_path": fx["manifest_path"],
+        "snapshots_path": fx["snapshots_path"],
+        "datapackage_path": fx["datapackage_path"],
+        "sha256sums_path": fx["sha256sums_path"],
+        "notice_path": fx["notice_path"],
+        "licences_dir": fx["licences_dir"],
+    }
     assert json.loads(json_out.read_text())["tag"] == "2026.12.5"
     assert '"status": "synced"' in capsys.readouterr().out

@@ -38,8 +38,8 @@ HF_PERMISSIVE_PARQUETS = (
     *(f"{layer}.parquet" for layer in GRID_LAYER_ORDER),
 )
 HF_VICE_COUNTY_PARQUETS = ("bng_admin_bridge_vice_county.parquet",)
-HF_PERMISSIVE_LICENCES = ("CC-BY-4.0.txt", "OGL-UK-3.0.txt")
-HF_VICE_COUNTY_LICENCES = ("GPL-3.0-only.txt",)
+HF_PERMISSIVE_LICENCES = (f"{DEFAULT_DATA_LICENCE}.txt", "OGL-UK-3.0.txt")
+HF_VICE_COUNTY_LICENCES = (f"{VICE_COUNTY_LICENCE}.txt",)
 
 LICENCE_DEFS: dict[str, dict[str, str]] = {
     "CC-BY-4.0": {
@@ -1184,9 +1184,10 @@ def render_hf_dataset_card(
         resolved_sibling = sibling_hf_repo or DEFAULT_HF_VICE_COUNTY_REPO
         parquets = HF_PERMISSIVE_PARQUETS
         pretty_name = f"OSGB Grids Plus — British National Grid ({crs})"
+        # HF Hub has no built-in ogl-uk-3.0 tag, so pair cc-by-4.0 with other + license_name/link.
         licence_yaml = [
             "license:",
-            "  - cc-by-4.0",
+            f"  - {DEFAULT_DATA_LICENCE.lower()}",
             "  - other",
             "license_name: ogl-uk-3.0",
             f"license_link: {json.dumps(LICENCE_DEFS['OGL-UK-3.0']['path'])}",
@@ -1195,13 +1196,13 @@ def render_hf_dataset_card(
             f"CORS-enabled Parquet mirror of OSGB Grids Plus release `{tag}` "
             f"({crs}, OSGB36) across the Great Britain 12NM extent. "
             "Includes the seven **Grid Tile** layers (`100km` to `1km`), the permissive "
-            "`bng_admin_bridge` table (six `OGL-UK-3.0` Domains), and the factual "
+            "`bng_admin_bridge` table (permissive `OGL-UK-3.0` Domains), and the factual "
             "`bng_entities` lookup catalogue."
         )
         licence_section = (
-            "- Compiled and derived datasets: `CC-BY-4.0` (`LICENSES/CC-BY-4.0.txt`).\n"
+            f"- Compiled and derived datasets: `{DEFAULT_DATA_LICENCE}` (`LICENSES/{DEFAULT_DATA_LICENCE}.txt`).\n"
             "- Upstream boundary data: `OGL-UK-3.0` (`LICENSES/OGL-UK-3.0.txt`).\n"
-            f"- `GPL-3.0-only` Watsonian vice-county rows are published separately in "
+            f"- `{VICE_COUNTY_LICENCE}` Watsonian vice-county rows are published separately in "
             f"[`{resolved_sibling}`](https://huggingface.co/datasets/{resolved_sibling})."
         )
     elif variant == "vice_county":
@@ -1210,16 +1211,16 @@ def render_hf_dataset_card(
         parquets = HF_VICE_COUNTY_PARQUETS
         pretty_name = f"OSGB Grids Plus — Watsonian Vice-Counties ({crs})"
         tags.append("vice-counties")
-        licence_yaml = ["license: gpl-3.0"]
+        licence_yaml = [f"license: {VICE_COUNTY_LICENCE.lower().removesuffix('-only')}"]
         summary = (
-            f"CORS-enabled Parquet mirror of the standalone `GPL-3.0-only` Watsonian "
+            f"CORS-enabled Parquet mirror of the standalone `{VICE_COUNTY_LICENCE}` Watsonian "
             f"vice-county **Administrative Bridge** from OSGB Grids Plus release `{tag}` "
             f"({crs}, OSGB36)."
         )
         licence_section = (
-            "- Upstream vice-county boundaries (Biological Records Centre): `GPL-3.0-only` "
-            "(`LICENSES/GPL-3.0-only.txt`).\n"
-            f"- Permissive **Grid Tile** layers and six `OGL-UK-3.0` Domains are published "
+            f"- Upstream vice-county boundaries (Biological Records Centre): `{VICE_COUNTY_LICENCE}` "
+            f"(`LICENSES/{VICE_COUNTY_LICENCE}.txt`).\n"
+            f"- Permissive **Grid Tile** layers and `OGL-UK-3.0` Domains are published "
             f"separately in [`{resolved_sibling}`](https://huggingface.co/datasets/{resolved_sibling})."
         )
     else:
@@ -1299,25 +1300,19 @@ def stage_hf_repo(
 ) -> list[Path]:
     """Copy an explicit licence-scoped allowlist of release files and README.md into stage_dir."""
     sums_path = sha256sums_path if sha256sums_path is not None else dist_dir / "SHA256SUMS"
+    meta_copies: list[tuple[Path, str]] = [
+        (manifest_path, "manifest.json"),
+        (snapshots_path, "enrichment_snapshots.json"),
+        (sums_path, "SHA256SUMS"),
+        (notice_path, "NOTICE"),
+    ]
     if variant == "permissive":
         parquets = HF_PERMISSIVE_PARQUETS
         licences = HF_PERMISSIVE_LICENCES
-        meta_copies: list[tuple[Path, str]] = [
-            (manifest_path, "manifest.json"),
-            (snapshots_path, "enrichment_snapshots.json"),
-            (datapackage_path, "datapackage.json"),
-            (sums_path, "SHA256SUMS"),
-            (notice_path, "NOTICE"),
-        ]
+        meta_copies.append((datapackage_path, "datapackage.json"))
     elif variant == "vice_county":
         parquets = HF_VICE_COUNTY_PARQUETS
         licences = HF_VICE_COUNTY_LICENCES
-        meta_copies = [
-            (manifest_path, "manifest.json"),
-            (snapshots_path, "enrichment_snapshots.json"),
-            (sums_path, "SHA256SUMS"),
-            (notice_path, "NOTICE"),
-        ]
     else:
         raise ValueError(f"Unsupported HF staging variant: {variant!r}")
 
@@ -1383,6 +1378,10 @@ def sync_huggingface_mirror(
     repos_report: dict[str, dict[str, Any]] = {}
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp_root = Path(tmpdir)
+        # Stage both repos before any API mutation so missing inputs cannot leave a half-synced release.
+        staged_targets: list[
+            tuple[Literal["permissive", "vice_county"], str, Path, list[Path]]
+        ] = []
         for variant, target_repo, sibling_repo in targets:
             stage_dir = tmp_root / variant
             staged = stage_hf_repo(
@@ -1400,20 +1399,26 @@ def sync_huggingface_mirror(
                 hf_repo=target_repo,
                 sibling_hf_repo=sibling_repo,
             )
+            staged_targets.append((variant, target_repo, stage_dir, staged))
+
+        for variant, target_repo, stage_dir, staged in staged_targets:
             api.create_repo(repo_id=target_repo, repo_type="dataset", exist_ok=True)
-            api.upload_folder(
+            commit = api.upload_folder(
                 repo_id=target_repo,
                 folder_path=str(stage_dir),
                 commit_message=f"chore(release): sync {tag}",
                 repo_type="dataset",
             )
-            api.create_tag(
-                repo_id=target_repo,
-                tag=tag,
-                tag_message=f"Mirror of GitHub Release {tag}",
-                repo_type="dataset",
-                exist_ok=True,
-            )
+            commit_oid = getattr(commit, "oid", None)
+            tag_kwargs: dict[str, Any] = {
+                "tag": tag,
+                "tag_message": f"Mirror of GitHub Release {tag}",
+                "repo_type": "dataset",
+                "exist_ok": True,
+            }
+            if commit_oid:
+                tag_kwargs["revision"] = commit_oid
+            api.create_tag(target_repo, **tag_kwargs)
             repos_report[target_repo] = {
                 "variant": variant,
                 "tag": tag,
@@ -1646,7 +1651,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "sync-huggingface":
         result = sync_huggingface_mirror(
             tag=args.tag,
-            token=os.environ.get("HF_TOKEN"),
+            token=os.environ.get("HF_TOKEN") or None,
             hf_repo=args.hf_repo,
             hf_vice_county_repo=args.hf_vice_county_repo,
             repo=args.repo,

@@ -127,7 +127,7 @@ jobs:
       - name: Check HF_TOKEN availability
         id: check-token
         run: |
-          if [ -n "${HF_TOKEN:-}" ]; then
+          if [ -n "$(printf '%s' "${HF_TOKEN:-}" | tr -d '[:space:]')" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
@@ -188,12 +188,18 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${{ steps.sync.outcome }}" = "success" ]; then
-            {
-              echo "## Hugging Face Datasets Mirror — synced (${CALVER_TAG})"
-              echo ""
-              echo "- Permissive mirror (\`CC-BY-4.0\` / \`OGL-UK-3.0\`): https://huggingface.co/datasets/charlesroper/osgb-grids-plus/tree/${CALVER_TAG}"
-              echo "- Vice-county mirror (\`GPL-3.0-only\`): https://huggingface.co/datasets/charlesroper/osgb-grids-plus-vice-county/tree/${CALVER_TAG}"
-            } >> "$GITHUB_STEP_SUMMARY"
+            uv run python - "${RUNNER_TEMP}/hf-sync.json" "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          from pathlib import Path
+
+          data = json.loads(Path(sys.argv[1]).read_text())
+          tag = data["tag"]
+          lines = [f"## Hugging Face Datasets Mirror — synced ({tag})", ""]
+          for repo_id, info in data["repos"].items():
+              lines.append(f"- `{info['variant']}` (`{repo_id}`): {info['url']}/tree/{tag}")
+          with Path(sys.argv[2]).open("a") as fh:
+              fh.write("\n".join(lines) + "\n")
+          PY
           else
             {
               echo "## Hugging Face Datasets Mirror — failed (${CALVER_TAG})"
