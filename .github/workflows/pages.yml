@@ -3,6 +3,7 @@ name: Deploy GitHub Pages site
 on:
   push:
     branches: [main]
+    # Avoid racing release.yml on manifest.json-only pushes; workflow_run deploys after release.
     paths-ignore:
       - 'manifest.json'
   workflow_dispatch:

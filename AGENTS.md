@@ -22,7 +22,7 @@ British National Grid (`EPSG:27700`) dataset generator and geospatial pipeline b
 - **Geography & Licence:** Great Britain (`england`, `wales`, `scotland`) in `EPSG:27700` across the **Great Britain 12NM Extent**. Pipeline code is `MIT`, compiled and derived datasets are `CC-BY-4.0`, and upstream boundary data retains its upstream licence (`OGL-UK-3.0` or `GPL-3.0-only`) declared per entry in `enrichments.toml` (see `README.md` and `NOTICE`).
 
 ## Runnable Scripts
-- `pipeline_common.py` — non-runnable shared helper for DuckDB connection pragmas, SHA-256 file hashing, and repository/release constants.
+- `pipeline_common.py` — non-runnable shared helper for DuckDB connection pragmas, SHA-256 hashing, SPDX/bridge-target/formatting helpers, and repository/release/HF mirror constants.
 - `fetch_boundaries.py` — fetch GB 12NM boundaries and build the subdivided GeoParquet cache.
 - `build_grids.py` — generate the seven **Grid Tile** layers and `dist/osgb_grids.gpkg`.
 - `fetch_enrichments.py` — fetch, repair, and subdivide **Domain** **Boundary Snapshots**.

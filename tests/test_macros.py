@@ -348,3 +348,36 @@ def test_mechanical_guardrail_issue_templates_parse():
             assert "type" in item and "attributes" in item, (
                 f"{template.name}: body entries need type and attributes"
             )
+
+
+def _private_cross_script_imports(source: str, cli_modules: set[str]) -> list[str]:
+    tree = ast.parse(source)
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module in cli_modules:
+            for alias in node.names:
+                if alias.name.startswith("_"):
+                    found.append(f"{node.module}.{alias.name}")
+    return sorted(set(found))
+
+
+def test_mechanical_guardrail_no_private_cross_script_imports():
+    cli_modules = {p.stem for p in CLI_SCRIPTS}
+    assert _private_cross_script_imports("from ci_sync import _fmt_int\n", cli_modules) == [
+        "ci_sync._fmt_int"
+    ]
+    assert _private_cross_script_imports("from pipeline_common import fmt_int\n", cli_modules) == []
+
+    for script in (*CLI_SCRIPTS, SHARED_HELPER):
+        bad = _private_cross_script_imports(script.read_text(), cli_modules - {script.stem})
+        assert not bad, (
+            f"{script.name}: do not import private helpers from sibling CLI scripts ({bad}); "
+            "move shared helpers to pipeline_common.py"
+        )
+
+
+def test_mechanical_guardrail_agents_md_lists_all_runnable_scripts():
+    agents_text = (REPO_ROOT / "AGENTS.md").read_text()
+    section = agents_text.split("## Runnable Scripts\n", 1)[1].split("\n## ", 1)[0]
+    missing = [script.name for script in CLI_SCRIPTS if f"`{script.name}`" not in section]
+    assert not missing, f"AGENTS.md ## Runnable Scripts is missing: {missing}"

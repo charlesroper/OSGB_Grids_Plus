@@ -3,3 +3,6 @@ set -eu
 uv run ruff check .
 uv run ruff format --check .
 uv run ty check
+if git diff --cached --name-only | grep -q '^\.github/workflows/'; then
+  uvx --from actionlint-py actionlint
+fi
