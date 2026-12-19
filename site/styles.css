@@ -32,8 +32,6 @@
     --button-text: light-dark(#ffffff, #0b140f);
     --button-secondary-bg: light-dark(#e0d8ca, #2a3a30);
     --button-secondary-text: light-dark(#212923, #e8f0ea);
-    --chip-bg: light-dark(#ffffff, #17231c);
-    --chip-text: light-dark(#1d4630, #a9ecbe);
 
     --pill-live-bg: light-dark(#e4f3e8, #14391f);
     --pill-live-text: light-dark(#134e2c, #a6f0bf);
@@ -41,18 +39,9 @@
     --pill-alternative-bg: light-dark(#e0f2f4, #0f3a42);
     --pill-alternative-text: light-dark(#104750, #a2e6f2);
     --pill-alternative-dot: light-dark(#1d7180, #4cc3d8);
-    --pill-archive-only-bg: light-dark(#f0edfa, #251e42);
-    --pill-archive-only-text: light-dark(#352375, #ddd4ff);
-    --pill-archive-only-dot: light-dark(#5b3ec2, #a894f9);
-    --pill-broken-bg: light-dark(#fdece8, #4a1d17);
-    --pill-broken-text: light-dark(#852517, #ffc4b8);
-    --pill-broken-dot: light-dark(#b93724, #ff7f69);
     --pill-unverified-bg: light-dark(#fef3db, #46330a);
     --pill-unverified-text: light-dark(#6e4a05, #ffdf9b);
     --pill-unverified-dot: light-dark(#b47805, #f0b13a);
-    --pill-no-link-bg: light-dark(#eaecea, #2a3330);
-    --pill-no-link-text: light-dark(#333d37, #d4ddd7);
-    --pill-no-link-dot: light-dark(#55625a, #9aa8a0);
   }
 
   :root[data-theme="light"] {
@@ -104,7 +93,6 @@
 
   .govuk-heading-xl,
   .govuk-heading-l,
-  .govuk-heading-m,
   .govuk-heading-s {
     color: var(--heading);
   }
@@ -125,9 +113,7 @@
   }
 
   .govuk-body,
-  .govuk-list,
-  .govuk-details,
-  .govuk-table {
+  .govuk-list {
     font-size: 1.125rem;
     line-height: 1.5;
   }
@@ -163,7 +149,6 @@
 
   a:focus,
   button:focus,
-  summary:focus,
   pre:focus {
     outline: 3px solid var(--focus);
     outline-offset: 2px;
@@ -210,29 +195,10 @@
     color: var(--button-secondary-text);
   }
 
-  .govuk-inset-text,
-  .govuk-details__text {
+  .govuk-inset-text {
     background-color: var(--surface);
     border-left-color: var(--accent);
     color: var(--text);
-  }
-
-  .govuk-details__summary {
-    color: var(--link);
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-  }
-
-  .govuk-details__summary:focus,
-  .govuk-details__summary:focus .govuk-details__summary-text {
-    background-color: transparent;
-    color: var(--link);
-    box-shadow: none;
-  }
-
-  .govuk-details__summary-text {
-    color: var(--link);
   }
 
   @media (prefers-reduced-motion: reduce) {

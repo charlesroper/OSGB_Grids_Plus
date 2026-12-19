@@ -19,6 +19,8 @@ from fetch_enrichments import publish_release_assets
 from pipeline_common import (
     DATASET_CRS,
     DEFAULT_DATA_LICENCE,
+    DEFAULT_HF_REPO,
+    DEFAULT_HF_VICE_COUNTY_REPO,
     DEFAULT_REPO,
     GRID_LAYER_ORDER,
     RELEASE_TAG,
@@ -29,9 +31,9 @@ from pipeline_common import (
     dataset_version,
     sha256_file,
 )
+from pipeline_common import fmt_bytes as _fmt_bytes
+from pipeline_common import fmt_int as _fmt_int
 
-DEFAULT_HF_REPO = "charlesroper/osgb-grids-plus"
-DEFAULT_HF_VICE_COUNTY_REPO = "charlesroper/osgb-grids-plus-vice-county"
 HF_PERMISSIVE_PARQUETS = (
     "bng_admin_bridge.parquet",
     "bng_entities.parquet",
@@ -160,14 +162,6 @@ def term_key_markdown(repo: str = DEFAULT_REPO) -> str:
             f"For full definitions and procedures, read [`GLOSSARY.md`]({base}/GLOSSARY.md) and [`docs/RUNBOOK.md`]({base}/docs/RUNBOOK.md).",
         ]
     )
-
-
-def _fmt_int(value: Any) -> str:
-    if isinstance(value, bool) or value is None:
-        return "—"
-    if isinstance(value, int):
-        return f"{value:,}"
-    return str(value)
 
 
 def _fmt_sha_change(old_sha: str | None, new_sha: str | None) -> str:
@@ -750,14 +744,6 @@ def promote_staging_assets(
             publish_release_assets(paths_to_upload, release_tag=target_tag, repo=repo)
 
     return {"status": "ok", "promoted": promoted, "skipped": skipped}
-
-
-def _fmt_bytes(size_bytes: int) -> str:
-    if size_bytes >= 1024 * 1024:
-        return f"{size_bytes / (1024 * 1024):.1f} MiB"
-    if size_bytes >= 1024:
-        return f"{size_bytes / 1024:.1f} KiB"
-    return f"{size_bytes} B"
 
 
 def _asset_licence_label(filename: str) -> str:

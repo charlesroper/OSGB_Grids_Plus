@@ -30,6 +30,7 @@ British National Grid (`EPSG:27700`) dataset generator and geospatial pipeline b
 - `verify_pipeline.py` — verify CRS, schemas, parity, snapshot hashes, and manifest hashes.
 - `check_upstream.py` — probe upstream endpoints for boundary changes.
 - `build_cartography.py` — regenerate SVG preview maps in `docs/assets/`.
+- `build_site.py` — render the static GitHub Pages landing site and assemble `_site/`.
 - `benchmark_subdivide.py` — benchmark raw versus subdivided spatial joins.
 - `ci_sync.py` — CI helpers for staging promotion, **CalVer** releases, Hugging Face mirror sync, PR summaries, and alerts.
 

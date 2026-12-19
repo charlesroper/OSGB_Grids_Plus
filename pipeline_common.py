@@ -12,11 +12,16 @@ if TYPE_CHECKING:
 
 RELEASE_TAG = "boundaries-cache"
 DEFAULT_REPO = "charlesroper/OSGB_Grids_Plus"
+DEFAULT_HF_REPO = "charlesroper/osgb-grids-plus"
+DEFAULT_HF_VICE_COUNTY_REPO = "charlesroper/osgb-grids-plus-vice-county"
 LATEST_RELEASE_TAG = "latest"
 LATEST_DOWNLOAD_URL = f"https://github.com/{DEFAULT_REPO}/releases/latest/download/"
 DATASET_CRS = "EPSG:27700"
 DEFAULT_DATA_LICENCE = "CC-BY-4.0"
 VICE_COUNTY_LICENCE = "GPL-3.0-only"
+BRIDGE_ASSET_NAME = "bng_admin_bridge.parquet"
+VICE_COUNTY_BRIDGE_ASSET_NAME = "bng_admin_bridge_vice_county.parquet"
+VICE_COUNTY_DOMAIN = "vice_county"
 OS_BDLINE_API = (
     "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage"
 )
@@ -118,6 +123,31 @@ def open_duckdb() -> duckdb.DuckDBPyConnection:
     con.execute("SET geometry_always_xy = true;")
     con.execute("SET geometry_minimum_shredding_size = 0;")
     return con
+
+
+def spdx_licence(licence: str) -> str:
+    # shortcut: passes unmapped strings through; raise ValueError if enrichments.toml adds new licences
+    return {"OGL v3.0": "OGL-UK-3.0", "GPL-3.0": VICE_COUNTY_LICENCE}.get(licence, licence)
+
+
+def target_bridge_file(domain: str) -> str:
+    return VICE_COUNTY_BRIDGE_ASSET_NAME if domain == VICE_COUNTY_DOMAIN else BRIDGE_ASSET_NAME
+
+
+def fmt_int(value: Any) -> str:
+    if isinstance(value, bool) or value is None:
+        return "—"
+    if isinstance(value, int):
+        return f"{value:,}"
+    return str(value)
+
+
+def fmt_bytes(size_bytes: int) -> str:
+    if size_bytes >= 1024 * 1024:
+        return f"{size_bytes / (1024 * 1024):.1f} MiB"
+    if size_bytes >= 1024:
+        return f"{size_bytes / 1024:.1f} KiB"
+    return f"{size_bytes} B"
 
 
 def sha256_file(path: Path) -> str:

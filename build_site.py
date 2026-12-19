@@ -12,15 +12,23 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from ci_sync import DEFAULT_HF_REPO, DEFAULT_HF_VICE_COUNTY_REPO, _fmt_bytes, _fmt_int
 from pipeline_common import (
+    BRIDGE_ASSET_NAME,
     DATASET_CRS,
     DEFAULT_DATA_LICENCE,
+    DEFAULT_HF_REPO,
+    DEFAULT_HF_VICE_COUNTY_REPO,
     DEFAULT_REPO,
     GRID_LAYER_ORDER,
     LATEST_DOWNLOAD_URL,
+    LATEST_RELEASE_TAG,
+    VICE_COUNTY_BRIDGE_ASSET_NAME,
     VICE_COUNTY_LICENCE,
     atomic_write_text,
+    fmt_bytes,
+    fmt_int,
+    spdx_licence,
+    target_bridge_file,
 )
 
 DEFAULT_SITE_DIR = Path("site")
@@ -47,14 +55,14 @@ GRID_LAYER_META: dict[str, tuple[str, str, str]] = {
 SUPPORTING_ASSETS: tuple[tuple[str, str, str, str, str], ...] = (
     (
         "bng_admin_bridge",
-        "bng_admin_bridge.parquet",
+        BRIDGE_ASSET_NAME,
         "Administrative Bridge (six OGL-UK-3.0 Domains)",
         f"{DEFAULT_DATA_LICENCE} + OGL-UK-3.0",
         "permissive",
     ),
     (
         "bng_admin_bridge_vice_county",
-        "bng_admin_bridge_vice_county.parquet",
+        VICE_COUNTY_BRIDGE_ASSET_NAME,
         "Administrative Bridge: Watsonian vice-counties (Parquet-only)",
         VICE_COUNTY_LICENCE,
         "vice_county",
@@ -75,19 +83,15 @@ SUPPORTING_ASSETS: tuple[tuple[str, str, str, str, str], ...] = (
     ),
 )
 
-SPDX_MAP: dict[str, str] = {
-    "OGL v3.0": "OGL-UK-3.0",
-    "GPL-3.0": VICE_COUNTY_LICENCE,
-}
-
 
 def _esc(value: object) -> str:
     return html.escape(str(value), quote=True)
 
 
-def _normalise_licence(raw: object) -> str:
-    text = str(raw or "—")
-    return SPDX_MAP.get(text, text)
+def _as_int(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
 
 
 def _licence_badge(licence: str) -> str:
@@ -101,10 +105,8 @@ def _licence_badge(licence: str) -> str:
 
 
 def _fmt_size(entry: dict[str, Any]) -> str:
-    size = entry.get("size_bytes")
-    if isinstance(size, int) and not isinstance(size, bool):
-        return _fmt_bytes(size)
-    return "—"
+    size = _as_int(entry.get("size_bytes"))
+    return fmt_bytes(size) if size is not None else "—"
 
 
 def _date_only(raw: str | None) -> str:
@@ -113,15 +115,37 @@ def _date_only(raw: str | None) -> str:
     return raw.strip()[:10] or "—"
 
 
+def _resolve_release_urls(
+    *,
+    repo: str,
+    manifest: dict[str, Any],
+    release_tag: str | None,
+) -> tuple[str, str, str]:
+    resolved_tag = (release_tag or "").strip() or str(
+        manifest.get("release_tag") or LATEST_RELEASE_TAG
+    )
+    repo_url = f"https://github.com/{repo}"
+    if resolved_tag == LATEST_RELEASE_TAG:
+        release_page_url = f"{repo_url}/releases/latest"
+        manifest_dl = str(manifest.get("download_url") or "")
+        if repo == DEFAULT_REPO and manifest_dl:
+            github_download_base = manifest_dl.rstrip("/") + "/"
+        elif repo == DEFAULT_REPO:
+            github_download_base = LATEST_DOWNLOAD_URL
+        else:
+            github_download_base = f"{repo_url}/releases/latest/download/"
+    else:
+        release_page_url = f"{repo_url}/releases/tag/{resolved_tag}"
+        github_download_base = f"{repo_url}/releases/download/{resolved_tag}/"
+    return resolved_tag, release_page_url, github_download_base
+
+
 def render_site_html(
     *,
     template: str,
     manifest: dict[str, Any],
     snapshots: dict[str, Any],
     repo: str = DEFAULT_REPO,
-    hf_repo: str = DEFAULT_HF_REPO,
-    hf_vc_repo: str = DEFAULT_HF_VICE_COUNTY_REPO,
-    pages_url: str = DEFAULT_PAGES_URL,
     release_tag: str | None = None,
     release_date: str | None = None,
 ) -> str:
@@ -131,17 +155,14 @@ def render_site_html(
     snap_domains = snapshots.get("domains", {})
     versions = manifest.get("versions", {})
 
-    resolved_tag = (release_tag or "").strip() or str(manifest.get("release_tag") or "latest")
+    resolved_tag, release_page_url, github_download_base = _resolve_release_urls(
+        repo=repo,
+        manifest=manifest,
+        release_tag=release_tag,
+    )
     repo_url = f"https://github.com/{repo}"
-    if resolved_tag == "latest":
-        release_page_url = f"{repo_url}/releases/latest"
-        github_download_base = LATEST_DOWNLOAD_URL
-    else:
-        release_page_url = f"{repo_url}/releases/tag/{resolved_tag}"
-        github_download_base = f"{repo_url}/releases/download/{resolved_tag}/"
-
-    hf_repo_url = f"https://huggingface.co/datasets/{hf_repo}"
-    hf_vc_repo_url = f"https://huggingface.co/datasets/{hf_vc_repo}"
+    hf_repo_url = f"https://huggingface.co/datasets/{DEFAULT_HF_REPO}"
+    hf_vc_repo_url = f"https://huggingface.co/datasets/{DEFAULT_HF_VICE_COUNTY_REPO}"
     hf_resolve_base = f"{hf_repo_url}/resolve/main"
     hf_vc_resolve_base = f"{hf_vc_repo_url}/resolve/main"
 
@@ -153,8 +174,8 @@ def render_site_html(
     for layer in GRID_LAYER_ORDER:
         tile_size, naming_rule, example_ref = GRID_LAYER_META[layer]
         entry = outputs.get(layer, {})
-        rows = entry.get("rows")
-        if isinstance(rows, int) and not isinstance(rows, bool):
+        rows = _as_int(entry.get("rows"))
+        if rows is not None:
             total_tiles += rows
         filename = f"{layer}.parquet"
         gh_url = _esc(f"{github_download_base}{filename}")
@@ -165,7 +186,7 @@ def render_site_html(
             f"<td>{_esc(tile_size)}</td>"
             f"<td>{_esc(naming_rule)}</td>"
             f"<td><code>{_esc(example_ref)}</code></td>"
-            f'<td class="num">{_esc(_fmt_int(rows))}</td>'
+            f'<td class="num">{_esc(fmt_int(rows))}</td>'
             f'<td class="num">{_esc(_fmt_size(entry))}</td>'
             f'<td><span class="asset-links"><a class="govuk-link" href="{gh_url}">GitHub</a>'
             f'<a class="govuk-link" href="{hf_url}">HF CORS</a></span></td>'
@@ -188,7 +209,7 @@ def render_site_html(
             "              <tr>"
             f"<td><code>{_esc(filename)}</code></td>"
             f"<td>{_esc(description)}</td>"
-            f'<td class="num">{_esc(_fmt_int(entry.get("rows")))}</td>'
+            f'<td class="num">{_esc(fmt_int(_as_int(entry.get("rows"))))}</td>'
             f'<td class="num">{_esc(_fmt_size(entry))}</td>'
             f"<td>{_licence_badge(licence)}</td>"
             f'<td><span class="asset-links"><a class="govuk-link" href="{gh_url}">GitHub</a>'
@@ -196,34 +217,30 @@ def render_site_html(
             "</tr>"
         )
 
-    domain_keys = list(enrich_domains.keys()) or list(snap_domains.keys())
+    domain_keys = list(dict.fromkeys([*enrich_domains.keys(), *snap_domains.keys()]))
     domain_rows: list[str] = []
     total_entities = 0
     for domain in domain_keys:
         m_meta = enrich_domains.get(domain, {})
         s_meta = snap_domains.get(domain, {})
-        entity_count = s_meta.get("entity_count")
-        if isinstance(entity_count, int) and not isinstance(entity_count, bool):
+        entity_count = _as_int(s_meta.get("entity_count"))
+        if entity_count is not None:
             total_entities += entity_count
-        licence = _normalise_licence(s_meta.get("licence"))
-        target_file = (
-            "bng_admin_bridge_vice_county.parquet"
-            if licence == VICE_COUNTY_LICENCE
-            else "bng_admin_bridge.parquet"
-        )
+        licence = spdx_licence(str(s_meta.get("licence") or "—"))
+        target_file = target_bridge_file(domain)
         domain_rows.append(
             "              <tr>"
             f"<td><code>{_esc(domain)}</code></td>"
             f"<td>{_esc(s_meta.get('name', domain))}</td>"
-            f'<td class="num">{_esc(_fmt_int(entity_count))}</td>'
-            f'<td class="num">{_esc(_fmt_int(m_meta.get("bridge_rows")))}</td>'
+            f'<td class="num">{_esc(fmt_int(entity_count))}</td>'
+            f'<td class="num">{_esc(fmt_int(_as_int(m_meta.get("bridge_rows"))))}</td>'
             f"<td><code>{_esc(target_file)}</code></td>"
             f"<td>{_licence_badge(licence)}</td>"
             "</tr>"
         )
 
     replacements = {
-        "{{PAGES_URL}}": _esc(pages_url),
+        "{{PAGES_URL}}": _esc(DEFAULT_PAGES_URL),
         "{{REPO_URL}}": _esc(repo_url),
         "{{RELEASE_PAGE_URL}}": _esc(release_page_url),
         "{{RELEASE_TAG_LABEL}}": _esc(resolved_tag),
@@ -234,12 +251,12 @@ def render_site_html(
         "{{VICE_COUNTY_LICENCE}}": _esc(VICE_COUNTY_LICENCE),
         "{{DUCKDB_VERSION}}": _esc(versions.get("duckdb") or "—"),
         "{{TERRIO_VERSION}}": _esc(versions.get("terrio") or "—"),
-        "{{TOTAL_GRID_TILES}}": _esc(_fmt_int(total_tiles)),
-        "{{DOMAIN_COUNT}}": _esc(_fmt_int(len(domain_keys))),
-        "{{TOTAL_ENTITIES}}": _esc(_fmt_int(total_entities)),
+        "{{TOTAL_GRID_TILES}}": _esc(fmt_int(total_tiles)),
+        "{{DOMAIN_COUNT}}": _esc(fmt_int(len(domain_keys))),
+        "{{TOTAL_ENTITIES}}": _esc(fmt_int(total_entities)),
         "{{HF_REPO_URL}}": _esc(hf_repo_url),
         "{{HF_VC_REPO_URL}}": _esc(hf_vc_repo_url),
-        "{{HF_VC_REPO_ID}}": _esc(hf_vc_repo),
+        "{{HF_VC_REPO_ID}}": _esc(DEFAULT_HF_VICE_COUNTY_REPO),
         "{{HF_RESOLVE_BASE}}": _esc(hf_resolve_base),
         "{{GITHUB_DOWNLOAD_BASE}}": _esc(github_download_base),
         "{{GRID_ROWS}}": "\n".join(grid_rows),

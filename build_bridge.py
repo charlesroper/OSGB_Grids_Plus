@@ -26,24 +26,26 @@ from fetch_enrichments import (
 )
 from pipeline_common import (
     ATTRIBUTION_PREFIX,
+    BRIDGE_ASSET_NAME,
     DATASET_CRS,
     DEFAULT_DATA_LICENCE,
     DEFAULT_REPO,
     LATEST_DOWNLOAD_URL,
     LATEST_RELEASE_TAG,
     RELEASE_TAG,
+    VICE_COUNTY_BRIDGE_ASSET_NAME,
+    VICE_COUNTY_DOMAIN,
     VICE_COUNTY_LICENCE,
     dataset_version,
     open_duckdb,
     parquet_kv_metadata_sql,
     sha256_file,
+    spdx_licence,
+    target_bridge_file,
 )
 
 DIST_DIR = Path("dist")
 BRIDGE_CACHE_DIR = Path("data/cache/bridge")
-BRIDGE_ASSET_NAME = "bng_admin_bridge.parquet"
-VICE_COUNTY_BRIDGE_ASSET_NAME = "bng_admin_bridge_vice_county.parquet"
-VICE_COUNTY_DOMAIN = "vice_county"
 BRIDGE_PARQUET = DIST_DIR / BRIDGE_ASSET_NAME
 VICE_COUNTY_BRIDGE_PARQUET = DIST_DIR / VICE_COUNTY_BRIDGE_ASSET_NAME
 ENTITIES_PARQUET = DIST_DIR / "bng_entities.parquet"
@@ -246,15 +248,6 @@ def _write_bridge_subset(
     _copy_parquet_atomic(con, select_sql, output_path, kv_sql=kv_sql)
 
 
-def _spdx_licence(licence: str) -> str:
-    # shortcut: passes unmapped strings through; raise ValueError if enrichments.toml adds new licences
-    return {"OGL v3.0": "OGL-UK-3.0", "GPL-3.0": "GPL-3.0-only"}.get(licence, licence)
-
-
-def _target_bridge_file(domain: str) -> str:
-    return VICE_COUNTY_BRIDGE_ASSET_NAME if domain == VICE_COUNTY_DOMAIN else BRIDGE_ASSET_NAME
-
-
 def _write_entities_lookup(
     con: duckdb.DuckDBPyConnection,
     enrichments: list[Enrichment],
@@ -285,8 +278,8 @@ def _write_entities_lookup(
             """,
             [
                 enrichment.domain,
-                _spdx_licence(enrichment.licence),
-                _target_bridge_file(enrichment.domain),
+                spdx_licence(enrichment.licence),
+                target_bridge_file(enrichment.domain),
             ],
         )
     _copy_parquet_atomic(

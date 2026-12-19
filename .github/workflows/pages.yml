@@ -3,6 +3,8 @@ name: Deploy GitHub Pages site
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'manifest.json'
   workflow_dispatch:
   workflow_run:
     workflows: ["CalVer Dataset Release"]
@@ -39,9 +41,8 @@ jobs:
           set -euo pipefail
           TAG=""
           PUBLISHED_AT=""
-          if META=$(gh release view --repo "${{ github.repository }}" --json tagName,publishedAt 2>/dev/null); then
-            TAG=$(uv run python -c 'import json, sys; print(json.loads(sys.argv[1]).get("tagName", ""))' "$META")
-            PUBLISHED_AT=$(uv run python -c 'import json, sys; print(json.loads(sys.argv[1]).get("publishedAt", ""))' "$META")
+          if META=$(gh release view --repo "${{ github.repository }}" --json tagName,publishedAt --jq '[.tagName // "", .publishedAt // ""] | @tsv' 2>/dev/null); then
+            IFS=$'\t' read -r TAG PUBLISHED_AT <<< "$META"
           else
             echo "Latest GitHub Release unavailable; falling back to manifest.json metadata."
           fi
@@ -49,11 +50,14 @@ jobs:
           echo "published_at=${PUBLISHED_AT}" >> "$GITHUB_OUTPUT"
 
       - name: Build Pages bundle
+        env:
+          RELEASE_TAG: ${{ steps.release-meta.outputs.tag }}
+          RELEASE_DATE: ${{ steps.release-meta.outputs.published_at }}
         run: |
           set -euo pipefail
           ARGS=(--out-dir _site)
-          [ -n "${{ steps.release-meta.outputs.tag }}" ] && ARGS+=(--release-tag "${{ steps.release-meta.outputs.tag }}")
-          [ -n "${{ steps.release-meta.outputs.published_at }}" ] && ARGS+=(--release-date "${{ steps.release-meta.outputs.published_at }}")
+          [ -n "${RELEASE_TAG}" ] && ARGS+=(--release-tag "${RELEASE_TAG}")
+          [ -n "${RELEASE_DATE}" ] && ARGS+=(--release-date "${RELEASE_DATE}")
           uv run build_site.py "${ARGS[@]}"
 
       - name: Upload Pages artifact
