@@ -173,13 +173,18 @@ def render_data_diff_markdown(
             f"{_fmt_sha_change(old_sha, new_sha)} |"
         )
 
-    old_bridge = old_outputs.get("bng_admin_bridge", {})
-    new_bridge = new_outputs.get("bng_admin_bridge", {})
-    lines.append(
-        f"| `bng_admin_bridge` | {_fmt_int(old_bridge.get('rows'))} -> "
-        f"{_fmt_int(new_bridge.get('rows'))} | "
-        f"{_fmt_sha_change(old_bridge.get('sha256'), new_bridge.get('sha256'))} |"
-    )
+    for output_name in (
+        "bng_admin_bridge",
+        "bng_admin_bridge_vice_county",
+        "bng_entities",
+    ):
+        old_output = old_outputs.get(output_name, {})
+        new_output = new_outputs.get(output_name, {})
+        lines.append(
+            f"| `{output_name}` | {_fmt_int(old_output.get('rows'))} -> "
+            f"{_fmt_int(new_output.get('rows'))} | "
+            f"{_fmt_sha_change(old_output.get('sha256'), new_output.get('sha256'))} |"
+        )
     return "\n".join(lines)
 
 

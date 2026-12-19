@@ -103,6 +103,10 @@ def _snapshots(*, park_entities: int = 15, park_sha: str = "aaaa00001111") -> di
 def test_render_data_diff_and_pr_body_ste80_clarity():
     old_m = _manifest(tile_100_rows=60, bridge_country_rows=320000, grid_100_sha="22222222bbbb")
     new_m = _manifest(tile_100_rows=61, bridge_country_rows=320150, grid_100_sha="ffff99990000")
+    old_m["outputs"]["bng_admin_bridge_vice_county"] = {"rows": 10, "sha256": "aaaa"}
+    new_m["outputs"]["bng_admin_bridge_vice_county"] = {"rows": 12, "sha256": "bbbb"}
+    old_m["outputs"]["bng_entities"] = {"rows": 1057, "sha256": "cccc"}
+    new_m["outputs"]["bng_entities"] = {"rows": 1058, "sha256": "dddd"}
     old_s = _snapshots(park_entities=15, park_sha="aaaa00001111")
     new_s = _snapshots(park_entities=16, park_sha="bbbb99998888")
 
@@ -112,6 +116,8 @@ def test_render_data_diff_and_pr_body_ste80_clarity():
     assert "320,000 -> 320,150" in diff_md
     assert "60 -> 61" in diff_md
     assert "aaaa0000 -> bbbb9999" in diff_md
+    assert "| `bng_admin_bridge_vice_county` | 10 -> 12 | `aaaa -> bbbb` |" in diff_md
+    assert "| `bng_entities` | 1,057 -> 1,058 | `cccc -> dddd` |" in diff_md
 
     body = ci_sync.render_pr_body(
         old_m,
