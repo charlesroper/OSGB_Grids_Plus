@@ -32,6 +32,7 @@ Base URL: https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/downlo
 - [Decoupled Boundary Snapshots ADR](https://raw.githubusercontent.com/charlesroper/OSGB_Grids_Plus/main/docs/adr/0001-decoupled-boundary-snapshots.md)
 - [Staged sync and CalVer releases ADR](https://raw.githubusercontent.com/charlesroper/OSGB_Grids_Plus/main/docs/adr/0002-staged-sync-and-calver-releases.md)
 - [Vice-county bridge split ADR](https://raw.githubusercontent.com/charlesroper/OSGB_Grids_Plus/main/docs/adr/0003-vice-county-bridge-split.md)
+- [GitHub Pages site and Hugging Face CORS mirror ADR](https://raw.githubusercontent.com/charlesroper/OSGB_Grids_Plus/main/docs/adr/0004-pages-site-and-huggingface-cors-mirror.md)
 - [Citation metadata](https://raw.githubusercontent.com/charlesroper/OSGB_Grids_Plus/main/CITATION.cff)
 
 ## Licensing

@@ -1,0 +1,21 @@
+# GitHub Pages site and dual-repository Hugging Face CORS mirror
+
+GitHub Release asset URLs do not include browser CORS headers, so pure browser apps (such as GeoLibre and RustGIS web) cannot stream release Parquet files directly from a URL. We keep GitHub Releases (`Latest` bare **CalVer** tags, per ADR-0002) as the sole canonical release source, add a static GitHub Pages landing and documentation site (`site/index.html` using the `govuk-frontend` + `Alegreya` / `Alegreya Sans` `light-dark()` design system from `idsignpost`, rendered with live counts from `manifest.json` and `enrichment_snapshots.json`, plus root `llms.txt`), and mirror the published Parquet files and metadata to two separate Hugging Face Datasets repositories for CORS-enabled streaming, Hub discovery and auto-generated MLCroissant metadata:
+
+- `charlesroper/osgb-grids-plus` (`CC-BY-4.0` / `OGL-UK-3.0`): the seven **Grid Tile** Parquet files, `bng_admin_bridge.parquet`, `bng_entities.parquet` (factual catalogue metadata only, matching ADR-0003), plus `manifest.json`, `enrichment_snapshots.json`, `datapackage.json`, `SHA256SUMS`, `NOTICE` and permissive `LICENSES/` files.
+- `charlesroper/osgb-grids-plus-vice-county` (`GPL-3.0-only`): `bng_admin_bridge_vice_county.parquet`, plus `manifest.json`, `enrichment_snapshots.json`, `SHA256SUMS`, `NOTICE` and `LICENSES/GPL-3.0-only.txt`.
+
+## Considered Options
+
+- **Serve CORS-enabled Parquet directly from GitHub Pages:** Rejected. Although all 10 Parquet files total ~16.5MB and GitHub Pages sends `Access-Control-Allow-Origin: *` with HTTP `Range` support, hosting binary data on Pages forfeits Hugging Face Hub discoverability, Dataset Viewer and auto-generated MLCroissant metadata, and mixes dataset CDN traffic with the documentation site.
+- **Mirror all Parquet files (including `vice_county`) into one Hugging Face dataset repository:** Rejected because Hugging Face attaches top-level `license:` metadata and auto-generated MLCroissant to the whole repository; bundling `GPL-3.0-only` rows into the primary repository would undermine the permissive default established in ADR-0003.
+- **Mirror `osgb_grids.gpkg` (238MB) and `boundaries-cache` **Boundary Snapshots** to Hugging Face:** Rejected to keep the Hugging Face repositories focused on browser-streamable Parquet and metadata; desktop GeoPackage and raw **Boundary Snapshot** archives stay on GitHub Releases.
+- **Make Hugging Face sync a blocking step inside the GitHub Release job:** Rejected so a third-party outage, rate limit or expired `HF_TOKEN` never blocks a monthly **CalVer** release on GitHub.
+
+## Consequences
+
+- **Non-blocking downstream sync:** `release.yml` publishes the canonical **CalVer** GitHub Release first, then runs Hugging Face sync as a separate downstream job via `huggingface_hub`. When `HF_TOKEN` is unset, the job skips cleanly and writes a notice to the step summary.
+- **Stable and pinned CORS URLs:** Each sync commits canonical filenames to `main` (giving stable `.../resolve/main/<file>.parquet` URLs for browser previews and DuckDB-WASM) and creates a matching bare **CalVer** Git tag (for example `2026.12.2`) on both Hugging Face repositories for pinned reproducibility.
+- **Explicit Dataset Card `configs:`:** Because the seven **Grid Tile** files, `bng_admin_bridge.parquet` and `bng_entities.parquet` have different schemas, the sync script keeps canonical filenames at the repository root (preserving `SHA256SUMS` and `datapackage.json` paths) and generates explicit `configs:` in each Hugging Face `README.md` YAML frontmatter so Dataset Viewer and MLCroissant index every table cleanly.
+- **Single source of truth for site assets:** The GitHub Pages workflow renders `site/index.html` from `manifest.json` and `enrichment_snapshots.json`, copies root `llms.txt` and `docs/assets/*.svg` into the Pages artifact at deploy time, and skips `llms-full.txt` while the repository documentation remains compact.
+- **Link hierarchy:** Once live, the repository `homepage` points to `https://charlesroper.github.io/OSGB_Grids_Plus/`, while `README.md`, `llms.txt` and the Pages site surface Hugging Face CORS and browser-preview links alongside GitHub Releases. `manifest.json` and `datapackage.json` remain anchored to canonical GitHub Releases URLs so `verify_pipeline.py` stays self-contained on GitHub.
