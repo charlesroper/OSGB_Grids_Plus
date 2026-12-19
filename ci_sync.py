@@ -1018,8 +1018,11 @@ def render_release_notes(
     manifest: dict[str, Any],
     repo: str = DEFAULT_REPO,
     digests: dict[str, str] | None = None,
+    snapshots: dict[str, Any] | None = None,
+    prev_manifest: dict[str, Any] | None = None,
+    prev_snapshots: dict[str, Any] | None = None,
 ) -> str:
-    """Render GitHub Release notes listing every asset, size, SHA-256, URL, and licence summary."""
+    """Render GitHub Release notes listing data changes, assets, digests, URLs, and licences."""
     outputs = manifest.get("outputs", {})
     dl_base = f"https://github.com/{repo}/releases/download/{tag}"
     lines = [
@@ -1028,9 +1031,33 @@ def render_release_notes(
         "British National Grid (`EPSG:27700`, `OSGB36`) datasets across the Great Britain 12NM extent.",
         "This release follows bare CalVer (`YYYY.0M.MICRO`).",
         "",
-        "| Asset | Rows | Size | SHA-256 | Licence | Download |",
-        "| --- | ---: | ---: | --- | --- | --- |",
     ]
+    if prev_manifest is not None and prev_snapshots is not None and snapshots is not None:
+        lines.extend(["### What changed in the data", ""])
+        if has_meaningful_data_diff(prev_manifest, manifest, prev_snapshots, snapshots):
+            lines.extend(
+                [
+                    "- **What changed:** One or more **Boundary Snapshot** or boundary cache SHA-256 hashes changed since the previous **Latest** release.",
+                    "- **Why:** Aligns published **Grid Tiles** and **Administrative Bridge** tables with updated upstream UK boundaries.",
+                    "",
+                    render_data_diff_markdown(prev_manifest, manifest, prev_snapshots, snapshots),
+                    "",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    "- **What changed:** No **Boundary Snapshot** or boundary cache SHA-256 hashes changed since the previous **Latest** release (rebuild or metadata update).",
+                    "- **Why:** Keeps published files, metadata, and checksums current with this repository state.",
+                    "",
+                ]
+            )
+    lines.extend(
+        [
+            "| Asset | Rows | Size | SHA-256 | Licence | Download |",
+            "| --- | ---: | ---: | --- | --- | --- |",
+        ]
+    )
     for asset in assets:
         row_key = _asset_row_key(asset.name)
         rows_label = _fmt_int(outputs.get(row_key, {}).get("rows")) if row_key else "—"
@@ -1057,6 +1084,8 @@ def render_release_notes(
             "",
             "Verify downloads with `sha256sum -c SHA256SUMS`.",
             "",
+            f"For pipeline, code, and documentation changes, see [`CHANGELOG.md`](https://github.com/{repo}/blob/main/CHANGELOG.md).",
+            "",
             term_key_markdown(repo),
         ]
     )
@@ -1072,6 +1101,8 @@ def publish_calver_release(
     snapshots_path: Path = Path("enrichment_snapshots.json"),
     datapackage_path: Path = Path("datapackage.json"),
     sha256sums_path: Path | None = None,
+    prev_manifest_path: Path | None = None,
+    prev_snapshots_path: Path | None = None,
 ) -> str:
     """Publish a bare CalVer GitHub Release marked Latest with all dist deliverables."""
     sums_path = sha256sums_path if sha256sums_path is not None else dist_dir / "SHA256SUMS"
@@ -1095,8 +1126,26 @@ def publish_calver_release(
     digests = _read_sha256sums_map(sums_path)
     digests[sums_path.name] = sha256_file(sums_path)
     manifest = json.loads(manifest_path.read_text())
+    snapshots = json.loads(snapshots_path.read_text()) if snapshots_path.exists() else None
+    prev_manifest = (
+        json.loads(prev_manifest_path.read_text())
+        if prev_manifest_path is not None and prev_manifest_path.exists()
+        else None
+    )
+    prev_snapshots = (
+        json.loads(prev_snapshots_path.read_text())
+        if prev_snapshots_path is not None and prev_snapshots_path.exists()
+        else None
+    )
     notes = render_release_notes(
-        tag=tag, assets=assets, manifest=manifest, repo=repo, digests=digests
+        tag=tag,
+        assets=assets,
+        manifest=manifest,
+        repo=repo,
+        digests=digests,
+        snapshots=snapshots,
+        prev_manifest=prev_manifest,
+        prev_snapshots=prev_snapshots,
     )
 
     create_res = subprocess.run(
@@ -1201,6 +1250,8 @@ def main(argv: list[str] | None = None) -> int:
     rel_p = sub.add_parser("publish-release", help="Publish bare CalVer release marked Latest.")
     rel_p.add_argument("--tag", required=True)
     rel_p.add_argument("--repo", default=DEFAULT_REPO)
+    rel_p.add_argument("--prev-manifest", type=Path, default=None)
+    rel_p.add_argument("--prev-snapshots", type=Path, default=None)
     rel_p.add_argument("--json-out", type=Path, default=None)
 
     args = parser.parse_args(argv)
@@ -1317,7 +1368,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "publish-release":
-        url = publish_calver_release(tag=args.tag, repo=args.repo)
+        url = publish_calver_release(
+            tag=args.tag,
+            repo=args.repo,
+            prev_manifest_path=args.prev_manifest,
+            prev_snapshots_path=args.prev_snapshots,
+        )
         if args.json_out is not None:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(json.dumps({"tag": args.tag, "url": url}, indent=2) + "\n")

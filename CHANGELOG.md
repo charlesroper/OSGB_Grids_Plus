@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Separate data release notes from code changelog
+
+- **What changed:** Updated `ci_sync.py` and `.github/workflows/release.yml` so **CalVer** GitHub Release notes compare the build against the previous **Latest** release's manifests, prepend a **What changed in the data** block (with a diff table or rebuild/metadata note), and link to `CHANGELOG.md` for pipeline and code changes. Documented this separation in `CONTRIBUTING.md`, `AGENTS.md`, and `docs/RUNBOOK.md`.
+- **Why:** GitHub Releases in this repository publish data, not software. Keeping routine data diffs in release notes and code/contract history in `CHANGELOG.md` keeps release emails clear and relevant for data consumers.
+
 ### Release metadata, integrity, and verifier contract (`#21`)
 
 - **What changed:** Both `manifest.json` and `enrichment_snapshots.json` now use `"schema_version": "1.0"`. `manifest.json` adds `release_tag`, `download_url`, `crs` (`EPSG:27700`), `licence` (`CC-BY-4.0`), and per-output licences (`GPL-3.0-only` only on `bng_admin_bridge_vice_county`). `enrichment_snapshots.json` records the official Ordnance Survey Boundary-Line API URL instead of `data/raw/bdline_gb.gpkg`. New `datapackage.json` (Frictionless v2, derived from both manifests) and `dist/SHA256SUMS` accompany every release. Release notes now list all 15 files with sizes, SHA-256 digests, direct download URLs, and a licence summary, and use `Eryri` (`W18000003`) instead of `Snowdonia`. `verify_pipeline.py` enforces all new invariants.

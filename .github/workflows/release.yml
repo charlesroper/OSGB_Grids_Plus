@@ -72,10 +72,19 @@ jobs:
         run: |
           set -euo pipefail
           echo "::group::Compute bare CalVer tag and publish Release"
+          PREV_BASE="https://github.com/${{ github.repository }}/releases/latest/download"
+          PREV_ARGS=()
+          if curl -fsSL --retry 3 --retry-delay 5 -o /tmp/prev_manifest.json "${PREV_BASE}/manifest.json" \
+             && curl -fsSL --retry 3 --retry-delay 5 -o /tmp/prev_snapshots.json "${PREV_BASE}/enrichment_snapshots.json"; then
+            PREV_ARGS=(--prev-manifest /tmp/prev_manifest.json --prev-snapshots /tmp/prev_snapshots.json)
+          else
+            echo "Previous Latest manifests unavailable; publishing without data diff."
+          fi
           CALVER_TAG=$(uv run ci_sync.py next-calver --repo "${{ github.repository }}")
           uv run ci_sync.py publish-release \
             --tag "$CALVER_TAG" \
             --repo "${{ github.repository }}" \
+            "${PREV_ARGS[@]}" \
             --json-out /tmp/release.json
           RELEASE_URL=$(uv run python -c 'import json; print(json.loads(open("/tmp/release.json").read())["url"])')
           echo "tag=${CALVER_TAG}" >> "$GITHUB_OUTPUT"

@@ -139,7 +139,7 @@ Triggers on `push` to `main` when `manifest.json` changes (or via `workflow_disp
 2. Hydrate `gb_12nm_subdivided.parquet` and `boundary_sources.json` from `boundaries-cache`, then run `uv run build_grids.py` and `uv run build_bridge.py` using only saved boundary files from `boundaries-cache`, with no requests to external UK agency servers.
 3. Generate `datapackage.json` and `dist/SHA256SUMS` via `uv run ci_sync.py generate-metadata`.
 4. Run `uv run verify_pipeline.py`.
-5. Compute the next bare CalVer tag (`YYYY.0M.MICRO`, eg `2026.12.0`) via `uv run ci_sync.py next-calver`, publish the release marked `Latest` with all `dist/*`, `manifest.json`, `enrichment_snapshots.json`, `datapackage.json` and `SHA256SUMS` assets via `uv run ci_sync.py publish-release` (reusing the verified metadata files) and mark `boundaries-cache` non-latest.
+5. Download the previous **Latest** release's `manifest.json` and `enrichment_snapshots.json` (when available) so data release notes include a `What changed in the data` diff, compute the next bare CalVer tag (`YYYY.0M.MICRO`, eg `2026.12.0`) via `uv run ci_sync.py next-calver`, publish the release marked `Latest` with all `dist/*`, `manifest.json`, `enrichment_snapshots.json`, `datapackage.json` and `SHA256SUMS` assets via `uv run ci_sync.py publish-release` (reusing the verified metadata files and linking to `CHANGELOG.md` for code changes) and mark `boundaries-cache` non-latest.
 
 ## Visual SVG Inspection
 

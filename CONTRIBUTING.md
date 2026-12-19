@@ -45,7 +45,12 @@ Use short, active sentences (STE-80) and canonical terms from [GLOSSARY.md](GLOS
 - **What changed:** State the concrete change (files, behaviour, or outputs).
 - **Why:** State the significance, problem solved, or benefit to users and maintainers.
 
-Apply this format to [CHANGELOG.md](CHANGELOG.md), pull request descriptions, and human-facing release notes. Keep [docs/FIELD_NOTES.md](docs/FIELD_NOTES.md) on its own five-section engineering template.
+Apply this format to [CHANGELOG.md](CHANGELOG.md), pull request descriptions, and human-facing notes. Keep [docs/FIELD_NOTES.md](docs/FIELD_NOTES.md) on its own five-section engineering template.
+
+Keep software history separate from data releases:
+
+- **`CHANGELOG.md` (project and pipeline):** Human-curated entries for code, schema, licensing, metadata, workflow, and data-contract changes. Do not copy routine monthly boundary refreshes into `CHANGELOG.md`.
+- **GitHub Releases (data release notes):** Automated by `ci_sync.py publish-release` for each **CalVer** (`YYYY.0M.MICRO`) dataset release. Reports what changed in the data vs the previous **Latest** release (or notes a rebuild/metadata update), lists all assets with sizes, SHA-256 digests, URLs, and licences, and links back to `CHANGELOG.md` for code changes.
 
 ## Completion gates
 

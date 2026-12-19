@@ -349,6 +349,8 @@ def test_workflows_contain_required_triggers_permissions_and_safeguards():
     assert "paths:\n      - 'manifest.json'" in release_yml
     assert "promote-staging" in release_yml
     assert "generate-metadata" in release_yml
+    assert "--prev-manifest" in release_yml
+    assert "--prev-snapshots" in release_yml
     assert "next-calver" in release_yml
     assert "publish-release" in release_yml
     assert "verify_pipeline.py" in release_yml
@@ -626,6 +628,80 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
     assert "CC-BY-4.0" in notes
     assert "OGL-UK-3.0" in notes
     assert "GPL-3.0-only" in notes
+    assert (
+        "For pipeline, code, and documentation changes, see "
+        "[`CHANGELOG.md`](https://github.com/owner/repo/blob/main/CHANGELOG.md)."
+    ) in notes
+
+
+def test_render_release_notes_includes_data_diff_for_changed_and_unchanged(tmp_path: Path):
+    asset = tmp_path / "bng_grid_100km.parquet"
+    asset.write_bytes(b"g")
+    old_m = _manifest(boundary_sha="11111111aaaa", tile_100_rows=60)
+    old_s = _snapshots(park_entities=15, park_sha="aaaa00001111")
+
+    unchanged = ci_sync.render_release_notes(
+        tag="2026.12.2",
+        assets=[asset],
+        manifest=old_m,
+        snapshots=old_s,
+        prev_manifest=old_m,
+        prev_snapshots=old_s,
+        repo="owner/repo",
+    )
+    assert "### What changed in the data" in unchanged
+    assert "No **Boundary Snapshot** or boundary cache SHA-256 hashes changed" in unchanged
+    assert "CHANGELOG.md" in unchanged
+
+    new_m = _manifest(boundary_sha="11111111aaaa", tile_100_rows=61)
+    new_s = _snapshots(park_entities=16, park_sha="bbbb99998888")
+    changed = ci_sync.render_release_notes(
+        tag="2026.12.3",
+        assets=[asset],
+        manifest=new_m,
+        snapshots=new_s,
+        prev_manifest=old_m,
+        prev_snapshots=old_s,
+        repo="owner/repo",
+    )
+    assert "### What changed in the data" in changed
+    assert "One or more **Boundary Snapshot** or boundary cache SHA-256 hashes changed" in changed
+    assert "15 -> 16" in changed
+    assert "60 -> 61" in changed
+    assert "CHANGELOG.md" in changed
+
+
+def test_cli_main_publish_release_forwards_prev_manifests(tmp_path: Path, monkeypatch):
+    prev_m = tmp_path / "prev_manifest.json"
+    prev_s = tmp_path / "prev_snapshots.json"
+    prev_m.write_text("{}\n")
+    prev_s.write_text("{}\n")
+    rel_out = tmp_path / "release.json"
+    seen: dict[str, Any] = {}
+
+    def _fake_publish(**kw: Any) -> str:
+        seen.update(kw)
+        return "https://github.com/owner/repo/releases/tag/2026.12.4"
+
+    monkeypatch.setattr(ci_sync, "publish_calver_release", _fake_publish)
+    rc = ci_sync.main(
+        [
+            "publish-release",
+            "--tag",
+            "2026.12.4",
+            "--repo",
+            "owner/repo",
+            "--prev-manifest",
+            str(prev_m),
+            "--prev-snapshots",
+            str(prev_s),
+            "--json-out",
+            str(rel_out),
+        ]
+    )
+    assert rc == 0
+    assert seen["prev_manifest_path"] == prev_m
+    assert seen["prev_snapshots_path"] == prev_s
 
 
 def test_cli_main_dispatches_generate_metadata(tmp_path: Path, monkeypatch):
