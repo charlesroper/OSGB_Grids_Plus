@@ -86,15 +86,29 @@ def _manifest(
 
 def _snapshots(*, park_entities: int = 15, park_sha: str = "aaaa00001111") -> dict[str, Any]:
     return {
-        "schema_version": 1,
+        "schema_version": "1.0",
         "domains": {
             "country": {
+                "name": "GB Countries",
                 "entity_count": 3,
+                "sources": [{"source": "https://example.test/country"}],
                 "subdivided": {"sha256": "cccc00001111"},
             },
             "national_park": {
+                "name": "National Parks",
                 "entity_count": park_entities,
+                "sources": [{"source": "https://example.test/parks"}],
                 "subdivided": {"sha256": park_sha},
+            },
+            "national_landscape": {
+                "name": "National Landscapes",
+                "entity_count": 78,
+                "sources": [
+                    {"source": "https://example.test/england_aonb"},
+                    {"source": "https://example.test/wales_aonb"},
+                    {"source": "https://example.test/scotland_nsa"},
+                ],
+                "subdivided": {"sha256": "dddd00001111"},
             },
         },
     }
@@ -563,6 +577,13 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
     assert dp_by_name["bng_admin_bridge"]["path"].startswith(
         "https://github.com/owner/repo/releases/latest/download/"
     )
+    assert {s["path"] for s in dp["sources"]} >= {
+        "https://example.test/country",
+        "https://example.test/parks",
+        "https://example.test/england_aonb",
+        "https://example.test/wales_aonb",
+        "https://example.test/scotland_nsa",
+    }
     assert {f["name"] for f in dp_by_name["bng_grid_100km"]["schema"]["fields"]} == {
         "bng_ref",
         "tile_100km",
@@ -607,7 +628,7 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
     assert "GPL-3.0-only" in notes
 
 
-def test_cli_main_dispatches_generate_metadata(tmp_path: Path):
+def test_cli_main_dispatches_generate_metadata(tmp_path: Path, monkeypatch):
     dist_dir = tmp_path / "dist"
     dist_dir.mkdir()
     for layer in ci_sync.GRID_LAYER_ORDER:
@@ -650,3 +671,35 @@ def test_cli_main_dispatches_generate_metadata(tmp_path: Path):
     assert dp["version"] == "2026.12"
     assert sums_out.exists()
     assert f"{ci_sync.sha256_file(dp_out)}  datapackage.json" in sums_out.read_text()
+
+    # publish_calver_release reuses pre-generated datapackage.json and SHA256SUMS
+    dp_out.write_text(dp_out.read_text().replace("2026.12", "2026.12-pinned"))
+    assert "2026.12-pinned" in dp_out.read_text()
+    called: list[str] = []
+    monkeypatch.setattr(
+        ci_sync,
+        "generate_metadata",
+        lambda **_kw: called.append("regen"),
+    )
+    monkeypatch.setattr(
+        ci_sync,
+        "publish_release_assets",
+        lambda _assets, **_kw: None,
+    )
+    monkeypatch.setattr(
+        ci_sync.subprocess,
+        "run",
+        lambda cmd, **_kw: subprocess.CompletedProcess(
+            cmd, 0, stdout="https://github.com/owner/repo/releases/tag/2026.12.3\n", stderr=""
+        ),
+    )
+    ci_sync.publish_calver_release(
+        tag="2026.12.3",
+        repo="owner/repo",
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        datapackage_path=dp_out,
+        sha256sums_path=sums_out,
+    )
+    assert called == []

@@ -18,21 +18,13 @@ from pipeline_common import (
     DATASET_CRS,
     DEFAULT_DATA_LICENCE,
     DEFAULT_REPO,
-    OS_BDLINE_API,
+    GRID_LAYER_ORDER,
     RELEASE_TAG,
     VICE_COUNTY_LICENCE,
+    atomic_write_text,
+    core_release_assets,
     dataset_version,
     sha256_file,
-)
-
-GRID_LAYER_ORDER = (
-    "bng_grid_100km",
-    "bng_grid_50km",
-    "bng_grid_20km",
-    "bng_grid_10km",
-    "bng_grid_5km",
-    "bng_grid_2km",
-    "bng_grid_1km",
 )
 
 LICENCE_DEFS: dict[str, dict[str, str]] = {
@@ -59,7 +51,11 @@ GRID_SCHEMA_FIELDS: list[dict[str, Any]] = [
         "type": "string",
         "description": "Canonical unspaced British National Grid reference.",
     },
-    {"name": "tile_100km", "type": "string", "description": "Parent 100km grid square prefix."},
+    {
+        "name": "tile_100km",
+        "type": "string",
+        "description": "Parent 100km Grid Tile prefix.",
+    },
     {
         "name": "tile_10km",
         "type": "string",
@@ -83,7 +79,7 @@ GRID_SCHEMA_FIELDS: list[dict[str, Any]] = [
     {
         "name": "geometry",
         "type": "any",
-        "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid).",
+        "description": "Grid Tile geometry in EPSG:27700 (OSGB36 / British National Grid).",
     },
 ]
 
@@ -764,38 +760,38 @@ def _asset_row_key(filename: str) -> str | None:
     return None
 
 
-def _build_sources_list() -> list[dict[str, str]]:
-    return [
-        {"title": "Ordnance Survey Boundary-Line", "path": OS_BDLINE_API},
-        {
-            "title": "MMO Marine Plan Areas (England Inshore 0-12NM)",
-            "path": "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/MMO_Marine_Plan_Areas/FeatureServer/0/query",
-        },
-        {
-            "title": "Welsh National Marine Plan Areas (Wales Inshore 0-12NM)",
-            "path": "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/Welsh_National_Marine_Plan_Areas/FeatureServer/0/query",
-        },
-        {
-            "title": "Marine Scotland — Scottish Marine Regions (0-12NM)",
-            "path": "https://services5.arcgis.com/lxSAUdLBzqpQJnUP/arcgis/rest/services/Scottish_Marine_Regions/FeatureServer/1/query",
-        },
-        {
-            "title": "ONS ITL1 Regions (January 2021 UK BFC)",
-            "path": "https://services1.arcgis.com/ESMARspQHYMw9BZ9/ArcGIS/rest/services/International_Territorial_Level_1_January_2021_UK_BFC_2022/FeatureServer/0/query",
-        },
-        {
-            "title": "ONS National Parks (December 2022 GB BFC)",
-            "path": "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/National_Parks_December_2022_Boundaries_GB_BFC_V4/FeatureServer/0/query",
-        },
-        {
-            "title": "Natural England, Natural Resources Wales & NatureScot Landscapes",
-            "path": "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/Areas_of_Outstanding_Natural_Beauty_England/FeatureServer/0/query",
-        },
-        {
-            "title": "Biological Records Centre Watsonian Vice-Counties (GPL-3.0-only)",
-            "path": "https://github.com/BiologicalRecordsCentre/vice-counties",
-        },
-    ]
+def _build_sources_list(
+    manifest: dict[str, Any], snapshots: dict[str, Any]
+) -> list[dict[str, str]]:
+    """Derive deduplicated authoritative source entries from manifest and snapshot metadata."""
+    sources: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+
+    def _add(title: str, url: str | None) -> None:
+        if not url or not url.startswith(("https://", "http://")) or url in seen_urls:
+            return
+        seen_urls.add(url)
+        sources.append({"title": title, "path": url})
+
+    upstream = manifest.get("upstream_sources", {})
+    os_bl = upstream.get("os_boundary_line", {})
+    _add("Ordnance Survey Boundary-Line", os_bl.get("api_url"))
+    for country_meta in upstream.get("marine_12nm", {}).values():
+        if isinstance(country_meta, dict):
+            _add(
+                str(country_meta.get("name", "UK 12NM Marine Boundary")),
+                country_meta.get("query_url"),
+            )
+
+    for domain_name, domain_meta in snapshots.get("domains", {}).items():
+        if not isinstance(domain_meta, dict):
+            continue
+        title = str(domain_meta.get("name", domain_name))
+        for src in domain_meta.get("sources", []):
+            if isinstance(src, dict):
+                _add(title, src.get("source"))
+
+    return sources
 
 
 def generate_datapackage(
@@ -809,11 +805,18 @@ def generate_datapackage(
     base_url: str | None = None,
 ) -> dict[str, Any]:
     """Generate a Frictionless Data Package v2 descriptor from built outputs and manifests."""
+    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    snapshots = json.loads(snapshots_path.read_text()) if snapshots_path.exists() else {}
+    manifest_dl = str(manifest.get("download_url") or "")
     resolved_base = (
         base_url.rstrip("/")
         if base_url is not None
+        else manifest_dl.rstrip("/")
+        if manifest_dl
         else f"https://github.com/{repo}/releases/latest/download"
     )
+    resolved_crs = str(manifest.get("crs") or DATASET_CRS)
+    resolved_licence = str(manifest.get("licence") or DEFAULT_DATA_LICENCE)
     resolved_version = version if version is not None else dataset_version()
 
     def _resource(
@@ -852,14 +855,14 @@ def generate_datapackage(
                 fmt="parquet",
                 mediatype="application/vnd.apache.parquet",
                 description=(
-                    f"British National Grid ({DATASET_CRS}, OSGB36) {res_label} Grid Tiles "
+                    f"British National Grid ({resolved_crs}, OSGB36) {res_label} Grid Tiles "
                     "across the Great Britain 12NM extent."
                 ),
-                licence_ids=[DEFAULT_DATA_LICENCE, "OGL-UK-3.0"],
+                licence_ids=[resolved_licence, "OGL-UK-3.0"],
                 schema={
                     "primaryKey": ["bng_ref"],
                     "fields": GRID_SCHEMA_FIELDS,
-                    "crs": DATASET_CRS,
+                    "crs": resolved_crs,
                 },
             )
         )
@@ -875,7 +878,7 @@ def generate_datapackage(
                     "Administrative Bridge linking Grid Tiles to six OGL-UK-3.0 Domains "
                     "(excludes vice_county)."
                 ),
-                licence_ids=[DEFAULT_DATA_LICENCE, "OGL-UK-3.0"],
+                licence_ids=[resolved_licence, "OGL-UK-3.0"],
                 schema={"fields": BRIDGE_SCHEMA_FIELDS},
             ),
             _resource(
@@ -899,7 +902,7 @@ def generate_datapackage(
                     "Distinct Entity lookup across all seven Domains with SPDX licence "
                     "and target_bridge_file hints."
                 ),
-                licence_ids=[DEFAULT_DATA_LICENCE],
+                licence_ids=[resolved_licence],
                 schema={"fields": ENTITIES_SCHEMA_FIELDS},
             ),
             _resource(
@@ -908,10 +911,10 @@ def generate_datapackage(
                 fmt="gpkg",
                 mediatype="application/geopackage+sqlite3",
                 description=(
-                    "All-in-one GeoPackage (EPSG:27700) with seven Grid Tile layers and "
+                    f"All-in-one GeoPackage ({resolved_crs}) with seven Grid Tile layers and "
                     "the indexed permissive bng_admin_bridge table (zero vice_county rows)."
                 ),
-                licence_ids=[DEFAULT_DATA_LICENCE, "OGL-UK-3.0"],
+                licence_ids=[resolved_licence, "OGL-UK-3.0"],
             ),
             _resource(
                 name="manifest",
@@ -919,7 +922,7 @@ def generate_datapackage(
                 fmt="json",
                 mediatype="application/json",
                 description="Build manifest with provenance, versions, CRS, licences, and SHA-256 digests.",
-                licence_ids=[DEFAULT_DATA_LICENCE],
+                licence_ids=[resolved_licence],
             ),
             _resource(
                 name="enrichment_snapshots",
@@ -927,7 +930,7 @@ def generate_datapackage(
                 fmt="json",
                 mediatype="application/json",
                 description="Boundary Snapshot index with authoritative source URLs, licences, and SHA-256 digests.",
-                licence_ids=[DEFAULT_DATA_LICENCE],
+                licence_ids=[resolved_licence],
             ),
         ]
     )
@@ -935,16 +938,16 @@ def generate_datapackage(
     package: dict[str, Any] = {
         "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
         "name": "osgb-grids-plus",
-        "title": "OSGB Grids Plus — British National Grid (EPSG:27700, OSGB36)",
+        "title": f"OSGB Grids Plus — British National Grid ({resolved_crs}, OSGB36)",
         "description": (
-            "Ready-to-use British National Grid (EPSG:27700, OSGB36) Grid Tiles (100km to 1km) "
+            f"Ready-to-use British National Grid ({resolved_crs}, OSGB36) Grid Tiles (100km to 1km) "
             "and pre-computed Administrative Bridge datasets across the Great Britain 12NM extent. "
             "Default outputs are permissive (CC-BY-4.0 / OGL-UK-3.0); GPL-3.0-only vice_county "
             "rows ship separately in bng_admin_bridge_vice_county.parquet."
         ),
         "version": resolved_version,
         "homepage": f"https://github.com/{repo}",
-        "licenses": [LICENCE_DEFS[DEFAULT_DATA_LICENCE]],
+        "licenses": [LICENCE_DEFS[resolved_licence]],
         "contributors": [{"title": "Charles Roper", "roles": ["author", "maintainer"]}],
         "keywords": [
             "british-national-grid",
@@ -956,13 +959,10 @@ def generate_datapackage(
             "geopackage",
             "great-britain",
         ],
-        "sources": _build_sources_list(),
+        "sources": _build_sources_list(manifest, snapshots),
         "resources": resources,
     }
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = out_path.with_suffix(".json.tmp")
-    tmp_path.write_text(json.dumps(package, indent=2) + "\n")
-    tmp_path.replace(out_path)
+    atomic_write_text(out_path, json.dumps(package, indent=2) + "\n")
     return package
 
 
@@ -970,23 +970,45 @@ def generate_sha256sums(paths: list[Path], out_path: Path) -> str:
     """Write a coreutils sha256sum-compatible checksum file covering paths (sorted by name)."""
     lines = [f"{sha256_file(path)}  {path.name}" for path in sorted(paths, key=lambda p: p.name)]
     text = "\n".join(lines) + "\n"
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = out_path.with_suffix(".tmp")
-    tmp_path.write_text(text)
-    tmp_path.replace(out_path)
+    atomic_write_text(out_path, text)
     return text
 
 
-def _core_release_assets(dist_dir: Path, manifest_path: Path, snapshots_path: Path) -> list[Path]:
-    return [
-        *(dist_dir / f"{layer}.parquet" for layer in GRID_LAYER_ORDER),
-        dist_dir / "bng_admin_bridge.parquet",
-        dist_dir / "bng_admin_bridge_vice_county.parquet",
-        dist_dir / "bng_entities.parquet",
-        dist_dir / "osgb_grids.gpkg",
-        manifest_path,
-        snapshots_path,
+def _read_sha256sums_map(sums_path: Path) -> dict[str, str]:
+    digests: dict[str, str] = {}
+    for line in sums_path.read_text().splitlines():
+        if line.strip():
+            digest, name = line.split("  ", 1)
+            digests[name] = digest
+    return digests
+
+
+def generate_metadata(
+    *,
+    dist_dir: Path = Path("dist"),
+    manifest_path: Path = Path("manifest.json"),
+    snapshots_path: Path = Path("enrichment_snapshots.json"),
+    datapackage_path: Path = Path("datapackage.json"),
+    sha256sums_path: Path | None = None,
+    repo: str = DEFAULT_REPO,
+    version: str | None = None,
+) -> tuple[list[Path], Path]:
+    """Generate datapackage.json and SHA256SUMS and return (all_assets, sha256sums_path)."""
+    sums_out = sha256sums_path if sha256sums_path is not None else dist_dir / "SHA256SUMS"
+    generate_datapackage(
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        out_path=datapackage_path,
+        repo=repo,
+        version=version,
+    )
+    hashed_assets = [
+        *core_release_assets(dist_dir, manifest_path, snapshots_path),
+        datapackage_path,
     ]
+    generate_sha256sums(hashed_assets, sums_out)
+    return [*hashed_assets, sums_out], sums_out
 
 
 def render_release_notes(
@@ -995,6 +1017,7 @@ def render_release_notes(
     assets: list[Path],
     manifest: dict[str, Any],
     repo: str = DEFAULT_REPO,
+    digests: dict[str, str] | None = None,
 ) -> str:
     """Render GitHub Release notes listing every asset, size, SHA-256, URL, and licence summary."""
     outputs = manifest.get("outputs", {})
@@ -1012,7 +1035,11 @@ def render_release_notes(
         row_key = _asset_row_key(asset.name)
         rows_label = _fmt_int(outputs.get(row_key, {}).get("rows")) if row_key else "—"
         size_label = _fmt_bytes(asset.stat().st_size)
-        digest = sha256_file(asset)
+        digest = (
+            digests[asset.name]
+            if digests is not None and asset.name in digests
+            else sha256_file(asset)
+        )
         licence_label = _asset_licence_label(asset.name)
         url = f"{dl_base}/{asset.name}"
         lines.append(
@@ -1048,24 +1075,29 @@ def publish_calver_release(
 ) -> str:
     """Publish a bare CalVer GitHub Release marked Latest with all dist deliverables."""
     sums_path = sha256sums_path if sha256sums_path is not None else dist_dir / "SHA256SUMS"
-    core_assets = _core_release_assets(dist_dir, manifest_path, snapshots_path)
+    core_assets = core_release_assets(dist_dir, manifest_path, snapshots_path)
     missing = [str(p) for p in core_assets if not p.exists()]
     if missing:
         raise FileNotFoundError(f"Missing release asset(s): {missing}")
 
-    generate_datapackage(
-        dist_dir=dist_dir,
-        manifest_path=manifest_path,
-        snapshots_path=snapshots_path,
-        out_path=datapackage_path,
-        repo=repo,
-    )
-    hashed_assets = [*core_assets, datapackage_path]
-    generate_sha256sums(hashed_assets, sums_path)
-    assets = [*hashed_assets, sums_path]
+    if datapackage_path.exists() and sums_path.exists():
+        assets = [*core_assets, datapackage_path, sums_path]
+    else:
+        assets, sums_path = generate_metadata(
+            dist_dir=dist_dir,
+            manifest_path=manifest_path,
+            snapshots_path=snapshots_path,
+            datapackage_path=datapackage_path,
+            sha256sums_path=sums_path,
+            repo=repo,
+        )
 
+    digests = _read_sha256sums_map(sums_path)
+    digests[sums_path.name] = sha256_file(sums_path)
     manifest = json.loads(manifest_path.read_text())
-    notes = render_release_notes(tag=tag, assets=assets, manifest=manifest, repo=repo)
+    notes = render_release_notes(
+        tag=tag, assets=assets, manifest=manifest, repo=repo, digests=digests
+    )
 
     create_res = subprocess.run(
         [
@@ -1273,19 +1305,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "generate-metadata":
-        sums_out = (
-            args.sha256sums_out if args.sha256sums_out is not None else args.dist_dir / "SHA256SUMS"
-        )
-        generate_datapackage(
+        generate_metadata(
             dist_dir=args.dist_dir,
             manifest_path=args.manifest,
             snapshots_path=args.snapshots,
-            out_path=args.datapackage_out,
+            datapackage_path=args.datapackage_out,
+            sha256sums_path=args.sha256sums_out,
             repo=args.repo,
             version=args.version,
         )
-        core_assets = _core_release_assets(args.dist_dir, args.manifest, args.snapshots)
-        generate_sha256sums([*core_assets, args.datapackage_out], sums_out)
         return 0
 
     if args.command == "publish-release":

@@ -154,10 +154,31 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
 
     verify_pipeline.check_manifest_hashes()
 
-    # Missing enriched field must fail
-    missing_crs = {k: v for k, v in manifest_data.items() if k != "crs"}
-    manifest_path.write_text(json.dumps(missing_crs))
-    with pytest.raises(AssertionError, match="crs"):
+    # Missing or invalid enriched fields must fail
+    for field, bad_value, match in (
+        ("schema_version", 1, "schema_version"),
+        ("release_tag", "", "release_tag"),
+        ("download_url", "http://insecure.test/", "https://"),
+        ("crs", "EPSG:4326", "EPSG:27700"),
+        ("licence", "", "licence"),
+    ):
+        bad_manifest = {**manifest_data, field: bad_value}
+        manifest_path.write_text(json.dumps(bad_manifest))
+        with pytest.raises(AssertionError, match=match):
+            verify_pipeline.check_manifest_hashes()
+
+    # Missing split outputs in manifest must fail
+    missing_outputs = dict(manifest_data)
+    missing_outputs["outputs"] = {"grid": manifest_data["outputs"]["grid"]}
+    manifest_path.write_text(json.dumps(missing_outputs))
+    with pytest.raises(AssertionError, match="bng_admin_bridge_vice_county"):
+        verify_pipeline.check_manifest_hashes()
+
+    # Bad vice_county output licence must fail
+    bad_vc_licence = json.loads(json.dumps(manifest_data))
+    bad_vc_licence["outputs"]["bng_admin_bridge_vice_county"]["licence"] = "CC-BY-4.0"
+    manifest_path.write_text(json.dumps(bad_vc_licence))
+    with pytest.raises(AssertionError, match="GPL-3.0-only"):
         verify_pipeline.check_manifest_hashes()
 
     # Missing snapshot_index_sha256 must fail
@@ -318,7 +339,7 @@ def test_check_datapackage_and_sha256sums_consistency(tmp_path: Path, monkeypatc
         snapshots_path=snapshots_path,
         out_path=dp_path,
     )
-    core_assets = ci_sync._core_release_assets(dist_dir, manifest_path, snapshots_path)
+    core_assets = ci_sync.core_release_assets(dist_dir, manifest_path, snapshots_path)
     ci_sync.generate_sha256sums([*core_assets, dp_path], sums_path)
 
     monkeypatch.setattr(verify_pipeline, "DIST_DIR", dist_dir)
@@ -327,17 +348,41 @@ def test_check_datapackage_and_sha256sums_consistency(tmp_path: Path, monkeypatc
     monkeypatch.setattr(verify_pipeline, "DATAPACKAGE_PATH", dp_path)
     monkeypatch.setattr(verify_pipeline, "SHA256SUMS_PATH", sums_path)
 
+    # Empty manifest/snapshots lack upstream_sources/domains, so add one source to pass package check
+    dp_obj = json.loads(dp_path.read_text())
+    dp_obj["sources"] = [{"title": "OS", "path": "https://example.test/os"}]
+    dp_path.write_text(json.dumps(dp_obj))
+    ci_sync.generate_sha256sums([*core_assets, dp_path], sums_path)
+
     verify_pipeline.check_datapackage()
     verify_pipeline.check_sha256sums()
+
+    # GPL-3.0-only on permissive resource fails check_datapackage
+    dp_bad_lic = json.loads(dp_path.read_text())
+    dp_bad_lic["resources"][0]["licenses"].append({"name": "GPL-3.0-only"})
+    dp_path.write_text(json.dumps(dp_bad_lic))
+    with pytest.raises(AssertionError, match="must not declare GPL-3.0-only"):
+        verify_pipeline.check_datapackage()
 
     # Tampering with a resource hash fails check_datapackage
     dp = json.loads(dp_path.read_text())
     dp["resources"][0]["hash"] = "sha256:" + "0" * 64
     dp_path.write_text(json.dumps(dp))
-    with pytest.raises(AssertionError, match="hash mismatch"):
+    with pytest.raises(AssertionError, match="SHA-256 mismatch"):
         verify_pipeline.check_datapackage()
 
+    # Duplicate or unexpected entries fail check_sha256sums
+    orig_sums = sums_path.read_text()
+    sums_path.write_text(orig_sums + f"{'a' * 64}  SHA256SUMS\n")
+    with pytest.raises(AssertionError, match="unexpected checksum entry"):
+        verify_pipeline.check_sha256sums()
+
+    first_line = orig_sums.splitlines()[0]
+    sums_path.write_text(orig_sums + first_line + "\n")
+    with pytest.raises(AssertionError, match="duplicate checksum entry"):
+        verify_pipeline.check_sha256sums()
+
     # Tampering with SHA256SUMS fails check_sha256sums
-    sums_path.write_text(sums_path.read_text().replace(_sha256(dp_path), "f" * 64))
+    sums_path.write_text(orig_sums.replace(_sha256(dp_path), "f" * 64))
     with pytest.raises(AssertionError, match="SHA-256 mismatch"):
         verify_pipeline.check_sha256sums()

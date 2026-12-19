@@ -18,7 +18,13 @@ import duckdb
 import osbng
 
 import build_cartography
-from pipeline_common import open_duckdb, sha256_file
+from pipeline_common import (
+    DATASET_CRS,
+    VICE_COUNTY_LICENCE,
+    core_release_assets,
+    open_duckdb,
+    sha256_file,
+)
 
 ENRICHMENTS_PATH = Path("enrichments.toml")
 SNAPSHOTS_INDEX_PATH = Path("enrichment_snapshots.json")
@@ -214,8 +220,8 @@ def check_manifest_hashes() -> None:
     assert manifest["download_url"].startswith("https://"), (
         f"manifest.json download_url must use https://, got {manifest['download_url']!r}"
     )
-    assert manifest["crs"] == "EPSG:27700", (
-        f"manifest.json crs={manifest['crs']!r}; expected 'EPSG:27700'"
+    assert manifest["crs"] == DATASET_CRS, (
+        f"manifest.json crs={manifest['crs']!r}; expected {DATASET_CRS!r}"
     )
     extent = manifest["extent"]
     assert extent == "gb_12nm", (
@@ -224,6 +230,11 @@ def check_manifest_hashes() -> None:
     outputs = manifest.get("outputs", {})
     for required_out in ("bng_admin_bridge_vice_county", "bng_entities"):
         assert required_out in outputs, f"manifest.json outputs missing {required_out!r}"
+    if "licence" in outputs["bng_admin_bridge_vice_county"]:
+        assert outputs["bng_admin_bridge_vice_county"]["licence"] == VICE_COUNTY_LICENCE, (
+            "manifest.json outputs.bng_admin_bridge_vice_county licence must be "
+            f"{VICE_COUNTY_LICENCE!r}"
+        )
     for name, entry in outputs.items():
         _assert_sha256(Path(entry["path"]), entry["sha256"], f"manifest.json output {name}")
     if "enrichments" in manifest:
@@ -245,24 +256,15 @@ def check_manifest_hashes() -> None:
 
 
 def _expected_release_asset_paths() -> dict[str, Path]:
-    paths: dict[str, Path] = {
-        f"{layer_name}.parquet": DIST_DIR / f"{layer_name}.parquet" for layer_name, _, _ in LAYERS
-    }
-    paths["bng_admin_bridge.parquet"] = DIST_DIR / "bng_admin_bridge.parquet"
-    paths["bng_admin_bridge_vice_county.parquet"] = (
-        DIST_DIR / "bng_admin_bridge_vice_county.parquet"
-    )
-    paths["bng_entities.parquet"] = DIST_DIR / "bng_entities.parquet"
-    paths["osgb_grids.gpkg"] = DIST_DIR / "osgb_grids.gpkg"
-    paths["manifest.json"] = MANIFEST_PATH
-    paths["enrichment_snapshots.json"] = SNAPSHOTS_INDEX_PATH
-    return paths
+    return {p.name: p for p in core_release_assets(DIST_DIR, MANIFEST_PATH, SNAPSHOTS_INDEX_PATH)}
 
 
 def check_datapackage() -> None:
     assert DATAPACKAGE_PATH.exists(), f"Missing {DATAPACKAGE_PATH}"
     dp = json.loads(DATAPACKAGE_PATH.read_text())
     assert dp.get("$schema"), f"{DATAPACKAGE_PATH}: missing $schema"
+    for pkg_key in ("name", "version", "licenses", "sources"):
+        assert dp.get(pkg_key), f"{DATAPACKAGE_PATH}: missing or empty package field {pkg_key!r}"
     resources = dp.get("resources")
     assert isinstance(resources, list) and resources, f"{DATAPACKAGE_PATH}: empty resources"
     expected_paths = _expected_release_asset_paths()
@@ -273,24 +275,30 @@ def check_datapackage() -> None:
             f"{DATAPACKAGE_PATH}: resource {res.get('name')!r} path must be https:// URL"
         )
         filename = path_url.rsplit("/", 1)[-1]
+        assert filename in expected_paths, f"{DATAPACKAGE_PATH}: unexpected resource {filename!r}"
+        assert filename not in seen_files, f"{DATAPACKAGE_PATH}: duplicate resource {filename!r}"
         seen_files.add(filename)
-        if filename not in expected_paths:
-            continue
         disk_path = expected_paths[filename]
         assert disk_path.exists(), f"{DATAPACKAGE_PATH}: asset missing on disk: {disk_path}"
         assert res.get("bytes") == disk_path.stat().st_size, (
             f"{DATAPACKAGE_PATH}: byte size mismatch for {filename}"
         )
-        expected_hash = f"sha256:{sha256_file(disk_path)}"
-        assert res.get("hash") == expected_hash, (
-            f"{DATAPACKAGE_PATH}: hash mismatch for {filename}: "
-            f"{res.get('hash')!r} != {expected_hash!r}"
+        hash_val = str(res.get("hash", ""))
+        assert hash_val.startswith("sha256:"), (
+            f"{DATAPACKAGE_PATH}: hash for {filename} must use 'sha256:' prefix"
+        )
+        _assert_sha256(
+            disk_path, hash_val.removeprefix("sha256:"), f"{DATAPACKAGE_PATH} {filename}"
         )
         licences = [lic.get("name") for lic in res.get("licenses", [])]
         assert licences, f"{DATAPACKAGE_PATH}: resource {filename!r} missing licenses"
         if filename == "bng_admin_bridge_vice_county.parquet":
-            assert licences == ["GPL-3.0-only"], (
-                f"{DATAPACKAGE_PATH}: vice_county bridge must declare GPL-3.0-only, got {licences}"
+            assert licences == [VICE_COUNTY_LICENCE], (
+                f"{DATAPACKAGE_PATH}: vice_county bridge must declare {VICE_COUNTY_LICENCE}, got {licences}"
+            )
+        else:
+            assert VICE_COUNTY_LICENCE not in licences, (
+                f"{DATAPACKAGE_PATH}: permissive resource {filename!r} must not declare {VICE_COUNTY_LICENCE}"
             )
         if filename.endswith(".parquet"):
             assert res.get("schema", {}).get("fields"), (
@@ -313,6 +321,12 @@ def check_sha256sums() -> None:
         parts = line.split("  ", 1)
         assert len(parts) == 2 and len(parts[0]) == 64, (
             f"{SHA256SUMS_PATH}:{lineno}: invalid checksum line {line!r}"
+        )
+        assert parts[1] not in sums, (
+            f"{SHA256SUMS_PATH}:{lineno}: duplicate checksum entry {parts[1]!r}"
+        )
+        assert parts[1] in expected_paths, (
+            f"{SHA256SUMS_PATH}:{lineno}: unexpected checksum entry {parts[1]!r}"
         )
         sums[parts[1]] = parts[0]
     missing = sorted(set(expected_paths) - set(sums))
@@ -339,8 +353,8 @@ def check_boundary_snapshots(con: duckdb.DuckDBPyConnection, configured_domains:
         )
         for src in sources:
             src_url = str(src.get("source", ""))
-            assert src_url.startswith(("https://", "http://")), (
-                f"{SNAPSHOTS_INDEX_PATH}: domain {domain_name!r} source must be an authoritative URL, got {src_url!r}"
+            assert src_url.startswith("https://"), (
+                f"{SNAPSHOTS_INDEX_PATH}: domain {domain_name!r} source must be an authoritative https:// URL, got {src_url!r}"
             )
         sub_meta = entry["subdivided"]
         sub_path = Path(sub_meta["path"])

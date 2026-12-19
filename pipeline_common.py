@@ -20,7 +20,37 @@ VICE_COUNTY_LICENCE = "GPL-3.0-only"
 OS_BDLINE_API = (
     "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage"
 )
+GRID_LAYER_ORDER = (
+    "bng_grid_100km",
+    "bng_grid_50km",
+    "bng_grid_20km",
+    "bng_grid_10km",
+    "bng_grid_5km",
+    "bng_grid_2km",
+    "bng_grid_1km",
+)
 ATTRIBUTION_PREFIX = f"OSGB Grids Plus by Charles Roper (https://github.com/{DEFAULT_REPO})."
+
+
+def core_release_assets(dist_dir: Path, manifest_path: Path, snapshots_path: Path) -> list[Path]:
+    """Return the canonical list of 13 core release asset paths (excluding datapackage/SHA256SUMS)."""
+    return [
+        *(dist_dir / f"{layer}.parquet" for layer in GRID_LAYER_ORDER),
+        dist_dir / "bng_admin_bridge.parquet",
+        dist_dir / "bng_admin_bridge_vice_county.parquet",
+        dist_dir / "bng_entities.parquet",
+        dist_dir / "osgb_grids.gpkg",
+        manifest_path,
+        snapshots_path,
+    ]
+
+
+def atomic_write_text(path: Path, text: str) -> None:
+    """Write UTF-8 text atomically via a sibling temporary file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f".{path.name}.tmp")
+    tmp_path.write_text(text)
+    tmp_path.replace(path)
 
 
 def dataset_version() -> str:

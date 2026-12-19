@@ -45,24 +45,32 @@
       "path": "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/Welsh_National_Marine_Plan_Areas/FeatureServer/0/query"
     },
     {
-      "title": "Marine Scotland \u2014 Scottish Marine Regions (0-12NM)",
+      "title": "Marine Scotland \u2014 Scottish Marine Regions (0-12NM, S41)",
       "path": "https://services5.arcgis.com/lxSAUdLBzqpQJnUP/arcgis/rest/services/Scottish_Marine_Regions/FeatureServer/1/query"
     },
     {
-      "title": "ONS ITL1 Regions (January 2021 UK BFC)",
-      "path": "https://services1.arcgis.com/ESMARspQHYMw9BZ9/ArcGIS/rest/services/International_Territorial_Level_1_January_2021_UK_BFC_2022/FeatureServer/0/query"
-    },
-    {
-      "title": "ONS National Parks (December 2022 GB BFC)",
+      "title": "National Parks (ONS December 2022 GB BFC)",
       "path": "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/National_Parks_December_2022_Boundaries_GB_BFC_V4/FeatureServer/0/query"
     },
     {
-      "title": "Natural England, Natural Resources Wales & NatureScot Landscapes",
+      "title": "National Landscapes (E/W AONBs) & Scottish National Scenic Areas",
       "path": "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/Areas_of_Outstanding_Natural_Beauty_England/FeatureServer/0/query"
     },
     {
-      "title": "Biological Records Centre Watsonian Vice-Counties (GPL-3.0-only)",
-      "path": "https://github.com/BiologicalRecordsCentre/vice-counties"
+      "title": "National Landscapes (E/W AONBs) & Scottish National Scenic Areas",
+      "path": "https://services.arcgis.com/hQoYDJEEJMaPw8Sy/arcgis/rest/services/Area_of_Outstanding_Natural_Beauty/FeatureServer/0/query"
+    },
+    {
+      "title": "National Landscapes (E/W AONBs) & Scottish National Scenic Areas",
+      "path": "https://maps.gov.scot/server/rest/services/ScotGov/ProtectedSites/MapServer/3/query"
+    },
+    {
+      "title": "ITL1 Regions (ONS January 2021 UK BFC)",
+      "path": "https://services1.arcgis.com/ESMARspQHYMw9BZ9/ArcGIS/rest/services/International_Territorial_Level_1_January_2021_UK_BFC_2022/FeatureServer/0/query"
+    },
+    {
+      "title": "Watsonian Vice-Counties (BRC / NBN MLWM)",
+      "path": "https://raw.githubusercontent.com/BiologicalRecordsCentre/vice-counties/7f5da04052ea5179e8b24bec896eebe7dd368db3/MLWM/County_Coastal_Terrestrial_region.shp"
     }
   ],
   "resources": [
@@ -99,7 +107,7 @@
           {
             "name": "tile_100km",
             "type": "string",
-            "description": "Parent 100km grid square prefix."
+            "description": "Parent 100km Grid Tile prefix."
           },
           {
             "name": "tile_10km",
@@ -124,7 +132,7 @@
           {
             "name": "geometry",
             "type": "any",
-            "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid)."
+            "description": "Grid Tile geometry in EPSG:27700 (OSGB36 / British National Grid)."
           }
         ],
         "crs": "EPSG:27700"
@@ -163,7 +171,7 @@
           {
             "name": "tile_100km",
             "type": "string",
-            "description": "Parent 100km grid square prefix."
+            "description": "Parent 100km Grid Tile prefix."
           },
           {
             "name": "tile_10km",
@@ -188,7 +196,7 @@
           {
             "name": "geometry",
             "type": "any",
-            "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid)."
+            "description": "Grid Tile geometry in EPSG:27700 (OSGB36 / British National Grid)."
           }
         ],
         "crs": "EPSG:27700"
@@ -227,7 +235,7 @@
           {
             "name": "tile_100km",
             "type": "string",
-            "description": "Parent 100km grid square prefix."
+            "description": "Parent 100km Grid Tile prefix."
           },
           {
             "name": "tile_10km",
@@ -252,7 +260,7 @@
           {
             "name": "geometry",
             "type": "any",
-            "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid)."
+            "description": "Grid Tile geometry in EPSG:27700 (OSGB36 / British National Grid)."
           }
         ],
         "crs": "EPSG:27700"
@@ -291,7 +299,7 @@
           {
             "name": "tile_100km",
             "type": "string",
-            "description": "Parent 100km grid square prefix."
+            "description": "Parent 100km Grid Tile prefix."
           },
           {
             "name": "tile_10km",
@@ -316,7 +324,7 @@
           {
             "name": "geometry",
             "type": "any",
-            "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid)."
+            "description": "Grid Tile geometry in EPSG:27700 (OSGB36 / British National Grid)."
           }
         ],
         "crs": "EPSG:27700"
@@ -355,7 +363,7 @@
           {
             "name": "tile_100km",
             "type": "string",
-            "description": "Parent 100km grid square prefix."
+            "description": "Parent 100km Grid Tile prefix."
           },
           {
             "name": "tile_10km",
@@ -380,7 +388,7 @@
           {
             "name": "geometry",
             "type": "any",
-            "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid)."
+            "description": "Grid Tile geometry in EPSG:27700 (OSGB36 / British National Grid)."
           }
         ],
         "crs": "EPSG:27700"
@@ -419,7 +427,7 @@
           {
             "name": "tile_100km",
             "type": "string",
-            "description": "Parent 100km grid square prefix."
+            "description": "Parent 100km Grid Tile prefix."
           },
           {
             "name": "tile_10km",
@@ -444,7 +452,7 @@
           {
             "name": "geometry",
             "type": "any",
-            "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid)."
+            "description": "Grid Tile geometry in EPSG:27700 (OSGB36 / British National Grid)."
           }
         ],
         "crs": "EPSG:27700"
@@ -483,7 +491,7 @@
           {
             "name": "tile_100km",
             "type": "string",
-            "description": "Parent 100km grid square prefix."
+            "description": "Parent 100km Grid Tile prefix."
           },
           {
             "name": "tile_10km",
@@ -508,7 +516,7 @@
           {
             "name": "geometry",
             "type": "any",
-            "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid)."
+            "description": "Grid Tile geometry in EPSG:27700 (OSGB36 / British National Grid)."
           }
         ],
         "crs": "EPSG:27700"

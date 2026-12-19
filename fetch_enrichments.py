@@ -19,7 +19,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pipeline_common import DEFAULT_REPO, OS_BDLINE_API, RELEASE_TAG, open_duckdb, sha256_file
+from pipeline_common import (
+    DEFAULT_REPO,
+    OS_BDLINE_API,
+    RELEASE_TAG,
+    atomic_write_text,
+    open_duckdb,
+    sha256_file,
+)
 
 if TYPE_CHECKING:
     import duckdb
@@ -678,10 +685,7 @@ def load_snapshot_index(path: Path) -> dict[str, Any]:
 
 
 def save_snapshot_index(path: Path, index: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix(".tmp")
-    tmp_path.write_text(json.dumps(index, indent=2) + "\n")
-    tmp_path.replace(path)
+    atomic_write_text(path, json.dumps(index, indent=2) + "\n")
 
 
 @dataclass(frozen=True)
