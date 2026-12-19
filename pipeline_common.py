@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import duckdb
@@ -51,6 +51,40 @@ def atomic_write_text(path: Path, text: str) -> None:
     tmp_path = path.with_name(f".{path.name}.tmp")
     tmp_path.write_text(text)
     tmp_path.replace(path)
+
+
+def collect_upstream_sources(
+    manifest: dict[str, Any], snapshots: dict[str, Any]
+) -> list[dict[str, str]]:
+    """Derive deduplicated authoritative source entries from manifest and snapshot metadata."""
+    sources: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+
+    def _add(title: str, url: str | None) -> None:
+        if not url or not url.startswith(("https://", "http://")) or url in seen_urls:
+            return
+        seen_urls.add(url)
+        sources.append({"title": title, "path": url})
+
+    upstream = manifest.get("upstream_sources", {})
+    os_bl = upstream.get("os_boundary_line", {})
+    _add("Ordnance Survey Boundary-Line", os_bl.get("api_url"))
+    for country_meta in upstream.get("marine_12nm", {}).values():
+        if isinstance(country_meta, dict):
+            _add(
+                str(country_meta.get("name", "UK 12NM Marine Boundary")),
+                country_meta.get("query_url"),
+            )
+
+    for domain_name, domain_meta in snapshots.get("domains", {}).items():
+        if not isinstance(domain_meta, dict):
+            continue
+        title = str(domain_meta.get("name", domain_name))
+        for src in domain_meta.get("sources", []):
+            if isinstance(src, dict):
+                _add(title, src.get("source"))
+
+    return sources
 
 
 def dataset_version() -> str:

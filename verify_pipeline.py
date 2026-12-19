@@ -21,6 +21,7 @@ import build_cartography
 from pipeline_common import (
     DATASET_CRS,
     VICE_COUNTY_LICENCE,
+    collect_upstream_sources,
     core_release_assets,
     open_duckdb,
     sha256_file,
@@ -259,12 +260,21 @@ def _expected_release_asset_paths() -> dict[str, Path]:
     return {p.name: p for p in core_release_assets(DIST_DIR, MANIFEST_PATH, SNAPSHOTS_INDEX_PATH)}
 
 
-def check_datapackage() -> None:
+def check_datapackage(con: duckdb.DuckDBPyConnection | None = None) -> None:
     assert DATAPACKAGE_PATH.exists(), f"Missing {DATAPACKAGE_PATH}"
     dp = json.loads(DATAPACKAGE_PATH.read_text())
     assert dp.get("$schema"), f"{DATAPACKAGE_PATH}: missing $schema"
     for pkg_key in ("name", "version", "licenses", "sources"):
         assert dp.get(pkg_key), f"{DATAPACKAGE_PATH}: missing or empty package field {pkg_key!r}"
+    if MANIFEST_PATH.exists() and SNAPSHOTS_INDEX_PATH.exists():
+        manifest = json.loads(MANIFEST_PATH.read_text())
+        snapshots = json.loads(SNAPSHOTS_INDEX_PATH.read_text())
+        expected_source_urls = {s["path"] for s in collect_upstream_sources(manifest, snapshots)}
+        dp_source_urls = {s.get("path") for s in dp["sources"] if isinstance(s, dict)}
+        missing_sources = sorted(expected_source_urls - dp_source_urls)
+        assert not missing_sources, (
+            f"{DATAPACKAGE_PATH}: missing upstream source URL(s): {missing_sources}"
+        )
     resources = dp.get("resources")
     assert isinstance(resources, list) and resources, f"{DATAPACKAGE_PATH}: empty resources"
     expected_paths = _expected_release_asset_paths()
@@ -301,9 +311,21 @@ def check_datapackage() -> None:
                 f"{DATAPACKAGE_PATH}: permissive resource {filename!r} must not declare {VICE_COUNTY_LICENCE}"
             )
         if filename.endswith(".parquet"):
-            assert res.get("schema", {}).get("fields"), (
+            fields = res.get("schema", {}).get("fields")
+            assert fields, (
                 f"{DATAPACKAGE_PATH}: Parquet resource {filename!r} missing schema.fields"
             )
+            if con is not None:
+                field_names = [f["name"] for f in fields]
+                actual_cols = [
+                    r[0]
+                    for r in con.execute(
+                        f"DESCRIBE SELECT * FROM read_parquet('{disk_path}')"
+                    ).fetchall()
+                ]
+                assert field_names == actual_cols, (
+                    f"{DATAPACKAGE_PATH}: {filename} schema.fields {field_names} != Parquet columns {actual_cols}"
+                )
     missing = sorted(set(expected_paths) - seen_files)
     assert not missing, f"{DATAPACKAGE_PATH}: missing resource(s): {missing}"
 
@@ -805,7 +827,7 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     )
     check_manifest_hashes()
     print("  [PASS] manifest.json: schema 1.0, enriched fields, and SHA-256 hashes verified")
-    check_datapackage()
+    check_datapackage(con)
     print("  [PASS] datapackage.json: Frictionless schema, licences, URLs, and hashes verified")
     check_sha256sums()
     print("  [PASS] dist/SHA256SUMS: all release artifact checksums verified")

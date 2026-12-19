@@ -386,3 +386,73 @@ def test_check_datapackage_and_sha256sums_consistency(tmp_path: Path, monkeypatc
     sums_path.write_text(orig_sums.replace(_sha256(dp_path), "f" * 64))
     with pytest.raises(AssertionError, match="SHA-256 mismatch"):
         verify_pipeline.check_sha256sums()
+
+    # Missing upstream source URL in datapackage.json fails check_datapackage
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.0",
+                "upstream_sources": {
+                    "os_boundary_line": {"api_url": "https://example.test/missing-os"}
+                },
+            }
+        )
+    )
+    dp_path.write_text(json.dumps(dp_obj))
+    with pytest.raises(AssertionError, match="missing upstream source URL"):
+        verify_pipeline.check_datapackage()
+
+    # Mismatched Parquet columns vs schema.fields fails check_datapackage(con)
+    manifest_path.write_text('{"schema_version": "1.0"}\n')
+    con_pq = verify_pipeline.open_duckdb()
+    try:
+        con_pq.execute(
+            f"COPY (SELECT 'TQ' AS wrong_col) TO '{dist_dir / 'bng_grid_100km.parquet'}' (FORMAT PARQUET)"
+        )
+        dp_cols = json.loads(dp_path.read_text())
+        grid_path = dist_dir / "bng_grid_100km.parquet"
+        for res in dp_cols["resources"]:
+            if res["name"] == "bng_grid_100km":
+                res["bytes"] = grid_path.stat().st_size
+                res["hash"] = f"sha256:{_sha256(grid_path)}"
+        dp_path.write_text(json.dumps(dp_cols))
+        with pytest.raises(AssertionError, match="schema.fields"):
+            verify_pipeline.check_datapackage(con_pq)
+    finally:
+        con_pq.close()
+
+
+def test_committed_manifests_and_datapackage_stay_aligned():
+    from pipeline_common import DATASET_CRS, VICE_COUNTY_LICENCE, collect_upstream_sources
+
+    repo_root = Path(__file__).resolve().parent.parent
+    manifest = json.loads((repo_root / "manifest.json").read_text())
+    snapshots = json.loads((repo_root / "enrichment_snapshots.json").read_text())
+    datapackage = json.loads((repo_root / "datapackage.json").read_text())
+
+    assert manifest["schema_version"] == "1.0"
+    for field in ("release_tag", "download_url", "crs", "licence"):
+        assert isinstance(manifest.get(field), str) and manifest[field]
+    assert manifest["download_url"].startswith("https://")
+    assert manifest["crs"] == DATASET_CRS
+    assert {"bng_admin_bridge_vice_county", "bng_entities"} <= set(manifest["outputs"])
+    assert manifest["outputs"]["bng_admin_bridge_vice_county"]["licence"] == VICE_COUNTY_LICENCE
+
+    assert snapshots["schema_version"] == "1.0"
+    for domain_name, entry in snapshots["domains"].items():
+        sources = entry.get("sources")
+        assert isinstance(sources, list) and sources, f"{domain_name} missing sources"
+        for src in sources:
+            assert str(src.get("source", "")).startswith("https://"), (
+                f"{domain_name}: non-HTTPS source {src.get('source')!r}"
+            )
+
+    expected_urls = {s["path"] for s in collect_upstream_sources(manifest, snapshots)}
+    dp_urls = {s.get("path") for s in datapackage["sources"]}
+    assert expected_urls <= dp_urls, f"datapackage.json missing {sorted(expected_urls - dp_urls)}"
+    for res in datapackage["resources"]:
+        licences = [lic["name"] for lic in res["licenses"]]
+        if res["name"] == "bng_admin_bridge_vice_county":
+            assert licences == [VICE_COUNTY_LICENCE]
+        else:
+            assert VICE_COUNTY_LICENCE not in licences

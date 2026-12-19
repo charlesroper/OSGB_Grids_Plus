@@ -11,5 +11,6 @@ Judgement-call standards for `/code-review`. Mechanical rules are enforced deter
 ## Python CLI Scripts
 - **Single locked environment:** Keep all dependencies in `pyproject.toml` + `uv.lock` (no `# /// script` PEP 723 sandboxes); keep repo-root CLI scripts runnable via `uv run <script>.py` from repo root.
 - **Deduplicate shared I/O and ingestion helpers:** Share one helper across branches for repeated patterns (e.g. `force` vs cached staging, single-request vs ObjectID-chunked FeatureServer fetches, atomic temp-file Parquet writes, or SHA-256 verification assertions).
+- **Derive catalog metadata from manifests:** Read URLs, CRS, licences, and upstream source lists from `manifest.json` and `enrichment_snapshots.json` instead of hardcoding copies in release or catalog generators.
 - **Test new CLI flags:** When adding or modifying `argparse` options, add a unit test exercising `main()` with those flags.
 - **Explicit shortcuts:** Any deliberate shortcut with a known limit carries a one-line comment: `shortcut: <the limit>, <when to upgrade>`.
