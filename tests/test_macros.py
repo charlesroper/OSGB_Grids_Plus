@@ -224,6 +224,28 @@ def test_mechanical_guardrail_build_bridge_stays_offline():
     )
 
 
+def _top_level_imports(source: str) -> set[str]:
+    tree = ast.parse(source)
+    modules: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            modules.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            modules.add(node.module.split(".")[0])
+    return modules
+
+
+def test_mechanical_guardrail_publish_group_imports_stay_lazy():
+    assert "huggingface_hub" in _top_level_imports("from huggingface_hub import HfApi\n")
+    assert "huggingface_hub" not in _top_level_imports(
+        "def sync():\n    from huggingface_hub import HfApi\n"
+    )
+    for script in (*CLI_SCRIPTS, SHARED_HELPER):
+        assert "huggingface_hub" not in _top_level_imports(script.read_text()), (
+            f"{script.name}: import huggingface_hub lazily inside functions so core `uv sync` jobs stay lean"
+        )
+
+
 def test_mechanical_guardrail_workflows_curl_retries_and_no_process_sub():
     workflows = sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml"))
     assert workflows

@@ -201,6 +201,7 @@ jobs:
               fh.write("\n".join(lines) + "\n")
           PY
           else
+            echo "::warning title=Hugging Face sync failed::Mirror sync failed for ${CALVER_TAG}, but the canonical GitHub Release succeeded."
             {
               echo "## Hugging Face Datasets Mirror — failed (${CALVER_TAG})"
               echo ""

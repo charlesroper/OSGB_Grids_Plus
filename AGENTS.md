@@ -13,7 +13,7 @@ British National Grid (`EPSG:27700`) dataset generator and geospatial pipeline b
 - **Milestone engineering journal:** append telemetry-backed entries to `docs/FIELD_NOTES.md`.
 
 ## Setup
-- Run `uv sync --dev` after pulling or changing `pyproject.toml` or `uv.lock`.
+- Run `uv sync --dev` (add `--group publish` for Hugging Face mirror sync, matching CI) after pulling or changing `pyproject.toml` or `uv.lock`.
 - Activate the repository hooks once per clone: `git config core.hooksPath .githooks`.
 - Lint workflows with `uvx --from actionlint-py actionlint` after editing `.github/workflows/`.
 - Before running full builds on a constrained host, check available memory with `free -h`; the data pipeline can need more memory than small containers provide.
@@ -31,7 +31,7 @@ British National Grid (`EPSG:27700`) dataset generator and geospatial pipeline b
 - `check_upstream.py` — probe upstream endpoints for boundary changes.
 - `build_cartography.py` — regenerate SVG preview maps in `docs/assets/`.
 - `benchmark_subdivide.py` — benchmark raw versus subdivided spatial joins.
-- `ci_sync.py` — CI helpers for staging promotion, **CalVer** releases, PR summaries, and alerts.
+- `ci_sync.py` — CI helpers for staging promotion, **CalVer** releases, Hugging Face mirror sync, PR summaries, and alerts.
 
 ## Testing Loop
 - During TDD iterations, target individual tests with `uv run pytest -k <test>` (stays under 10s); run `uv run pytest` in full before completing a change.

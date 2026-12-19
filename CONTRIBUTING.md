@@ -17,7 +17,7 @@ uv sync --dev
 git config core.hooksPath .githooks
 ```
 
-`uv sync --dev` installs the locked dependencies from `pyproject.toml` and `uv.lock`, including test, lint, and type-checking tools. The second command activates the pre-commit hook that runs `ruff check`, `ruff format --check`, and `ty check` before each commit.
+`uv sync --dev` installs the locked dependencies from `pyproject.toml` and `uv.lock`, including test, lint, and type-checking tools (add `--group publish` to include `huggingface_hub` for Hugging Face mirror sync, matching CI). The second command activates the pre-commit hook that runs `ruff check`, `ruff format --check`, and `ty check` before each commit.
 
 Keep dependencies in `pyproject.toml` and `uv.lock`; do not add PEP 723 script headers to repository scripts. Run the flat CLI scripts from the repository root with `uv run <script>.py`.
 
