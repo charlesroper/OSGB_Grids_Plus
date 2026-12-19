@@ -14,7 +14,16 @@ from pathlib import Path
 from typing import Any, Callable
 
 from fetch_enrichments import publish_release_assets
-from pipeline_common import DEFAULT_REPO, RELEASE_TAG
+from pipeline_common import (
+    DATASET_CRS,
+    DEFAULT_DATA_LICENCE,
+    DEFAULT_REPO,
+    OS_BDLINE_API,
+    RELEASE_TAG,
+    VICE_COUNTY_LICENCE,
+    dataset_version,
+    sha256_file,
+)
 
 GRID_LAYER_ORDER = (
     "bng_grid_100km",
@@ -25,6 +34,100 @@ GRID_LAYER_ORDER = (
     "bng_grid_2km",
     "bng_grid_1km",
 )
+
+LICENCE_DEFS: dict[str, dict[str, str]] = {
+    "CC-BY-4.0": {
+        "name": "CC-BY-4.0",
+        "title": "Creative Commons Attribution 4.0 International",
+        "path": "https://creativecommons.org/licenses/by/4.0/",
+    },
+    "OGL-UK-3.0": {
+        "name": "OGL-UK-3.0",
+        "title": "Open Government Licence v3.0",
+        "path": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+    },
+    "GPL-3.0-only": {
+        "name": "GPL-3.0-only",
+        "title": "GNU General Public License v3.0 only",
+        "path": "https://www.gnu.org/licenses/gpl-3.0.html",
+    },
+}
+
+GRID_SCHEMA_FIELDS: list[dict[str, Any]] = [
+    {
+        "name": "bng_ref",
+        "type": "string",
+        "description": "Canonical unspaced British National Grid reference.",
+    },
+    {"name": "tile_100km", "type": "string", "description": "Parent 100km grid square prefix."},
+    {
+        "name": "tile_10km",
+        "type": "string",
+        "description": "Parent 10km hectad (null coarser than 10km).",
+    },
+    {
+        "name": "england",
+        "type": "boolean",
+        "description": "Overlaps England 12NM extent by >= 1.0 m^2.",
+    },
+    {
+        "name": "wales",
+        "type": "boolean",
+        "description": "Overlaps Wales 12NM extent by >= 1.0 m^2.",
+    },
+    {
+        "name": "scotland",
+        "type": "boolean",
+        "description": "Overlaps Scotland 12NM extent by >= 1.0 m^2.",
+    },
+    {
+        "name": "geometry",
+        "type": "any",
+        "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid).",
+    },
+]
+
+BRIDGE_SCHEMA_FIELDS: list[dict[str, Any]] = [
+    {
+        "name": "bng_ref",
+        "type": "string",
+        "description": "Grid reference matching a Grid Tile at resolution.",
+    },
+    {
+        "name": "resolution",
+        "type": "string",
+        "description": "Lowercase tile resolution ('100km'..'1km').",
+    },
+    {"name": "domain", "type": "string", "description": "Boundary Domain key."},
+    {"name": "entity_code", "type": "string", "description": "Official identifier for the Entity."},
+    {"name": "entity_name", "type": "string", "description": "Official name of the Entity."},
+    {
+        "name": "intersection_area_m2",
+        "type": "number",
+        "description": "Overlap area in square metres (>= 1.0).",
+    },
+    {
+        "name": "coverage_pct",
+        "type": "number",
+        "description": "Overlap area as percentage of tile area.",
+    },
+]
+
+ENTITIES_SCHEMA_FIELDS: list[dict[str, Any]] = [
+    {"name": "domain", "type": "string", "description": "Boundary Domain key."},
+    {"name": "entity_code", "type": "string", "description": "Official identifier for the Entity."},
+    {"name": "entity_name", "type": "string", "description": "Official name of the Entity."},
+    {
+        "name": "licence",
+        "type": "string",
+        "description": "SPDX licence identifier for this Entity's source data.",
+    },
+    {
+        "name": "target_bridge_file",
+        "type": "string",
+        "description": "Bridge Parquet asset containing rows for this Entity.",
+    },
+]
 
 
 def _utc_now() -> datetime:
@@ -39,7 +142,7 @@ def term_key_markdown(repo: str = DEFAULT_REPO) -> str:
             "### Term Key",
             "",
             "- **Domain**: One administrative dataset group in `enrichments.toml` (for example `country` or `national_park`).",
-            "- **Entity**: One named area inside a Domain (for example `Wales` or `Snowdonia`).",
+            "- **Entity**: One named area inside a Domain (for example `Wales` or `Eryri`).",
             "- **Boundary Snapshot**: The saved GeoParquet file for a Domain in `boundaries-cache` or `boundaries-cache-staging`.",
             "- **Administrative Bridge**: The `bng_admin_bridge` table that links each Grid Tile to intersecting Entities.",
             "- **Grid Tile**: One British National Grid square (`100km`, `50km`, `20km`, `10km`, `5km`, `2km`, or `1km`).",
@@ -205,7 +308,7 @@ def render_pr_body(
     lines = [
         "## Monthly Boundary Sync",
         "",
-        "This pull request updates boundary metadata in `manifest.json`, `enrichment_snapshots.json`, and `docs/assets/*.svg`.",
+        "This pull request updates boundary metadata in `manifest.json`, `enrichment_snapshots.json`, `datapackage.json`, and `docs/assets/*.svg`.",
         f"New **Boundary Snapshot** files are stored in the `{staging_tag}` pre-release.",
         "The production `boundaries-cache` release and `main` branch stay unchanged until you merge.",
         "",
@@ -639,16 +742,243 @@ def promote_staging_assets(
     return {"status": "ok", "promoted": promoted, "skipped": skipped}
 
 
-def publish_calver_release(
+def _fmt_bytes(size_bytes: int) -> str:
+    if size_bytes >= 1024 * 1024:
+        return f"{size_bytes / (1024 * 1024):.1f} MiB"
+    if size_bytes >= 1024:
+        return f"{size_bytes / 1024:.1f} KiB"
+    return f"{size_bytes} B"
+
+
+def _asset_licence_label(filename: str) -> str:
+    if filename == "bng_admin_bridge_vice_county.parquet":
+        return VICE_COUNTY_LICENCE
+    if filename == "bng_entities.parquet" or filename.endswith(".json") or filename == "SHA256SUMS":
+        return DEFAULT_DATA_LICENCE
+    return f"{DEFAULT_DATA_LICENCE} + OGL-UK-3.0"
+
+
+def _asset_row_key(filename: str) -> str | None:
+    if filename.endswith(".parquet"):
+        return filename.removesuffix(".parquet")
+    return None
+
+
+def _build_sources_list() -> list[dict[str, str]]:
+    return [
+        {"title": "Ordnance Survey Boundary-Line", "path": OS_BDLINE_API},
+        {
+            "title": "MMO Marine Plan Areas (England Inshore 0-12NM)",
+            "path": "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/MMO_Marine_Plan_Areas/FeatureServer/0/query",
+        },
+        {
+            "title": "Welsh National Marine Plan Areas (Wales Inshore 0-12NM)",
+            "path": "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/Welsh_National_Marine_Plan_Areas/FeatureServer/0/query",
+        },
+        {
+            "title": "Marine Scotland — Scottish Marine Regions (0-12NM)",
+            "path": "https://services5.arcgis.com/lxSAUdLBzqpQJnUP/arcgis/rest/services/Scottish_Marine_Regions/FeatureServer/1/query",
+        },
+        {
+            "title": "ONS ITL1 Regions (January 2021 UK BFC)",
+            "path": "https://services1.arcgis.com/ESMARspQHYMw9BZ9/ArcGIS/rest/services/International_Territorial_Level_1_January_2021_UK_BFC_2022/FeatureServer/0/query",
+        },
+        {
+            "title": "ONS National Parks (December 2022 GB BFC)",
+            "path": "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/National_Parks_December_2022_Boundaries_GB_BFC_V4/FeatureServer/0/query",
+        },
+        {
+            "title": "Natural England, Natural Resources Wales & NatureScot Landscapes",
+            "path": "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/Areas_of_Outstanding_Natural_Beauty_England/FeatureServer/0/query",
+        },
+        {
+            "title": "Biological Records Centre Watsonian Vice-Counties (GPL-3.0-only)",
+            "path": "https://github.com/BiologicalRecordsCentre/vice-counties",
+        },
+    ]
+
+
+def generate_datapackage(
     *,
-    tag: str,
-    repo: str = DEFAULT_REPO,
     dist_dir: Path = Path("dist"),
     manifest_path: Path = Path("manifest.json"),
     snapshots_path: Path = Path("enrichment_snapshots.json"),
-) -> str:
-    """Publish a bare CalVer GitHub Release marked Latest with all dist deliverables."""
-    assets = [
+    out_path: Path = Path("datapackage.json"),
+    repo: str = DEFAULT_REPO,
+    version: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    """Generate a Frictionless Data Package v2 descriptor from built outputs and manifests."""
+    resolved_base = (
+        base_url.rstrip("/")
+        if base_url is not None
+        else f"https://github.com/{repo}/releases/latest/download"
+    )
+    resolved_version = version if version is not None else dataset_version()
+
+    def _resource(
+        *,
+        name: str,
+        path: Path,
+        fmt: str,
+        mediatype: str,
+        description: str,
+        licence_ids: list[str],
+        schema: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if not path.exists():
+            raise FileNotFoundError(f"Missing asset for datapackage.json: {path}")
+        entry: dict[str, Any] = {
+            "name": name,
+            "path": f"{resolved_base}/{path.name}",
+            "format": fmt,
+            "mediatype": mediatype,
+            "bytes": path.stat().st_size,
+            "hash": f"sha256:{sha256_file(path)}",
+            "description": description,
+            "licenses": [LICENCE_DEFS[lid] for lid in licence_ids],
+        }
+        if schema is not None:
+            entry["schema"] = schema
+        return entry
+
+    resources: list[dict[str, Any]] = []
+    for layer in GRID_LAYER_ORDER:
+        res_label = layer.removeprefix("bng_grid_")
+        resources.append(
+            _resource(
+                name=layer,
+                path=dist_dir / f"{layer}.parquet",
+                fmt="parquet",
+                mediatype="application/vnd.apache.parquet",
+                description=(
+                    f"British National Grid ({DATASET_CRS}, OSGB36) {res_label} Grid Tiles "
+                    "across the Great Britain 12NM extent."
+                ),
+                licence_ids=[DEFAULT_DATA_LICENCE, "OGL-UK-3.0"],
+                schema={
+                    "primaryKey": ["bng_ref"],
+                    "fields": GRID_SCHEMA_FIELDS,
+                    "crs": DATASET_CRS,
+                },
+            )
+        )
+
+    resources.extend(
+        [
+            _resource(
+                name="bng_admin_bridge",
+                path=dist_dir / "bng_admin_bridge.parquet",
+                fmt="parquet",
+                mediatype="application/vnd.apache.parquet",
+                description=(
+                    "Administrative Bridge linking Grid Tiles to six OGL-UK-3.0 Domains "
+                    "(excludes vice_county)."
+                ),
+                licence_ids=[DEFAULT_DATA_LICENCE, "OGL-UK-3.0"],
+                schema={"fields": BRIDGE_SCHEMA_FIELDS},
+            ),
+            _resource(
+                name="bng_admin_bridge_vice_county",
+                path=dist_dir / "bng_admin_bridge_vice_county.parquet",
+                fmt="parquet",
+                mediatype="application/vnd.apache.parquet",
+                description=(
+                    "Standalone Administrative Bridge for GPL-3.0-only Watsonian vice-counties "
+                    "(Parquet-only; omitted from osgb_grids.gpkg)."
+                ),
+                licence_ids=[VICE_COUNTY_LICENCE],
+                schema={"fields": BRIDGE_SCHEMA_FIELDS},
+            ),
+            _resource(
+                name="bng_entities",
+                path=dist_dir / "bng_entities.parquet",
+                fmt="parquet",
+                mediatype="application/vnd.apache.parquet",
+                description=(
+                    "Distinct Entity lookup across all seven Domains with SPDX licence "
+                    "and target_bridge_file hints."
+                ),
+                licence_ids=[DEFAULT_DATA_LICENCE],
+                schema={"fields": ENTITIES_SCHEMA_FIELDS},
+            ),
+            _resource(
+                name="osgb_grids_gpkg",
+                path=dist_dir / "osgb_grids.gpkg",
+                fmt="gpkg",
+                mediatype="application/geopackage+sqlite3",
+                description=(
+                    "All-in-one GeoPackage (EPSG:27700) with seven Grid Tile layers and "
+                    "the indexed permissive bng_admin_bridge table (zero vice_county rows)."
+                ),
+                licence_ids=[DEFAULT_DATA_LICENCE, "OGL-UK-3.0"],
+            ),
+            _resource(
+                name="manifest",
+                path=manifest_path,
+                fmt="json",
+                mediatype="application/json",
+                description="Build manifest with provenance, versions, CRS, licences, and SHA-256 digests.",
+                licence_ids=[DEFAULT_DATA_LICENCE],
+            ),
+            _resource(
+                name="enrichment_snapshots",
+                path=snapshots_path,
+                fmt="json",
+                mediatype="application/json",
+                description="Boundary Snapshot index with authoritative source URLs, licences, and SHA-256 digests.",
+                licence_ids=[DEFAULT_DATA_LICENCE],
+            ),
+        ]
+    )
+
+    package: dict[str, Any] = {
+        "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
+        "name": "osgb-grids-plus",
+        "title": "OSGB Grids Plus — British National Grid (EPSG:27700, OSGB36)",
+        "description": (
+            "Ready-to-use British National Grid (EPSG:27700, OSGB36) Grid Tiles (100km to 1km) "
+            "and pre-computed Administrative Bridge datasets across the Great Britain 12NM extent. "
+            "Default outputs are permissive (CC-BY-4.0 / OGL-UK-3.0); GPL-3.0-only vice_county "
+            "rows ship separately in bng_admin_bridge_vice_county.parquet."
+        ),
+        "version": resolved_version,
+        "homepage": f"https://github.com/{repo}",
+        "licenses": [LICENCE_DEFS[DEFAULT_DATA_LICENCE]],
+        "contributors": [{"title": "Charles Roper", "roles": ["author", "maintainer"]}],
+        "keywords": [
+            "british-national-grid",
+            "bng",
+            "osgb",
+            "osgb36",
+            "epsg-27700",
+            "geoparquet",
+            "geopackage",
+            "great-britain",
+        ],
+        "sources": _build_sources_list(),
+        "resources": resources,
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = out_path.with_suffix(".json.tmp")
+    tmp_path.write_text(json.dumps(package, indent=2) + "\n")
+    tmp_path.replace(out_path)
+    return package
+
+
+def generate_sha256sums(paths: list[Path], out_path: Path) -> str:
+    """Write a coreutils sha256sum-compatible checksum file covering paths (sorted by name)."""
+    lines = [f"{sha256_file(path)}  {path.name}" for path in sorted(paths, key=lambda p: p.name)]
+    text = "\n".join(lines) + "\n"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = out_path.with_suffix(".tmp")
+    tmp_path.write_text(text)
+    tmp_path.replace(out_path)
+    return text
+
+
+def _core_release_assets(dist_dir: Path, manifest_path: Path, snapshots_path: Path) -> list[Path]:
+    return [
         *(dist_dir / f"{layer}.parquet" for layer in GRID_LAYER_ORDER),
         dist_dir / "bng_admin_bridge.parquet",
         dist_dir / "bng_admin_bridge_vice_county.parquet",
@@ -657,37 +987,85 @@ def publish_calver_release(
         manifest_path,
         snapshots_path,
     ]
-    missing = [str(p) for p in assets if not p.exists()]
+
+
+def render_release_notes(
+    *,
+    tag: str,
+    assets: list[Path],
+    manifest: dict[str, Any],
+    repo: str = DEFAULT_REPO,
+) -> str:
+    """Render GitHub Release notes listing every asset, size, SHA-256, URL, and licence summary."""
+    outputs = manifest.get("outputs", {})
+    dl_base = f"https://github.com/{repo}/releases/download/{tag}"
+    lines = [
+        f"## OSGB Grids Plus {tag}",
+        "",
+        "British National Grid (`EPSG:27700`, `OSGB36`) datasets across the Great Britain 12NM extent.",
+        "This release follows bare CalVer (`YYYY.0M.MICRO`).",
+        "",
+        "| Asset | Rows | Size | SHA-256 | Licence | Download |",
+        "| --- | ---: | ---: | --- | --- | --- |",
+    ]
+    for asset in assets:
+        row_key = _asset_row_key(asset.name)
+        rows_label = _fmt_int(outputs.get(row_key, {}).get("rows")) if row_key else "—"
+        size_label = _fmt_bytes(asset.stat().st_size)
+        digest = sha256_file(asset)
+        licence_label = _asset_licence_label(asset.name)
+        url = f"{dl_base}/{asset.name}"
+        lines.append(
+            f"| `{asset.name}` | {rows_label} | {size_label} | `{digest}` | {licence_label} | {url} |"
+        )
+    lines.extend(
+        [
+            "",
+            "### Licences",
+            "",
+            "- **Pipeline code:** `MIT` (`LICENSE`).",
+            "- **Compiled and derived datasets:** `CC-BY-4.0` (`LICENSES/CC-BY-4.0.txt`).",
+            "- **Upstream boundary data:** `OGL-UK-3.0` for Crown, ONS, and devolved sources (`bng_admin_bridge.parquet`, `osgb_grids.gpkg`, grids); `GPL-3.0-only` exclusively for the standalone Parquet-only `bng_admin_bridge_vice_county.parquet`.",
+            f"- See [`NOTICE`](https://github.com/{repo}/blob/main/NOTICE) and [`LICENSES/`](https://github.com/{repo}/tree/main/LICENSES) for full texts and attributions.",
+            "",
+            "Verify downloads with `sha256sum -c SHA256SUMS`.",
+            "",
+            term_key_markdown(repo),
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def publish_calver_release(
+    *,
+    tag: str,
+    repo: str = DEFAULT_REPO,
+    dist_dir: Path = Path("dist"),
+    manifest_path: Path = Path("manifest.json"),
+    snapshots_path: Path = Path("enrichment_snapshots.json"),
+    datapackage_path: Path = Path("datapackage.json"),
+    sha256sums_path: Path | None = None,
+) -> str:
+    """Publish a bare CalVer GitHub Release marked Latest with all dist deliverables."""
+    sums_path = sha256sums_path if sha256sums_path is not None else dist_dir / "SHA256SUMS"
+    core_assets = _core_release_assets(dist_dir, manifest_path, snapshots_path)
+    missing = [str(p) for p in core_assets if not p.exists()]
     if missing:
         raise FileNotFoundError(f"Missing release asset(s): {missing}")
 
+    generate_datapackage(
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        out_path=datapackage_path,
+        repo=repo,
+    )
+    hashed_assets = [*core_assets, datapackage_path]
+    generate_sha256sums(hashed_assets, sums_path)
+    assets = [*hashed_assets, sums_path]
+
     manifest = json.loads(manifest_path.read_text())
-    outputs = manifest.get("outputs", {})
-    notes_lines = [
-        f"## OSGB Grids Plus {tag}",
-        "",
-        "British National Grid (`EPSG:27700`) datasets across the Great Britain 12NM extent.",
-        "This release follows bare CalVer (`YYYY.0M.MICRO`).",
-        "",
-        "| Output | Rows |",
-        "| --- | ---: |",
-    ]
-    for layer in GRID_LAYER_ORDER:
-        notes_lines.append(
-            f"| `{layer}.parquet` | {_fmt_int(outputs.get(layer, {}).get('rows'))} |"
-        )
-    notes_lines.append(
-        f"| `bng_admin_bridge.parquet` | {_fmt_int(outputs.get('bng_admin_bridge', {}).get('rows'))} |"
-    )
-    notes_lines.append(
-        f"| `bng_admin_bridge_vice_county.parquet` | "
-        f"{_fmt_int(outputs.get('bng_admin_bridge_vice_county', {}).get('rows'))} |"
-    )
-    notes_lines.append(
-        f"| `bng_entities.parquet` | {_fmt_int(outputs.get('bng_entities', {}).get('rows'))} |"
-    )
-    notes_lines.extend(["", term_key_markdown(repo)])
-    notes = "\n".join(notes_lines) + "\n"
+    notes = render_release_notes(tag=tag, assets=assets, manifest=manifest, repo=repo)
 
     create_res = subprocess.run(
         [
@@ -776,6 +1154,17 @@ def main(argv: list[str] | None = None) -> int:
     prom_p.add_argument("--staging-tag", default="boundaries-cache-staging")
     prom_p.add_argument("--target-tag", default=RELEASE_TAG)
     prom_p.add_argument("--json-out", type=Path, default=None)
+
+    meta_p = sub.add_parser(
+        "generate-metadata", help="Generate Frictionless datapackage.json and SHA256SUMS."
+    )
+    meta_p.add_argument("--dist-dir", type=Path, default=Path("dist"))
+    meta_p.add_argument("--manifest", type=Path, default=Path("manifest.json"))
+    meta_p.add_argument("--snapshots", type=Path, default=Path("enrichment_snapshots.json"))
+    meta_p.add_argument("--datapackage-out", type=Path, default=Path("datapackage.json"))
+    meta_p.add_argument("--sha256sums-out", type=Path, default=None)
+    meta_p.add_argument("--repo", default=DEFAULT_REPO)
+    meta_p.add_argument("--version", default=None)
 
     rel_p = sub.add_parser("publish-release", help="Publish bare CalVer release marked Latest.")
     rel_p.add_argument("--tag", required=True)
@@ -881,6 +1270,22 @@ def main(argv: list[str] | None = None) -> int:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(json.dumps(result, indent=2) + "\n")
         print(json.dumps(result), flush=True)
+        return 0
+
+    if args.command == "generate-metadata":
+        sums_out = (
+            args.sha256sums_out if args.sha256sums_out is not None else args.dist_dir / "SHA256SUMS"
+        )
+        generate_datapackage(
+            dist_dir=args.dist_dir,
+            manifest_path=args.manifest,
+            snapshots_path=args.snapshots,
+            out_path=args.datapackage_out,
+            repo=args.repo,
+            version=args.version,
+        )
+        core_assets = _core_release_assets(args.dist_dir, args.manifest, args.snapshots)
+        generate_sha256sums([*core_assets, args.datapackage_out], sums_out)
         return 0
 
     if args.command == "publish-release":

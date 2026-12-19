@@ -15,17 +15,13 @@ from pathlib import Path
 from typing import TypedDict
 
 from fetch_enrichments import publish_release_assets
-from pipeline_common import DEFAULT_REPO, RELEASE_TAG, open_duckdb, sha256_file
+from pipeline_common import DEFAULT_REPO, OS_BDLINE_API, RELEASE_TAG, open_duckdb, sha256_file
 
 RAW_DIR = Path("data/raw")
 MARINE_DIR = RAW_DIR / "marine"
 CACHE_DIR = Path("data/cache")
 CACHE_PARQUET = CACHE_DIR / "gb_12nm_subdivided.parquet"
 META_JSON = CACHE_DIR / "boundary_sources.json"
-
-OS_BDLINE_API = (
-    "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage"
-)
 
 
 class MarineSource(TypedDict):

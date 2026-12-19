@@ -520,3 +520,45 @@ Rebuilt locally on DuckDB `2.0.1` and Terrio `0.14.0` (`713 MiB` available RAM, 
 1. **No Native GeoParquet `1.1.0` `covering.bbox` in DuckDB `2.0.1`:** Even with a `bbox` struct column `{xmin, ymin, xmax, ymax}`, neither `'V1'` nor `'BOTH'` emits `covering.bbox`, and passing a custom `geo` entry via `KV_METADATA` produces a duplicate `'geo'` footer key alongside DuckDB's `1.0.0` entry (documented in `docs/RUNBOOK.md`).
 2. **Index Storage Cost vs Read Speed:** Four single-column SQLite indexes across `1,464,606` rows add `66.9 MiB` (`+29.4%`) to `osgb_grids.gpkg` with zero reclaimable freelist pages.
 3. **Full Re-Join Triggered by Grid Rebuild:** Rebuilding `bng_grid_*.parquet` advances `max_grid_mtime`, causing `build_bridge.py` to re-join all seven **Domains** (`country` `32.25 s`, `county_unitary` `47.40 s`, `itl1` `30.35 s`, `westminster_const` `67.49 s`, `national_park` `5.19 s`, `national_landscape` `13.65 s`, `vice_county` `36.76 s`).
+
+---
+
+## Issue #21 — Enriched Manifests, Frictionless Data Package, `SHA256SUMS` & Release Contract
+
+### 1. The Engineering Problem & Why It Matters
+
+Consuming agents and automated download pipelines needed a single machine-readable, verifiable contract across every **CalVer** release. Previously, `enrichment_snapshots.json` used integer `schema_version: 1` (while `manifest.json` used `"1.0"`) and recorded local scratch paths (`data/raw/bdline_gb.gpkg`) for OS Boundary-Line **Domains**. There was no Frictionless Data Package descriptor (`datapackage.json`), no `SHA256SUMS` checksum asset, and release notes omitted the GeoPackage, file sizes, SHA-256 digests, direct download URLs, and licence summaries. The release-notes term key also cited `Snowdonia` rather than the ONS December 2022 `national_park` **Entity** name `Eryri` (`W18000003`).
+
+### 2. Concept Primer
+
+- **Frictionless Data Package v2 (`datapackage.json`):** Standard JSON descriptor enumerating remote resource URLs, media types, byte sizes, `sha256:<hex>` digests, SPDX licences, and column schemas so agents and data tools can validate and consume datasets without downloading files first.
+- **Acyclic Checksum Dependency Graph:** `manifest.json` hashes built outputs and `enrichment_snapshots.json`; `datapackage.json` describes built outputs plus both manifests; `dist/SHA256SUMS` hashes all 14 other release assets (including `datapackage.json`) without referencing itself.
+- **Avoiding Release-Workflow Push Loops:** `release.yml` triggers only on pushes to `main` touching `manifest.json` and never pushes back to `main`. Root `manifest.json` and `datapackage.json` target `releases/latest/download/` so they stay aligned with `Latest` **CalVer** releases without committing tag bumps after publish.
+
+### 3. Implementation & Tradeoffs
+
+- `pipeline_common.py` centralises `LATEST_RELEASE_TAG`, `LATEST_DOWNLOAD_URL`, `DATASET_CRS`, `DEFAULT_DATA_LICENCE`, `VICE_COUNTY_LICENCE`, and `OS_BDLINE_API` (shared by `fetch_boundaries.py` and `fetch_enrichments.py`).
+- `build_grids.py` and `build_bridge.py` emit enriched `manifest.json` fields (`release_tag`, `download_url`, `crs`, `licence`) and per-output SPDX licences (`GPL-3.0-only` exclusively on `bng_admin_bridge_vice_county`).
+- `fetch_enrichments.py` standardises `enrichment_snapshots.json` on string `"schema_version": "1.0"` and maps OS Boundary-Line `bdline_gb.gpkg` provenance to `OS_BDLINE_API`.
+- `ci_sync.py` adds `generate_datapackage()`, `generate_sha256sums()`, `render_release_notes()`, the `generate-metadata` CLI subcommand, and updates the term key example from `Snowdonia` to `Eryri` (confirmed against `dist/bng_entities.parquet`).
+- `.github/workflows/release.yml` and `.github/workflows/monthly-boundary-sync.yml` invoke `uv run ci_sync.py generate-metadata`; the monthly sync PR commits `datapackage.json` alongside `manifest.json`, `enrichment_snapshots.json`, and `docs/assets/*.svg`.
+- `verify_pipeline.py` enforces `"1.0"` schema versions, enriched manifest fields, authoritative snapshot source URLs, required split outputs in `manifest.json`, and full byte/hash/licence/schema consistency with `datapackage.json` and `dist/SHA256SUMS`.
+
+### 4. Empirical Telemetry
+
+Metadata refreshed against the existing Issue #20 `dist/` build (DuckDB `2.0.1`, Terrio `0.14.2` recorded in `manifest.json`; no spatial join re-run needed because data outputs were unchanged):
+
+| Metric | Value |
+| --- | --- |
+| `verify_pipeline.py` (all layers, parity, bridge, metadata, manifests, `datapackage.json`, `SHA256SUMS`) | **43.45 s** (`ALL VERIFICATION CHECKS PASSED.`) |
+| `datapackage.json` (13 resources, Frictionless v2) | `25 KiB` (SHA-256 `4f2e57e8...`) |
+| `dist/SHA256SUMS` (14 hashed release assets) | `1.3 KiB` |
+| `enrichment_snapshots.json` SHA-256 | `911f2035...` |
+| `manifest.json` SHA-256 | `20fed63f...` |
+| `national_park` `W18000003` name check (`dist/bng_entities.parquet`) | `Eryri` |
+
+### 5. Gotchas & Edge Cases
+
+1. **Frictionless Geometry Field Type:** Frictionless Data Package v2's `geopoint` type implies point coordinates rather than polygons, so the grid `geometry` field uses `"type": "any"` with `EPSG:27700` declared at the schema level.
+2. **Release-Asset Flat Layout vs Repo Paths:** `dist/SHA256SUMS` records bare asset filenames (`manifest.json`, `bng_grid_1km.parquet`, `datapackage.json`) because GitHub Releases flatten all 15 uploaded assets into one directory, allowing consumers to verify downloaded releases directly with `sha256sum -c SHA256SUMS`.
+3. **Honest Build Tool Version in `manifest.json`:** `pyproject.toml`/`uv.lock` bumped `terrio` to `0.15.0` prior to this task without rebuilding `dist/`; `manifest.json` intentionally retains `versions.terrio: "0.14.2"` to accurately describe the verified `dist/` binaries on disk.

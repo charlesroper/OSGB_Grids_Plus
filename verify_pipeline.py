@@ -29,6 +29,16 @@ VICE_COUNTY_BRIDGE_PARQUET = DIST_DIR / "bng_admin_bridge_vice_county.parquet"
 ENTITIES_PARQUET = DIST_DIR / "bng_entities.parquet"
 GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
 MANIFEST_PATH = Path("manifest.json")
+DATAPACKAGE_PATH = Path("datapackage.json")
+SHA256SUMS_PATH = DIST_DIR / "SHA256SUMS"
+REQUIRED_MANIFEST_FIELDS = (
+    "schema_version",
+    "extent",
+    "release_tag",
+    "download_url",
+    "crs",
+    "licence",
+)
 
 LAYERS: list[tuple[str, int, str | None]] = [
     ("bng_grid_100km", 100_000, "100km"),
@@ -192,11 +202,29 @@ def check_manifest_hashes() -> None:
     if not MANIFEST_PATH.exists():
         return
     manifest = json.loads(MANIFEST_PATH.read_text())
-    extent = manifest.get("extent", "gb_12nm")
+    missing_fields = [
+        key
+        for key in REQUIRED_MANIFEST_FIELDS
+        if not isinstance(manifest.get(key), str) or not manifest[key]
+    ]
+    assert not missing_fields, f"manifest.json missing or empty required field(s): {missing_fields}"
+    assert manifest["schema_version"] == "1.0", (
+        f"manifest.json schema_version={manifest['schema_version']!r}; expected '1.0'"
+    )
+    assert manifest["download_url"].startswith("https://"), (
+        f"manifest.json download_url must use https://, got {manifest['download_url']!r}"
+    )
+    assert manifest["crs"] == "EPSG:27700", (
+        f"manifest.json crs={manifest['crs']!r}; expected 'EPSG:27700'"
+    )
+    extent = manifest["extent"]
     assert extent == "gb_12nm", (
         f"manifest.json extent={extent!r}; rebuild default GB 12NM extent before verify_pipeline.py"
     )
-    for name, entry in manifest.get("outputs", {}).items():
+    outputs = manifest.get("outputs", {})
+    for required_out in ("bng_admin_bridge_vice_county", "bng_entities"):
+        assert required_out in outputs, f"manifest.json outputs missing {required_out!r}"
+    for name, entry in outputs.items():
         _assert_sha256(Path(entry["path"]), entry["sha256"], f"manifest.json output {name}")
     if "enrichments" in manifest:
         enrichments_meta = manifest["enrichments"]
@@ -216,15 +244,104 @@ def check_manifest_hashes() -> None:
             )
 
 
+def _expected_release_asset_paths() -> dict[str, Path]:
+    paths: dict[str, Path] = {
+        f"{layer_name}.parquet": DIST_DIR / f"{layer_name}.parquet" for layer_name, _, _ in LAYERS
+    }
+    paths["bng_admin_bridge.parquet"] = DIST_DIR / "bng_admin_bridge.parquet"
+    paths["bng_admin_bridge_vice_county.parquet"] = (
+        DIST_DIR / "bng_admin_bridge_vice_county.parquet"
+    )
+    paths["bng_entities.parquet"] = DIST_DIR / "bng_entities.parquet"
+    paths["osgb_grids.gpkg"] = DIST_DIR / "osgb_grids.gpkg"
+    paths["manifest.json"] = MANIFEST_PATH
+    paths["enrichment_snapshots.json"] = SNAPSHOTS_INDEX_PATH
+    return paths
+
+
+def check_datapackage() -> None:
+    assert DATAPACKAGE_PATH.exists(), f"Missing {DATAPACKAGE_PATH}"
+    dp = json.loads(DATAPACKAGE_PATH.read_text())
+    assert dp.get("$schema"), f"{DATAPACKAGE_PATH}: missing $schema"
+    resources = dp.get("resources")
+    assert isinstance(resources, list) and resources, f"{DATAPACKAGE_PATH}: empty resources"
+    expected_paths = _expected_release_asset_paths()
+    seen_files: set[str] = set()
+    for res in resources:
+        path_url = str(res.get("path", ""))
+        assert path_url.startswith("https://"), (
+            f"{DATAPACKAGE_PATH}: resource {res.get('name')!r} path must be https:// URL"
+        )
+        filename = path_url.rsplit("/", 1)[-1]
+        seen_files.add(filename)
+        if filename not in expected_paths:
+            continue
+        disk_path = expected_paths[filename]
+        assert disk_path.exists(), f"{DATAPACKAGE_PATH}: asset missing on disk: {disk_path}"
+        assert res.get("bytes") == disk_path.stat().st_size, (
+            f"{DATAPACKAGE_PATH}: byte size mismatch for {filename}"
+        )
+        expected_hash = f"sha256:{sha256_file(disk_path)}"
+        assert res.get("hash") == expected_hash, (
+            f"{DATAPACKAGE_PATH}: hash mismatch for {filename}: "
+            f"{res.get('hash')!r} != {expected_hash!r}"
+        )
+        licences = [lic.get("name") for lic in res.get("licenses", [])]
+        assert licences, f"{DATAPACKAGE_PATH}: resource {filename!r} missing licenses"
+        if filename == "bng_admin_bridge_vice_county.parquet":
+            assert licences == ["GPL-3.0-only"], (
+                f"{DATAPACKAGE_PATH}: vice_county bridge must declare GPL-3.0-only, got {licences}"
+            )
+        if filename.endswith(".parquet"):
+            assert res.get("schema", {}).get("fields"), (
+                f"{DATAPACKAGE_PATH}: Parquet resource {filename!r} missing schema.fields"
+            )
+    missing = sorted(set(expected_paths) - seen_files)
+    assert not missing, f"{DATAPACKAGE_PATH}: missing resource(s): {missing}"
+
+
+def check_sha256sums() -> None:
+    assert SHA256SUMS_PATH.exists(), f"Missing {SHA256SUMS_PATH}"
+    expected_paths = {
+        **_expected_release_asset_paths(),
+        "datapackage.json": DATAPACKAGE_PATH,
+    }
+    sums: dict[str, str] = {}
+    for lineno, line in enumerate(SHA256SUMS_PATH.read_text().splitlines(), start=1):
+        if not line.strip():
+            continue
+        parts = line.split("  ", 1)
+        assert len(parts) == 2 and len(parts[0]) == 64, (
+            f"{SHA256SUMS_PATH}:{lineno}: invalid checksum line {line!r}"
+        )
+        sums[parts[1]] = parts[0]
+    missing = sorted(set(expected_paths) - set(sums))
+    assert not missing, f"{SHA256SUMS_PATH}: missing checksum entry/entries: {missing}"
+    for filename, disk_path in expected_paths.items():
+        _assert_sha256(disk_path, sums[filename], f"{SHA256SUMS_PATH} {filename}")
+
+
 def check_boundary_snapshots(con: duckdb.DuckDBPyConnection, configured_domains: list[str]) -> None:
     assert SNAPSHOTS_INDEX_PATH.exists(), f"Missing {SNAPSHOTS_INDEX_PATH}"
     index = json.loads(SNAPSHOTS_INDEX_PATH.read_text())
+    assert index.get("schema_version") == "1.0", (
+        f"{SNAPSHOTS_INDEX_PATH}: schema_version={index.get('schema_version')!r}; expected '1.0'"
+    )
     index_domains = index.get("domains", {})
     for domain_name in configured_domains:
         assert domain_name in index_domains, (
             f"{SNAPSHOTS_INDEX_PATH}: missing configured domain {domain_name!r}"
         )
         entry = index_domains[domain_name]
+        sources = entry.get("sources")
+        assert isinstance(sources, list) and sources, (
+            f"{SNAPSHOTS_INDEX_PATH}: domain {domain_name!r} missing sources"
+        )
+        for src in sources:
+            src_url = str(src.get("source", ""))
+            assert src_url.startswith(("https://", "http://")), (
+                f"{SNAPSHOTS_INDEX_PATH}: domain {domain_name!r} source must be an authoritative URL, got {src_url!r}"
+            )
         sub_meta = entry["subdivided"]
         sub_path = Path(sub_meta["path"])
         assert sub_path.exists(), f"Missing subdivided Boundary Snapshot: {sub_path}"
@@ -673,7 +790,11 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
         f"{ENTITIES_PARQUET}: {e_total:,} entities with licence/bridge hints"
     )
     check_manifest_hashes()
-    print("  [PASS] manifest.json: all output SHA-256 hashes verified")
+    print("  [PASS] manifest.json: schema 1.0, enriched fields, and SHA-256 hashes verified")
+    check_datapackage()
+    print("  [PASS] datapackage.json: Frictionless schema, licences, URLs, and hashes verified")
+    check_sha256sums()
+    print("  [PASS] dist/SHA256SUMS: all release artifact checksums verified")
     check_cartography_outputs(con)
     print("ALL VERIFICATION CHECKS PASSED.")
 

@@ -12,6 +12,14 @@ if TYPE_CHECKING:
 
 RELEASE_TAG = "boundaries-cache"
 DEFAULT_REPO = "charlesroper/OSGB_Grids_Plus"
+LATEST_RELEASE_TAG = "latest"
+LATEST_DOWNLOAD_URL = f"https://github.com/{DEFAULT_REPO}/releases/latest/download/"
+DATASET_CRS = "EPSG:27700"
+DEFAULT_DATA_LICENCE = "CC-BY-4.0"
+VICE_COUNTY_LICENCE = "GPL-3.0-only"
+OS_BDLINE_API = (
+    "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage"
+)
 ATTRIBUTION_PREFIX = f"OSGB Grids Plus by Charles Roper (https://github.com/{DEFAULT_REPO})."
 
 

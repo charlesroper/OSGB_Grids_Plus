@@ -68,7 +68,17 @@ def test_build_grids_default_filters_to_gb_12nm_extent(synthetic_grid_env: Path)
 
     dist_dir = synthetic_grid_env / "dist"
     manifest = json.loads((synthetic_grid_env / "manifest.json").read_text())
+    assert manifest["schema_version"] == "1.0"
     assert manifest["extent"] == "gb_12nm"
+    assert manifest["release_tag"] == "latest"
+    assert (
+        manifest["download_url"]
+        == "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/"
+    )
+    assert manifest["crs"] == "EPSG:27700"
+    assert manifest["licence"] == "CC-BY-4.0"
+    assert manifest["outputs"]["bng_grid_100km"]["licence"] == "CC-BY-4.0"
+    assert manifest["outputs"]["osgb_grids_gpkg"]["licence"] == "CC-BY-4.0"
 
     con = build_grids.open_duckdb()
     try:

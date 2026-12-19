@@ -264,13 +264,19 @@ Install Python 3.14 and [`uv`](https://docs.astral.sh/uv/) before you build loca
    uv run build_bridge.py
    ```
 
-6. Verify the built datasets:
+6. Generate `datapackage.json` and `dist/SHA256SUMS`:
+
+   ```bash
+   uv run ci_sync.py generate-metadata
+   ```
+
+7. Verify the built datasets:
 
    ```bash
    uv run verify_pipeline.py
    ```
 
-7. Run the test suite:
+8. Run the test suite:
 
    ```bash
    uv run pytest

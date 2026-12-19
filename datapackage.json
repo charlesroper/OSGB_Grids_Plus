@@ -1,0 +1,731 @@
+{
+  "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
+  "name": "osgb-grids-plus",
+  "title": "OSGB Grids Plus \u2014 British National Grid (EPSG:27700, OSGB36)",
+  "description": "Ready-to-use British National Grid (EPSG:27700, OSGB36) Grid Tiles (100km to 1km) and pre-computed Administrative Bridge datasets across the Great Britain 12NM extent. Default outputs are permissive (CC-BY-4.0 / OGL-UK-3.0); GPL-3.0-only vice_county rows ship separately in bng_admin_bridge_vice_county.parquet.",
+  "version": "2026.12",
+  "homepage": "https://github.com/charlesroper/OSGB_Grids_Plus",
+  "licenses": [
+    {
+      "name": "CC-BY-4.0",
+      "title": "Creative Commons Attribution 4.0 International",
+      "path": "https://creativecommons.org/licenses/by/4.0/"
+    }
+  ],
+  "contributors": [
+    {
+      "title": "Charles Roper",
+      "roles": [
+        "author",
+        "maintainer"
+      ]
+    }
+  ],
+  "keywords": [
+    "british-national-grid",
+    "bng",
+    "osgb",
+    "osgb36",
+    "epsg-27700",
+    "geoparquet",
+    "geopackage",
+    "great-britain"
+  ],
+  "sources": [
+    {
+      "title": "Ordnance Survey Boundary-Line",
+      "path": "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage"
+    },
+    {
+      "title": "MMO Marine Plan Areas (England Inshore 0-12NM)",
+      "path": "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/MMO_Marine_Plan_Areas/FeatureServer/0/query"
+    },
+    {
+      "title": "Welsh National Marine Plan Areas (Wales Inshore 0-12NM)",
+      "path": "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/Welsh_National_Marine_Plan_Areas/FeatureServer/0/query"
+    },
+    {
+      "title": "Marine Scotland \u2014 Scottish Marine Regions (0-12NM)",
+      "path": "https://services5.arcgis.com/lxSAUdLBzqpQJnUP/arcgis/rest/services/Scottish_Marine_Regions/FeatureServer/1/query"
+    },
+    {
+      "title": "ONS ITL1 Regions (January 2021 UK BFC)",
+      "path": "https://services1.arcgis.com/ESMARspQHYMw9BZ9/ArcGIS/rest/services/International_Territorial_Level_1_January_2021_UK_BFC_2022/FeatureServer/0/query"
+    },
+    {
+      "title": "ONS National Parks (December 2022 GB BFC)",
+      "path": "https://services1.arcgis.com/ESMARspQHYMw9BZ9/arcgis/rest/services/National_Parks_December_2022_Boundaries_GB_BFC_V4/FeatureServer/0/query"
+    },
+    {
+      "title": "Natural England, Natural Resources Wales & NatureScot Landscapes",
+      "path": "https://services.arcgis.com/JJzESW51TqeY9uat/arcgis/rest/services/Areas_of_Outstanding_Natural_Beauty_England/FeatureServer/0/query"
+    },
+    {
+      "title": "Biological Records Centre Watsonian Vice-Counties (GPL-3.0-only)",
+      "path": "https://github.com/BiologicalRecordsCentre/vice-counties"
+    }
+  ],
+  "resources": [
+    {
+      "name": "bng_grid_100km",
+      "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_100km.parquet",
+      "format": "parquet",
+      "mediatype": "application/vnd.apache.parquet",
+      "bytes": 6165,
+      "hash": "sha256:415570017e70edc60ea2b91d56ef8de5940cf8ff5539b058db8e5c888aacca28",
+      "description": "British National Grid (EPSG:27700, OSGB36) 100km Grid Tiles across the Great Britain 12NM extent.",
+      "licenses": [
+        {
+          "name": "CC-BY-4.0",
+          "title": "Creative Commons Attribution 4.0 International",
+          "path": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        {
+          "name": "OGL-UK-3.0",
+          "title": "Open Government Licence v3.0",
+          "path": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+        }
+      ],
+      "schema": {
+        "primaryKey": [
+          "bng_ref"
+        ],
+        "fields": [
+          {
+            "name": "bng_ref",
+            "type": "string",
+            "description": "Canonical unspaced British National Grid reference."
+          },
+          {
+            "name": "tile_100km",
+            "type": "string",
+            "description": "Parent 100km grid square prefix."
+          },
+          {
+            "name": "tile_10km",
+            "type": "string",
+            "description": "Parent 10km hectad (null coarser than 10km)."
+          },
+          {
+            "name": "england",
+            "type": "boolean",
+            "description": "Overlaps England 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "wales",
+            "type": "boolean",
+            "description": "Overlaps Wales 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "scotland",
+            "type": "boolean",
+            "description": "Overlaps Scotland 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "geometry",
+            "type": "any",
+            "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid)."
+          }
+        ],
+        "crs": "EPSG:27700"
+      }
+    },
+    {
+      "name": "bng_grid_50km",
+      "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_50km.parquet",
+      "format": "parquet",
+      "mediatype": "application/vnd.apache.parquet",
+      "bytes": 8205,
+      "hash": "sha256:3e12e4a06e845e3d7168ded4494ae2ecaf547f441c40b21a8086bda7682981a8",
+      "description": "British National Grid (EPSG:27700, OSGB36) 50km Grid Tiles across the Great Britain 12NM extent.",
+      "licenses": [
+        {
+          "name": "CC-BY-4.0",
+          "title": "Creative Commons Attribution 4.0 International",
+          "path": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        {
+          "name": "OGL-UK-3.0",
+          "title": "Open Government Licence v3.0",
+          "path": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+        }
+      ],
+      "schema": {
+        "primaryKey": [
+          "bng_ref"
+        ],
+        "fields": [
+          {
+            "name": "bng_ref",
+            "type": "string",
+            "description": "Canonical unspaced British National Grid reference."
+          },
+          {
+            "name": "tile_100km",
+            "type": "string",
+            "description": "Parent 100km grid square prefix."
+          },
+          {
+            "name": "tile_10km",
+            "type": "string",
+            "description": "Parent 10km hectad (null coarser than 10km)."
+          },
+          {
+            "name": "england",
+            "type": "boolean",
+            "description": "Overlaps England 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "wales",
+            "type": "boolean",
+            "description": "Overlaps Wales 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "scotland",
+            "type": "boolean",
+            "description": "Overlaps Scotland 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "geometry",
+            "type": "any",
+            "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid)."
+          }
+        ],
+        "crs": "EPSG:27700"
+      }
+    },
+    {
+      "name": "bng_grid_20km",
+      "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_20km.parquet",
+      "format": "parquet",
+      "mediatype": "application/vnd.apache.parquet",
+      "bytes": 21059,
+      "hash": "sha256:d40aefdd364cb7409bd827683e5371d9994ce24fbeb80800148964773ad35e14",
+      "description": "British National Grid (EPSG:27700, OSGB36) 20km Grid Tiles across the Great Britain 12NM extent.",
+      "licenses": [
+        {
+          "name": "CC-BY-4.0",
+          "title": "Creative Commons Attribution 4.0 International",
+          "path": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        {
+          "name": "OGL-UK-3.0",
+          "title": "Open Government Licence v3.0",
+          "path": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+        }
+      ],
+      "schema": {
+        "primaryKey": [
+          "bng_ref"
+        ],
+        "fields": [
+          {
+            "name": "bng_ref",
+            "type": "string",
+            "description": "Canonical unspaced British National Grid reference."
+          },
+          {
+            "name": "tile_100km",
+            "type": "string",
+            "description": "Parent 100km grid square prefix."
+          },
+          {
+            "name": "tile_10km",
+            "type": "string",
+            "description": "Parent 10km hectad (null coarser than 10km)."
+          },
+          {
+            "name": "england",
+            "type": "boolean",
+            "description": "Overlaps England 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "wales",
+            "type": "boolean",
+            "description": "Overlaps Wales 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "scotland",
+            "type": "boolean",
+            "description": "Overlaps Scotland 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "geometry",
+            "type": "any",
+            "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid)."
+          }
+        ],
+        "crs": "EPSG:27700"
+      }
+    },
+    {
+      "name": "bng_grid_10km",
+      "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_10km.parquet",
+      "format": "parquet",
+      "mediatype": "application/vnd.apache.parquet",
+      "bytes": 67828,
+      "hash": "sha256:10d98e04d5de5f87f1c0a626e4a6058a7cc4fd7146e1b18617b5be0aee62eef9",
+      "description": "British National Grid (EPSG:27700, OSGB36) 10km Grid Tiles across the Great Britain 12NM extent.",
+      "licenses": [
+        {
+          "name": "CC-BY-4.0",
+          "title": "Creative Commons Attribution 4.0 International",
+          "path": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        {
+          "name": "OGL-UK-3.0",
+          "title": "Open Government Licence v3.0",
+          "path": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+        }
+      ],
+      "schema": {
+        "primaryKey": [
+          "bng_ref"
+        ],
+        "fields": [
+          {
+            "name": "bng_ref",
+            "type": "string",
+            "description": "Canonical unspaced British National Grid reference."
+          },
+          {
+            "name": "tile_100km",
+            "type": "string",
+            "description": "Parent 100km grid square prefix."
+          },
+          {
+            "name": "tile_10km",
+            "type": "string",
+            "description": "Parent 10km hectad (null coarser than 10km)."
+          },
+          {
+            "name": "england",
+            "type": "boolean",
+            "description": "Overlaps England 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "wales",
+            "type": "boolean",
+            "description": "Overlaps Wales 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "scotland",
+            "type": "boolean",
+            "description": "Overlaps Scotland 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "geometry",
+            "type": "any",
+            "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid)."
+          }
+        ],
+        "crs": "EPSG:27700"
+      }
+    },
+    {
+      "name": "bng_grid_5km",
+      "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_5km.parquet",
+      "format": "parquet",
+      "mediatype": "application/vnd.apache.parquet",
+      "bytes": 222352,
+      "hash": "sha256:503276b2126b71d511155b393661eb37f38c8216d354cb7926b47ec3b01063c7",
+      "description": "British National Grid (EPSG:27700, OSGB36) 5km Grid Tiles across the Great Britain 12NM extent.",
+      "licenses": [
+        {
+          "name": "CC-BY-4.0",
+          "title": "Creative Commons Attribution 4.0 International",
+          "path": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        {
+          "name": "OGL-UK-3.0",
+          "title": "Open Government Licence v3.0",
+          "path": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+        }
+      ],
+      "schema": {
+        "primaryKey": [
+          "bng_ref"
+        ],
+        "fields": [
+          {
+            "name": "bng_ref",
+            "type": "string",
+            "description": "Canonical unspaced British National Grid reference."
+          },
+          {
+            "name": "tile_100km",
+            "type": "string",
+            "description": "Parent 100km grid square prefix."
+          },
+          {
+            "name": "tile_10km",
+            "type": "string",
+            "description": "Parent 10km hectad (null coarser than 10km)."
+          },
+          {
+            "name": "england",
+            "type": "boolean",
+            "description": "Overlaps England 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "wales",
+            "type": "boolean",
+            "description": "Overlaps Wales 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "scotland",
+            "type": "boolean",
+            "description": "Overlaps Scotland 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "geometry",
+            "type": "any",
+            "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid)."
+          }
+        ],
+        "crs": "EPSG:27700"
+      }
+    },
+    {
+      "name": "bng_grid_2km",
+      "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_2km.parquet",
+      "format": "parquet",
+      "mediatype": "application/vnd.apache.parquet",
+      "bytes": 1372792,
+      "hash": "sha256:4ec52a7c907b107d7de94f3c75bd6fc525e4fe4f772f4fe6fe079f598cf3895a",
+      "description": "British National Grid (EPSG:27700, OSGB36) 2km Grid Tiles across the Great Britain 12NM extent.",
+      "licenses": [
+        {
+          "name": "CC-BY-4.0",
+          "title": "Creative Commons Attribution 4.0 International",
+          "path": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        {
+          "name": "OGL-UK-3.0",
+          "title": "Open Government Licence v3.0",
+          "path": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+        }
+      ],
+      "schema": {
+        "primaryKey": [
+          "bng_ref"
+        ],
+        "fields": [
+          {
+            "name": "bng_ref",
+            "type": "string",
+            "description": "Canonical unspaced British National Grid reference."
+          },
+          {
+            "name": "tile_100km",
+            "type": "string",
+            "description": "Parent 100km grid square prefix."
+          },
+          {
+            "name": "tile_10km",
+            "type": "string",
+            "description": "Parent 10km hectad (null coarser than 10km)."
+          },
+          {
+            "name": "england",
+            "type": "boolean",
+            "description": "Overlaps England 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "wales",
+            "type": "boolean",
+            "description": "Overlaps Wales 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "scotland",
+            "type": "boolean",
+            "description": "Overlaps Scotland 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "geometry",
+            "type": "any",
+            "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid)."
+          }
+        ],
+        "crs": "EPSG:27700"
+      }
+    },
+    {
+      "name": "bng_grid_1km",
+      "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_1km.parquet",
+      "format": "parquet",
+      "mediatype": "application/vnd.apache.parquet",
+      "bytes": 4977759,
+      "hash": "sha256:6e4db3ef1007ab2c3b6a1376a2440a6581add0bc699f74a790e57c17f0a4c63e",
+      "description": "British National Grid (EPSG:27700, OSGB36) 1km Grid Tiles across the Great Britain 12NM extent.",
+      "licenses": [
+        {
+          "name": "CC-BY-4.0",
+          "title": "Creative Commons Attribution 4.0 International",
+          "path": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        {
+          "name": "OGL-UK-3.0",
+          "title": "Open Government Licence v3.0",
+          "path": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+        }
+      ],
+      "schema": {
+        "primaryKey": [
+          "bng_ref"
+        ],
+        "fields": [
+          {
+            "name": "bng_ref",
+            "type": "string",
+            "description": "Canonical unspaced British National Grid reference."
+          },
+          {
+            "name": "tile_100km",
+            "type": "string",
+            "description": "Parent 100km grid square prefix."
+          },
+          {
+            "name": "tile_10km",
+            "type": "string",
+            "description": "Parent 10km hectad (null coarser than 10km)."
+          },
+          {
+            "name": "england",
+            "type": "boolean",
+            "description": "Overlaps England 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "wales",
+            "type": "boolean",
+            "description": "Overlaps Wales 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "scotland",
+            "type": "boolean",
+            "description": "Overlaps Scotland 12NM extent by >= 1.0 m^2."
+          },
+          {
+            "name": "geometry",
+            "type": "any",
+            "description": "Tile polygon geometry in EPSG:27700 (OSGB36 / British National Grid)."
+          }
+        ],
+        "crs": "EPSG:27700"
+      }
+    },
+    {
+      "name": "bng_admin_bridge",
+      "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_admin_bridge.parquet",
+      "format": "parquet",
+      "mediatype": "application/vnd.apache.parquet",
+      "bytes": 7766000,
+      "hash": "sha256:151124b47d90090f29f5ae68b36174df3f9f4ea9c68f6ca02fb9b67cb7a50b74",
+      "description": "Administrative Bridge linking Grid Tiles to six OGL-UK-3.0 Domains (excludes vice_county).",
+      "licenses": [
+        {
+          "name": "CC-BY-4.0",
+          "title": "Creative Commons Attribution 4.0 International",
+          "path": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        {
+          "name": "OGL-UK-3.0",
+          "title": "Open Government Licence v3.0",
+          "path": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+        }
+      ],
+      "schema": {
+        "fields": [
+          {
+            "name": "bng_ref",
+            "type": "string",
+            "description": "Grid reference matching a Grid Tile at resolution."
+          },
+          {
+            "name": "resolution",
+            "type": "string",
+            "description": "Lowercase tile resolution ('100km'..'1km')."
+          },
+          {
+            "name": "domain",
+            "type": "string",
+            "description": "Boundary Domain key."
+          },
+          {
+            "name": "entity_code",
+            "type": "string",
+            "description": "Official identifier for the Entity."
+          },
+          {
+            "name": "entity_name",
+            "type": "string",
+            "description": "Official name of the Entity."
+          },
+          {
+            "name": "intersection_area_m2",
+            "type": "number",
+            "description": "Overlap area in square metres (>= 1.0)."
+          },
+          {
+            "name": "coverage_pct",
+            "type": "number",
+            "description": "Overlap area as percentage of tile area."
+          }
+        ]
+      }
+    },
+    {
+      "name": "bng_admin_bridge_vice_county",
+      "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_admin_bridge_vice_county.parquet",
+      "format": "parquet",
+      "mediatype": "application/vnd.apache.parquet",
+      "bytes": 1988317,
+      "hash": "sha256:4afa14d6e6fa1b45e055d396fbbca203bb7b91f82c08f61f851348aaf7f9a63e",
+      "description": "Standalone Administrative Bridge for GPL-3.0-only Watsonian vice-counties (Parquet-only; omitted from osgb_grids.gpkg).",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only",
+          "title": "GNU General Public License v3.0 only",
+          "path": "https://www.gnu.org/licenses/gpl-3.0.html"
+        }
+      ],
+      "schema": {
+        "fields": [
+          {
+            "name": "bng_ref",
+            "type": "string",
+            "description": "Grid reference matching a Grid Tile at resolution."
+          },
+          {
+            "name": "resolution",
+            "type": "string",
+            "description": "Lowercase tile resolution ('100km'..'1km')."
+          },
+          {
+            "name": "domain",
+            "type": "string",
+            "description": "Boundary Domain key."
+          },
+          {
+            "name": "entity_code",
+            "type": "string",
+            "description": "Official identifier for the Entity."
+          },
+          {
+            "name": "entity_name",
+            "type": "string",
+            "description": "Official name of the Entity."
+          },
+          {
+            "name": "intersection_area_m2",
+            "type": "number",
+            "description": "Overlap area in square metres (>= 1.0)."
+          },
+          {
+            "name": "coverage_pct",
+            "type": "number",
+            "description": "Overlap area as percentage of tile area."
+          }
+        ]
+      }
+    },
+    {
+      "name": "bng_entities",
+      "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_entities.parquet",
+      "format": "parquet",
+      "mediatype": "application/vnd.apache.parquet",
+      "bytes": 12977,
+      "hash": "sha256:64f4fe5577d145630a6ef2b6a622fd1cb2931ee053a315a828198e3c600a5796",
+      "description": "Distinct Entity lookup across all seven Domains with SPDX licence and target_bridge_file hints.",
+      "licenses": [
+        {
+          "name": "CC-BY-4.0",
+          "title": "Creative Commons Attribution 4.0 International",
+          "path": "https://creativecommons.org/licenses/by/4.0/"
+        }
+      ],
+      "schema": {
+        "fields": [
+          {
+            "name": "domain",
+            "type": "string",
+            "description": "Boundary Domain key."
+          },
+          {
+            "name": "entity_code",
+            "type": "string",
+            "description": "Official identifier for the Entity."
+          },
+          {
+            "name": "entity_name",
+            "type": "string",
+            "description": "Official name of the Entity."
+          },
+          {
+            "name": "licence",
+            "type": "string",
+            "description": "SPDX licence identifier for this Entity's source data."
+          },
+          {
+            "name": "target_bridge_file",
+            "type": "string",
+            "description": "Bridge Parquet asset containing rows for this Entity."
+          }
+        ]
+      }
+    },
+    {
+      "name": "osgb_grids_gpkg",
+      "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/osgb_grids.gpkg",
+      "format": "gpkg",
+      "mediatype": "application/geopackage+sqlite3",
+      "bytes": 308658176,
+      "hash": "sha256:248a86101db0122188434ac369cee9b2e9c06bbb899e776bb30099fd096bf9a2",
+      "description": "All-in-one GeoPackage (EPSG:27700) with seven Grid Tile layers and the indexed permissive bng_admin_bridge table (zero vice_county rows).",
+      "licenses": [
+        {
+          "name": "CC-BY-4.0",
+          "title": "Creative Commons Attribution 4.0 International",
+          "path": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        {
+          "name": "OGL-UK-3.0",
+          "title": "Open Government Licence v3.0",
+          "path": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+        }
+      ]
+    },
+    {
+      "name": "manifest",
+      "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/manifest.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 10179,
+      "hash": "sha256:20fed63f6d9315d9436fa3046e4c0cb0183766b2ba249bc704856f629cafebe2",
+      "description": "Build manifest with provenance, versions, CRS, licences, and SHA-256 digests.",
+      "licenses": [
+        {
+          "name": "CC-BY-4.0",
+          "title": "Creative Commons Attribution 4.0 International",
+          "path": "https://creativecommons.org/licenses/by/4.0/"
+        }
+      ]
+    },
+    {
+      "name": "enrichment_snapshots",
+      "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/enrichment_snapshots.json",
+      "format": "json",
+      "mediatype": "application/json",
+      "bytes": 8877,
+      "hash": "sha256:911f2035cc7fd465c474f3776b3eb8f3fcfa10cea38bb5a644d47db8440aa516",
+      "description": "Boundary Snapshot index with authoritative source URLs, licences, and SHA-256 digests.",
+      "licenses": [
+        {
+          "name": "CC-BY-4.0",
+          "title": "Creative Commons Attribution 4.0 International",
+          "path": "https://creativecommons.org/licenses/by/4.0/"
+        }
+      ]
+    }
+  ]
+}

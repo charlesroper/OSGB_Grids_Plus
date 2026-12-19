@@ -1377,3 +1377,28 @@ def test_ensure_release_exists_creates_prerelease_only_when_missing(monkeypatch)
     )
     assert len(recorded_cmds) == 1
     assert recorded_cmds[0][:4] == ["gh", "release", "view", "boundaries-cache-staging"]
+
+
+def test_snapshot_index_uses_string_schema_version_and_authoritative_os_url(tmp_path: Path):
+    missing_index = tmp_path / "enrichment_snapshots.json"
+    loaded = fetch_enrichments.load_snapshot_index(missing_index)
+    assert loaded["schema_version"] == "1.0"
+
+    enrichment = fetch_enrichments.Enrichment(
+        domain="country",
+        name="GB Countries",
+        source_type="gpkg",
+        source="data/raw/bdline_gb.gpkg",
+        raw_parquet=tmp_path / "raw.parquet",
+        cache_parquet=tmp_path / "country_subdivided.parquet",
+        code_column="Census_Code",
+        name_column="Name",
+        layer="country_region",
+    )
+    described = fetch_enrichments._describe_sources(enrichment)
+    assert described == [
+        {
+            "source": "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage",
+            "layers": ["country_region"],
+        }
+    ]

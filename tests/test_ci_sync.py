@@ -334,11 +334,16 @@ def test_workflows_contain_required_triggers_permissions_and_safeguards():
 
     assert "paths:\n      - 'manifest.json'" in release_yml
     assert "promote-staging" in release_yml
+    assert "generate-metadata" in release_yml
     assert "next-calver" in release_yml
     assert "publish-release" in release_yml
     assert "verify_pipeline.py" in release_yml
     assert "GITHUB_STEP_SUMMARY" in release_yml
     assert "::group::" in release_yml
+    assert "git push" not in release_yml
+
+    assert "generate-metadata" in sync_yml
+    assert "datapackage.json" in sync_yml
 
 
 def test_has_meaningful_data_diff_and_fetch_boundaries_alert_command():
@@ -498,7 +503,9 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(json.dumps(manifest))
     snapshots_path = tmp_path / "enrichment_snapshots.json"
-    snapshots_path.write_text("{}\n")
+    snapshots_path.write_text(json.dumps(_snapshots()) + "\n")
+    datapackage_path = tmp_path / "datapackage.json"
+    sha256sums_path = dist_dir / "SHA256SUMS"
 
     captured_cmds: list[list[str]] = []
     uploaded_assets: list[str] = []
@@ -522,17 +529,124 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
         dist_dir=dist_dir,
         manifest_path=manifest_path,
         snapshots_path=snapshots_path,
+        datapackage_path=datapackage_path,
+        sha256sums_path=sha256sums_path,
     )
     assert url == "https://github.com/owner/repo/releases/tag/2026.12.2"
-    assert {
+    expected_assets = {
+        *(f"{layer}.parquet" for layer in ci_sync.GRID_LAYER_ORDER),
         "bng_admin_bridge.parquet",
         "bng_admin_bridge_vice_county.parquet",
         "bng_entities.parquet",
         "osgb_grids.gpkg",
         "manifest.json",
         "enrichment_snapshots.json",
-    } <= set(uploaded_assets)
+        "datapackage.json",
+        "SHA256SUMS",
+    }
+    assert set(uploaded_assets) == expected_assets
+
+    assert datapackage_path.exists()
+    dp = json.loads(datapackage_path.read_text())
+    assert dp["$schema"] == "https://datapackage.org/profiles/2.0/datapackage.json"
+    dp_by_name = {r["name"]: r for r in dp["resources"]}
+    assert "bng_grid_100km" in dp_by_name
+    assert "bng_admin_bridge_vice_county" in dp_by_name
+    assert "bng_entities" in dp_by_name
+    assert "osgb_grids_gpkg" in dp_by_name
+    assert dp_by_name["bng_admin_bridge_vice_county"]["licenses"][0]["name"] == "GPL-3.0-only"
+    assert (
+        dp_by_name["bng_admin_bridge"]["bytes"]
+        == (dist_dir / "bng_admin_bridge.parquet").stat().st_size
+    )
+    assert dp_by_name["bng_admin_bridge"]["hash"].startswith("sha256:")
+    assert dp_by_name["bng_admin_bridge"]["path"].startswith(
+        "https://github.com/owner/repo/releases/latest/download/"
+    )
+    assert {f["name"] for f in dp_by_name["bng_grid_100km"]["schema"]["fields"]} == {
+        "bng_ref",
+        "tile_100km",
+        "tile_10km",
+        "england",
+        "wales",
+        "scotland",
+        "geometry",
+    }
+
+    assert sha256sums_path.exists()
+    sums_lines = [line for line in sha256sums_path.read_text().splitlines() if line.strip()]
+    sums_map = {name: digest for line in sums_lines for digest, name in [line.split("  ", 1)]}
+    assert set(sums_map) == (expected_assets - {"SHA256SUMS"})
+    for fname, digest in sums_map.items():
+        path = (
+            manifest_path
+            if fname == "manifest.json"
+            else snapshots_path
+            if fname == "enrichment_snapshots.json"
+            else datapackage_path
+            if fname == "datapackage.json"
+            else dist_dir / fname
+        )
+        assert digest == ci_sync.sha256_file(path)
+
     notes = captured_cmds[0][captured_cmds[0].index("--notes") + 1]
-    assert "| `bng_admin_bridge.parquet` | 320,000 |" in notes
-    assert "| `bng_admin_bridge_vice_county.parquet` | 346,955 |" in notes
-    assert "| `bng_entities.parquet` | 1,057 |" in notes
+    assert "Eryri" in notes
+    assert "Snowdonia" not in notes
+    for asset_name in expected_assets:
+        assert f"`{asset_name}`" in notes
+        assert f"https://github.com/owner/repo/releases/download/2026.12.2/{asset_name}" in notes
+    assert "320,000" in notes
+    assert "346,955" in notes
+    assert "1,057" in notes
+    assert sums_map["bng_admin_bridge.parquet"] in notes
+    assert sums_map["datapackage.json"] in notes
+    assert ci_sync.sha256_file(sha256sums_path) in notes
+    assert "MIT" in notes
+    assert "CC-BY-4.0" in notes
+    assert "OGL-UK-3.0" in notes
+    assert "GPL-3.0-only" in notes
+
+
+def test_cli_main_dispatches_generate_metadata(tmp_path: Path):
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    for layer in ci_sync.GRID_LAYER_ORDER:
+        (dist_dir / f"{layer}.parquet").write_bytes(b"g")
+    for extra in (
+        "bng_admin_bridge.parquet",
+        "bng_admin_bridge_vice_county.parquet",
+        "bng_entities.parquet",
+        "osgb_grids.gpkg",
+    ):
+        (dist_dir / extra).write_bytes(b"x")
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(_manifest()))
+    snapshots_path = tmp_path / "enrichment_snapshots.json"
+    snapshots_path.write_text(json.dumps(_snapshots()) + "\n")
+    dp_out = tmp_path / "datapackage.json"
+    sums_out = dist_dir / "SHA256SUMS"
+
+    rc = ci_sync.main(
+        [
+            "generate-metadata",
+            "--dist-dir",
+            str(dist_dir),
+            "--manifest",
+            str(manifest_path),
+            "--snapshots",
+            str(snapshots_path),
+            "--datapackage-out",
+            str(dp_out),
+            "--sha256sums-out",
+            str(sums_out),
+            "--repo",
+            "owner/repo",
+            "--version",
+            "2026.12",
+        ]
+    )
+    assert rc == 0
+    dp = json.loads(dp_out.read_text())
+    assert dp["version"] == "2026.12"
+    assert sums_out.exists()
+    assert f"{ci_sync.sha256_file(dp_out)}  datapackage.json" in sums_out.read_text()

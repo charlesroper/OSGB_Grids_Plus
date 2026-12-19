@@ -308,6 +308,7 @@ jobs:
             curl -fsSL --retry 3 --retry-delay 5 -o data/cache/enrichments/country.parquet "${BASE_URL}/country.parquet"
           fi
           uv run build_cartography.py
+          uv run ci_sync.py generate-metadata --repo "$REPO"
           echo "::endgroup::"
 
           echo "::group::Verify end-to-end invariants (verify_pipeline.py)"
@@ -364,7 +365,7 @@ jobs:
           fi
           echo "VERIFY_STATUS=passed" >> /tmp/sync/state.env
 
-          if git diff --quiet -- enrichment_snapshots.json manifest.json docs/assets/; then
+          if git diff --quiet -- enrichment_snapshots.json manifest.json datapackage.json docs/assets/; then
             echo "STATUS=no_diff" >> /tmp/sync/state.env
             exit 0
           fi
@@ -380,7 +381,7 @@ jobs:
           echo "::group::Commit metadata and push rolling PR branch ($BRANCH)"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add enrichment_snapshots.json manifest.json docs/assets/*.svg
+          git add enrichment_snapshots.json manifest.json datapackage.json docs/assets/*.svg
           git commit -m "chore(sync): update monthly boundary snapshots and manifest"
           git fetch origin "$BRANCH" || true
           git push --force-with-lease origin "HEAD:${BRANCH}"

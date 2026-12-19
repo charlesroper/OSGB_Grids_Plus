@@ -54,9 +54,10 @@ def test_check_boundary_snapshots_passes_and_rejects_hash_mismatch(
 
     index_path = tmp_path / "enrichment_snapshots.json"
     index_data = {
-        "schema_version": 1,
+        "schema_version": "1.0",
         "domains": {
             "dom_a": {
+                "sources": [{"source": "https://example.test/dom_a"}],
                 "subdivided": {"path": str(sub_pq), "sha256": _sha256(sub_pq)},
                 "intact": {"path": str(intact_pq), "sha256": _sha256(intact_pq)},
             }
@@ -73,6 +74,20 @@ def test_check_boundary_snapshots_passes_and_rejects_hash_mismatch(
     with pytest.raises(AssertionError, match="SHA-256 mismatch"):
         verify_pipeline.check_boundary_snapshots(con, ["dom_a"])
 
+    # Integer schema_version must fail
+    index_data["domains"]["dom_a"]["subdivided"]["sha256"] = _sha256(sub_pq)
+    index_data["schema_version"] = 1
+    index_path.write_text(json.dumps(index_data))
+    with pytest.raises(AssertionError, match="schema_version"):
+        verify_pipeline.check_boundary_snapshots(con, ["dom_a"])
+
+    # Local scratch path source must fail
+    index_data["schema_version"] = "1.0"
+    index_data["domains"]["dom_a"]["sources"] = [{"source": "data/raw/bdline_gb.gpkg"}]
+    index_path.write_text(json.dumps(index_data))
+    with pytest.raises(AssertionError, match="authoritative"):
+        verify_pipeline.check_boundary_snapshots(con, ["dom_a"])
+
 
 def test_check_boundary_snapshots_rejects_missing_domain_and_bad_crs(
     con, tmp_path: Path, monkeypatch
@@ -84,9 +99,10 @@ def test_check_boundary_snapshots_rejects_missing_domain_and_bad_crs(
     index_path.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "schema_version": "1.0",
                 "domains": {
                     "bad_crs": {
+                        "sources": [{"source": "https://example.test/bad_crs"}],
                         "subdivided": {"path": str(sub_pq), "sha256": _sha256(sub_pq)},
                         "intact": {"path": str(tmp_path / "missing_intact.parquet"), "sha256": ""},
                     }
@@ -115,7 +131,17 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
 
     manifest_path = tmp_path / "manifest.json"
     manifest_data = {
-        "outputs": {"grid": {"path": str(out_pq), "sha256": _sha256(out_pq)}},
+        "schema_version": "1.0",
+        "extent": "gb_12nm",
+        "release_tag": "latest",
+        "download_url": "https://github.com/owner/repo/releases/latest/download/",
+        "crs": "EPSG:27700",
+        "licence": "CC-BY-4.0",
+        "outputs": {
+            "grid": {"path": str(out_pq), "sha256": _sha256(out_pq)},
+            "bng_admin_bridge_vice_county": {"path": str(out_pq), "sha256": _sha256(out_pq)},
+            "bng_entities": {"path": str(out_pq), "sha256": _sha256(out_pq)},
+        },
         "enrichments": {
             "registry": str(reg_toml),
             "registry_sha256": _sha256(reg_toml),
@@ -127,6 +153,12 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
     monkeypatch.setattr(verify_pipeline, "MANIFEST_PATH", manifest_path)
 
     verify_pipeline.check_manifest_hashes()
+
+    # Missing enriched field must fail
+    missing_crs = {k: v for k, v in manifest_data.items() if k != "crs"}
+    manifest_path.write_text(json.dumps(missing_crs))
+    with pytest.raises(AssertionError, match="crs"):
+        verify_pipeline.check_manifest_hashes()
 
     # Missing snapshot_index_sha256 must fail
     del manifest_data["enrichments"]["snapshot_index_sha256"]
@@ -256,3 +288,56 @@ def test_check_parquet_kv_metadata_and_gpkg_bridge_indexes(con, tmp_path: Path):
         for col in ("domain", "resolution", "bng_ref", "entity_code"):
             gcon.execute(f'CREATE INDEX "idx_bng_admin_bridge_{col}" ON bng_admin_bridge ("{col}")')
         verify_pipeline.check_gpkg_bridge_indexes(gcon)
+
+
+def test_check_datapackage_and_sha256sums_consistency(tmp_path: Path, monkeypatch):
+    import ci_sync
+
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    for layer_name, _, _ in verify_pipeline.LAYERS:
+        (dist_dir / f"{layer_name}.parquet").write_bytes(b"grid")
+    for extra in (
+        "bng_admin_bridge.parquet",
+        "bng_admin_bridge_vice_county.parquet",
+        "bng_entities.parquet",
+        "osgb_grids.gpkg",
+    ):
+        (dist_dir / extra).write_bytes(b"data")
+
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text('{"schema_version": "1.0"}\n')
+    snapshots_path = tmp_path / "enrichment_snapshots.json"
+    snapshots_path.write_text('{"schema_version": "1.0"}\n')
+    dp_path = tmp_path / "datapackage.json"
+    sums_path = dist_dir / "SHA256SUMS"
+
+    ci_sync.generate_datapackage(
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        out_path=dp_path,
+    )
+    core_assets = ci_sync._core_release_assets(dist_dir, manifest_path, snapshots_path)
+    ci_sync.generate_sha256sums([*core_assets, dp_path], sums_path)
+
+    monkeypatch.setattr(verify_pipeline, "DIST_DIR", dist_dir)
+    monkeypatch.setattr(verify_pipeline, "MANIFEST_PATH", manifest_path)
+    monkeypatch.setattr(verify_pipeline, "SNAPSHOTS_INDEX_PATH", snapshots_path)
+    monkeypatch.setattr(verify_pipeline, "DATAPACKAGE_PATH", dp_path)
+    monkeypatch.setattr(verify_pipeline, "SHA256SUMS_PATH", sums_path)
+
+    verify_pipeline.check_datapackage()
+    verify_pipeline.check_sha256sums()
+
+    # Tampering with a resource hash fails check_datapackage
+    dp = json.loads(dp_path.read_text())
+    dp["resources"][0]["hash"] = "sha256:" + "0" * 64
+    dp_path.write_text(json.dumps(dp))
+    with pytest.raises(AssertionError, match="hash mismatch"):
+        verify_pipeline.check_datapackage()
+
+    # Tampering with SHA256SUMS fails check_sha256sums
+    sums_path.write_text(sums_path.read_text().replace(_sha256(dp_path), "f" * 64))
+    with pytest.raises(AssertionError, match="SHA-256 mismatch"):
+        verify_pipeline.check_sha256sums()

@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from pipeline_common import DEFAULT_REPO, RELEASE_TAG, open_duckdb, sha256_file
+from pipeline_common import DEFAULT_REPO, OS_BDLINE_API, RELEASE_TAG, open_duckdb, sha256_file
 
 if TYPE_CHECKING:
     import duckdb
@@ -489,8 +489,11 @@ def ensure_raw_parquet(
 
 def _describe_sources(enrichment: Enrichment) -> list[dict[str, Any]]:
     if enrichment.source_type == "gpkg":
+        source_ref = (
+            OS_BDLINE_API if Path(enrichment.source).name == "bdline_gb.gpkg" else enrichment.source
+        )
         entry: dict[str, Any] = {
-            "source": enrichment.source,
+            "source": source_ref,
             "layers": list(enrichment.gpkg_layers),
         }
         if enrichment.where:
@@ -670,7 +673,7 @@ def select_enrichments(
 
 def load_snapshot_index(path: Path) -> dict[str, Any]:
     if not path.exists():
-        return {"schema_version": 1, "updated_at": None, "domains": {}}
+        return {"schema_version": "1.0", "updated_at": None, "domains": {}}
     return json.loads(path.read_text())
 
 
@@ -896,6 +899,7 @@ def run_ingestion(
                 )
 
     if succeeded:
+        index["schema_version"] = "1.0"
         index["updated_at"] = datetime.now(timezone.utc).isoformat()
         save_snapshot_index(snapshots_index_path, index)
         if publish:

@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": "1.0",
   "updated_at": "2026-12-16T01:35:08.663643+00:00",
   "domains": {
     "country": {
@@ -8,7 +8,7 @@
       "fetched_at": "2026-12-15T20:08:48.257206+00:00",
       "sources": [
         {
-          "source": "data/raw/bdline_gb.gpkg",
+          "source": "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage",
           "layers": [
             "country_region"
           ],
@@ -39,7 +39,7 @@
       "fetched_at": "2026-12-15T20:19:23.385420+00:00",
       "sources": [
         {
-          "source": "data/raw/bdline_gb.gpkg",
+          "source": "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage",
           "layers": [
             "westminster_const"
           ],
@@ -134,7 +134,7 @@
       "fetched_at": "2026-12-15T20:22:58.628311+00:00",
       "sources": [
         {
-          "source": "data/raw/bdline_gb.gpkg",
+          "source": "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage",
           "layers": [
             "county",
             "district_borough_unitary"

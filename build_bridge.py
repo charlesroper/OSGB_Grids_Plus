@@ -26,8 +26,13 @@ from fetch_enrichments import (
 )
 from pipeline_common import (
     ATTRIBUTION_PREFIX,
+    DATASET_CRS,
+    DEFAULT_DATA_LICENCE,
     DEFAULT_REPO,
+    LATEST_DOWNLOAD_URL,
+    LATEST_RELEASE_TAG,
     RELEASE_TAG,
+    VICE_COUNTY_LICENCE,
     dataset_version,
     open_duckdb,
     parquet_kv_metadata_sql,
@@ -635,6 +640,11 @@ def update_manifest(
     if not MANIFEST_PATH.exists():
         return
     manifest = json.loads(MANIFEST_PATH.read_text())
+    manifest["schema_version"] = "1.0"
+    manifest.setdefault("release_tag", LATEST_RELEASE_TAG)
+    manifest.setdefault("download_url", LATEST_DOWNLOAD_URL)
+    manifest.setdefault("crs", DATASET_CRS)
+    manifest.setdefault("licence", DEFAULT_DATA_LICENCE)
     manifest["built_at"] = datetime.now(timezone.utc).isoformat()
     enrichments_meta: dict[str, Any] = {
         "registry": str(registry_path),
@@ -650,6 +660,7 @@ def update_manifest(
         "rows": telemetry["total_rows"],
         "size_bytes": BRIDGE_PARQUET.stat().st_size,
         "sha256": sha256_file(BRIDGE_PARQUET),
+        "licence": DEFAULT_DATA_LICENCE,
         "gpkg_registration_method": gpkg_method,
         "gpkg_registration_seconds": round(gpkg_seconds, 3),
     }
@@ -659,6 +670,7 @@ def update_manifest(
             "rows": telemetry["vice_county_rows"],
             "size_bytes": VICE_COUNTY_BRIDGE_PARQUET.stat().st_size,
             "sha256": sha256_file(VICE_COUNTY_BRIDGE_PARQUET),
+            "licence": VICE_COUNTY_LICENCE,
         }
     if ENTITIES_PARQUET.exists():
         manifest["outputs"]["bng_entities"] = {
@@ -666,12 +678,14 @@ def update_manifest(
             "rows": telemetry["entities_rows"],
             "size_bytes": ENTITIES_PARQUET.stat().st_size,
             "sha256": sha256_file(ENTITIES_PARQUET),
+            "licence": DEFAULT_DATA_LICENCE,
         }
     if GPKG_PATH.exists():
         manifest["outputs"]["osgb_grids_gpkg"] = {
             "path": str(GPKG_PATH),
             "size_bytes": GPKG_PATH.stat().st_size,
             "sha256": sha256_file(GPKG_PATH),
+            "licence": DEFAULT_DATA_LICENCE,
         }
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n")
 

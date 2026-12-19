@@ -19,6 +19,8 @@ Base URL: https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/downlo
 - [All-in-one GeoPackage (permissive, no vice_county)](https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/osgb_grids.gpkg)
 - [Build manifest](https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/manifest.json)
 - [Boundary Snapshot manifest](https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/enrichment_snapshots.json)
+- [Frictionless Data Package descriptor](https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/datapackage.json)
+- [SHA-256 checksums](https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/SHA256SUMS)
 
 ## Schemas and documentation
 

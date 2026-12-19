@@ -1,6 +1,10 @@
 {
   "schema_version": "1.0",
   "extent": "gb_12nm",
+  "release_tag": "latest",
+  "download_url": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/",
+  "crs": "EPSG:27700",
+  "licence": "CC-BY-4.0",
   "built_at": "2026-12-19T00:46:03.006164+00:00",
   "versions": {
     "duckdb": "2.0.1",
@@ -86,7 +90,8 @@
       "size_bytes": 6165,
       "sha256": "415570017e70edc60ea2b91d56ef8de5940cf8ff5539b058db8e5c888aacca28",
       "build_seconds": 0.041,
-      "gpkg_append_seconds": 0.479
+      "gpkg_append_seconds": 0.479,
+      "licence": "CC-BY-4.0"
     },
     "bng_grid_50km": {
       "path": "dist/bng_grid_50km.parquet",
@@ -94,7 +99,8 @@
       "size_bytes": 8205,
       "sha256": "3e12e4a06e845e3d7168ded4494ae2ecaf547f441c40b21a8086bda7682981a8",
       "build_seconds": 5.494,
-      "gpkg_append_seconds": 0.363
+      "gpkg_append_seconds": 0.363,
+      "licence": "CC-BY-4.0"
     },
     "bng_grid_20km": {
       "path": "dist/bng_grid_20km.parquet",
@@ -102,7 +108,8 @@
       "size_bytes": 21059,
       "sha256": "d40aefdd364cb7409bd827683e5371d9994ce24fbeb80800148964773ad35e14",
       "build_seconds": 5.839,
-      "gpkg_append_seconds": 0.284
+      "gpkg_append_seconds": 0.284,
+      "licence": "CC-BY-4.0"
     },
     "bng_grid_10km": {
       "path": "dist/bng_grid_10km.parquet",
@@ -110,7 +117,8 @@
       "size_bytes": 67828,
       "sha256": "10d98e04d5de5f87f1c0a626e4a6058a7cc4fd7146e1b18617b5be0aee62eef9",
       "build_seconds": 7.069,
-      "gpkg_append_seconds": 0.34
+      "gpkg_append_seconds": 0.34,
+      "licence": "CC-BY-4.0"
     },
     "bng_grid_5km": {
       "path": "dist/bng_grid_5km.parquet",
@@ -118,7 +126,8 @@
       "size_bytes": 222352,
       "sha256": "503276b2126b71d511155b393661eb37f38c8216d354cb7926b47ec3b01063c7",
       "build_seconds": 8.177,
-      "gpkg_append_seconds": 0.565
+      "gpkg_append_seconds": 0.565,
+      "licence": "CC-BY-4.0"
     },
     "bng_grid_2km": {
       "path": "dist/bng_grid_2km.parquet",
@@ -126,7 +135,8 @@
       "size_bytes": 1372792,
       "sha256": "4ec52a7c907b107d7de94f3c75bd6fc525e4fe4f772f4fe6fe079f598cf3895a",
       "build_seconds": 4.75,
-      "gpkg_append_seconds": 1.331
+      "gpkg_append_seconds": 1.331,
+      "licence": "CC-BY-4.0"
     },
     "bng_grid_1km": {
       "path": "dist/bng_grid_1km.parquet",
@@ -134,12 +144,14 @@
       "size_bytes": 4977759,
       "sha256": "6e4db3ef1007ab2c3b6a1376a2440a6581add0bc699f74a790e57c17f0a4c63e",
       "build_seconds": 9.733,
-      "gpkg_append_seconds": 5.193
+      "gpkg_append_seconds": 5.193,
+      "licence": "CC-BY-4.0"
     },
     "osgb_grids_gpkg": {
       "path": "dist/osgb_grids.gpkg",
       "size_bytes": 308658176,
-      "sha256": "248a86101db0122188434ac369cee9b2e9c06bbb899e776bb30099fd096bf9a2"
+      "sha256": "248a86101db0122188434ac369cee9b2e9c06bbb899e776bb30099fd096bf9a2",
+      "licence": "CC-BY-4.0"
     },
     "bng_admin_bridge": {
       "path": "dist/bng_admin_bridge.parquet",
@@ -147,19 +159,22 @@
       "size_bytes": 7766000,
       "sha256": "151124b47d90090f29f5ae68b36174df3f9f4ea9c68f6ca02fb9b67cb7a50b74",
       "gpkg_registration_method": "terrio",
-      "gpkg_registration_seconds": 22.035
+      "gpkg_registration_seconds": 22.035,
+      "licence": "CC-BY-4.0"
     },
     "bng_admin_bridge_vice_county": {
       "path": "dist/bng_admin_bridge_vice_county.parquet",
       "rows": 346955,
       "size_bytes": 1988317,
-      "sha256": "4afa14d6e6fa1b45e055d396fbbca203bb7b91f82c08f61f851348aaf7f9a63e"
+      "sha256": "4afa14d6e6fa1b45e055d396fbbca203bb7b91f82c08f61f851348aaf7f9a63e",
+      "licence": "GPL-3.0-only"
     },
     "bng_entities": {
       "path": "dist/bng_entities.parquet",
       "rows": 1057,
       "size_bytes": 12977,
-      "sha256": "64f4fe5577d145630a6ef2b6a622fd1cb2931ee053a315a828198e3c600a5796"
+      "sha256": "64f4fe5577d145630a6ef2b6a622fd1cb2931ee053a315a828198e3c600a5796",
+      "licence": "CC-BY-4.0"
     }
   },
   "enrichments": {
@@ -245,6 +260,6 @@
       }
     },
     "snapshot_index": "enrichment_snapshots.json",
-    "snapshot_index_sha256": "b9340eeb71786ce6fe56504b5063e69bf053450dd58aedbee0330ee0a54f39d7"
+    "snapshot_index_sha256": "911f2035cc7fd465c474f3776b3eb8f3fcfa10cea38bb5a644d47db8440aa516"
   }
 }

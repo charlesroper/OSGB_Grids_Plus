@@ -54,6 +54,10 @@ jobs:
           uv run build_bridge.py
           echo "::endgroup::"
 
+          echo "::group::Generate datapackage.json and SHA256SUMS"
+          uv run ci_sync.py generate-metadata --repo "${{ github.repository }}"
+          echo "::endgroup::"
+
       - name: Verify datasets and invariants
         id: verify
         run: |

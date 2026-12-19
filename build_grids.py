@@ -16,6 +16,10 @@ import terrio
 
 from pipeline_common import (
     ATTRIBUTION_PREFIX,
+    DATASET_CRS,
+    DEFAULT_DATA_LICENCE,
+    LATEST_DOWNLOAD_URL,
+    LATEST_RELEASE_TAG,
     dataset_version,
     parquet_kv_metadata_sql,
     sha256_file,
@@ -287,6 +291,7 @@ def _run_build(con: duckdb.DuckDBPyConnection, *, full_extent: bool, t_total: fl
             "rows": row_count,
             "size_bytes": parquet_path.stat().st_size,
             "sha256": sha256_file(parquet_path),
+            "licence": DEFAULT_DATA_LICENCE,
             "build_seconds": round(elapsed, 3),
             "gpkg_append_seconds": round(gpkg_elapsed, 3),
         }
@@ -299,6 +304,10 @@ def _run_build(con: duckdb.DuckDBPyConnection, *, full_extent: bool, t_total: fl
     manifest = {
         "schema_version": "1.0",
         "extent": "full" if full_extent else "gb_12nm",
+        "release_tag": LATEST_RELEASE_TAG,
+        "download_url": LATEST_DOWNLOAD_URL,
+        "crs": DATASET_CRS,
+        "licence": DEFAULT_DATA_LICENCE,
         "built_at": datetime.now(timezone.utc).isoformat(),
         "versions": {
             "duckdb": duckdb.__version__,
@@ -317,6 +326,7 @@ def _run_build(con: duckdb.DuckDBPyConnection, *, full_extent: bool, t_total: fl
                 "path": str(GPKG_PATH),
                 "size_bytes": GPKG_PATH.stat().st_size,
                 "sha256": sha256_file(GPKG_PATH),
+                "licence": DEFAULT_DATA_LICENCE,
             },
         },
     }
