@@ -38,6 +38,15 @@ uvx --from actionlint-py actionlint
 
 Run the `actionlint` command after changing files in `.github/workflows/`.
 
+## Writing changelogs, PR summaries, and release notes
+
+Use short, active sentences (STE-80) and canonical terms from [GLOSSARY.md](GLOSSARY.md) so humans can review changes quickly. Group related changes under a plain heading with two bullets:
+
+- **What changed:** State the concrete change (files, behaviour, or outputs).
+- **Why:** State the significance, problem solved, or benefit to users and maintainers.
+
+Apply this format to [CHANGELOG.md](CHANGELOG.md), pull request descriptions, and human-facing release notes. Keep [docs/FIELD_NOTES.md](docs/FIELD_NOTES.md) on its own five-section engineering template.
+
 ## Completion gates
 
 Match the gates in [AGENTS.md](AGENTS.md):

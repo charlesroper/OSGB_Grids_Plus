@@ -1,6 +1,14 @@
 ## Summary
 
-<!-- What changed and why? -->
+<!-- Write short, plain sentences (STE-80) using canonical terms from GLOSSARY.md. -->
+
+### What changed
+
+-
+
+### Why
+
+-
 
 ## Related issue
 

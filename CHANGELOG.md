@@ -1,0 +1,61 @@
+# Changelog
+
+All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** tags (`YYYY.0M.MICRO`). Each entry uses **What changed** and **Why** in short, plain sentences with canonical terms from [GLOSSARY.md](GLOSSARY.md). For engineering benchmarks and tradeoffs, see [docs/FIELD_NOTES.md](docs/FIELD_NOTES.md).
+
+## Unreleased
+
+### Release metadata, integrity, and verifier contract (`#21`)
+
+- **What changed:** Both `manifest.json` and `enrichment_snapshots.json` now use `"schema_version": "1.0"`. `manifest.json` adds `release_tag`, `download_url`, `crs` (`EPSG:27700`), `licence` (`CC-BY-4.0`), and per-output licences (`GPL-3.0-only` only on `bng_admin_bridge_vice_county`). `enrichment_snapshots.json` records the official Ordnance Survey Boundary-Line API URL instead of `data/raw/bdline_gb.gpkg`. New `datapackage.json` (Frictionless v2, derived from both manifests) and `dist/SHA256SUMS` accompany every release. Release notes now list all 15 files with sizes, SHA-256 digests, direct download URLs, and a licence summary, and use `Eryri` (`W18000003`) instead of `Snowdonia`. `verify_pipeline.py` enforces all new invariants.
+- **Why:** Consumers, scripts, and AI agents can discover schemas, licences, URLs, and upstream provenance from small metadata files before downloading large datasets, and verify every downloaded release file with `sha256sum -c SHA256SUMS`. Enforcing every invariant in `verify_pipeline.py` stops broken manifests, stale hashes, or mislabelled `GPL-3.0-only` assets from shipping. Reusing verified metadata in `release.yml` avoids a push loop back to `main`.
+
+### Embedded Parquet metadata and GeoPackage indexes (`#20`)
+
+- **What changed:** All exported **Grid Tile**, **Administrative Bridge**, and `bng_entities.parquet` files now carry `title`, `licence`, `attribution`, and `version` in Parquet `KV_METADATA`. **Grid Tile** files use `GEOPARQUET_VERSION 'BOTH'` for native `GeometryType` and row-group bounding-box stats alongside GeoParquet `1.0` `geo` metadata. `bng_admin_bridge` inside `osgb_grids.gpkg` adds single-column SQLite indexes on `domain`, `resolution`, `bng_ref`, and `entity_code`.
+- **Why:** Downloaded files stay self-describing even in isolation, bounding-box stats let spatial readers skip irrelevant row groups, and SQLite indexes replace slow full-table scans across 1.46 million rows in desktop GIS tools such as QGIS.
+
+### `vice_county` bridge split and `bng_entities.parquet` lookup (`#19`)
+
+- **What changed:** `GPL-3.0-only` Watsonian vice-county rows (`346,955` rows) moved into a standalone Parquet-only file (`bng_admin_bridge_vice_county.parquet`). Both `bng_admin_bridge.parquet` and `osgb_grids.gpkg` now hold only the six `OGL-UK-3.0` **Domains**. A new compact `bng_entities.parquet` table lists all `1,057` distinct **Entities** with SPDX `licence` and `target_bridge_file` hints. Recorded in [ADR 0003](docs/adr/0003-vice-county-bridge-split.md).
+- **Why:** Permissive users can redistribute the default **Administrative Bridge** and GeoPackage without triggering strong-copyleft `GPL-3.0-only` obligations, while ecologists keep full vice-county coverage in a separate file. Agents can check valid **Entity** names and codes from a `13 KiB` lookup instead of scanning megabytes of bridge rows.
+
+### Three-layer licensing, discovery files, and community docs
+
+- **What changed:** Added root `LICENSE` (`MIT`), `LICENSES/` (`CC-BY-4.0`, `OGL-UK-3.0`, `GPL-3.0-only`), and `NOTICE` covering all upstream publishers. Added `llms.txt` and `CITATION.cff`. Added `CONTRIBUTING.md`, `SECURITY.md`, issue templates, PR template, `CLAUDE.md` symlink, and Copilot instructions. Rewrote `README.md` and refined `GLOSSARY.md`.
+- **Why:** Separates code licensing from compiled and upstream data licensing so GitHub and legal reviewers see exact terms. Discovery files make the **British National Grid (BNG)** datasets easier for researchers and AI agents to find and cite. Contributor docs and templates keep future changes consistent.
+
+### Python hygiene, dependency pins, and CI fixes
+
+- **What changed:** Extracted shared DuckDB connection, hashing, and release helpers into `pipeline_common.py`, pinned Python 3.14 and `uv.lock` (dropping inline PEP 723 headers), pinned `setup-uv@v10.4.2`, ran `actionlint` via `uvx`, and bumped `terrio` from `0.14.2` to `0.15.0` (built `dist/` binaries remain from `0.14.2` until the next rebuild).
+- **Why:** Removes duplicated helper code across root scripts, keeps one locked environment for both local runs and CI, and keeps workflow checks reliable.
+
+## 2026.12.1 — 2026-12-16
+
+### Release workflow JSON parsing fix
+
+- **What changed:** Updated `.github/workflows/release.yml` to read the created release URL from the JSON output written by `ci_sync.py publish-release`.
+- **Why:** Prevents step-summary URL extraction from breaking when command output includes progress logs.
+
+## 2026.12.0 — 2026-12-16
+
+First published **CalVer** release across the **Great Britain 12NM Extent** (`EPSG:27700`).
+
+### Automated monthly boundary sync and CalVer releases
+
+- **What changed:** Added `check_upstream.py`, `ci_sync.py`, `.github/workflows/monthly-boundary-sync.yml`, and `.github/workflows/release.yml` using a `boundaries-cache-staging` pre-release for open sync PRs. Recorded in [ADR 0002](docs/adr/0002-staged-sync-and-calver-releases.md). Added transient `curl --retry` handling and synced `uv` execution in CI.
+- **Why:** Checks UK upstream agencies automatically every month without breaking SHA-256 verification on `main` while a pull request waits for human review, and publishes new releases without manual uploads.
+
+### Preview cartography and full-extent grid flag
+
+- **What changed:** Added `build_cartography.py` to generate compact SVG preview maps (`docs/assets/gb_overview.svg`, `docs/assets/coastal_hectad_inset.svg`), a CI SVG budget check, and `--full-extent` on `build_grids.py`.
+- **Why:** Gives readers fast visual proof of the **Great Britain 12NM Extent** and **DINTY Tetrad** layout, and lets advanced users build the unfiltered `700 km × 1,300 km` grid rectangle when needed.
+
+### Decoupled Boundary Snapshots and all seven Domains
+
+- **What changed:** Added `fetch_enrichments.py`, `enrichments.toml`, and `enrichment_snapshots.json` to store immutable, repaired, `ST_Subdivide`-capped **Boundary Snapshots** on the `boundaries-cache` tag. Ingested `country`, `county_unitary`, `itl1`, `westminster_const`, `national_park`, `national_landscape`, and `vice_county`. Reworked `build_bridge.py` to run offline from verified snapshots. Recorded in [ADR 0001](docs/adr/0001-decoupled-boundary-snapshots.md).
+- **Why:** Keeps bridge builds fast and reproducible even when external UK government servers go offline, and prevents invalid MultiPolygons with enclave holes from double-counting overlap areas.
+
+### Core British National Grid pipeline and Administrative Bridge
+
+- **What changed:** Built `fetch_boundaries.py`, `build_grids.py`, `build_bridge.py`, `benchmark_subdivide.py`, and `verify_pipeline.py` with DuckDB SQL macros, `ST_Hilbert` sorting, **Sliver** filtering (`>= 1.0 m²`), `EPSG:27700` GeoParquet CRS checks, `osgb_grids.gpkg` output, and `100%` parity checks against `osbng`. Added `GLOSSARY.md`, `docs/DATA_MODEL.md`, `docs/RUNBOOK.md`, `docs/FIELD_NOTES.md`, `ruff`, `ty`, `pytest` guardrails, and GitHub Actions CI.
+- **Why:** Produces ready-to-use, verified **Grid Tiles** (`100km` to `1km`) and pre-computed **Administrative Bridge** tables without open-ocean bloat, manual spatial overlays, or GDAL runtime dependencies.

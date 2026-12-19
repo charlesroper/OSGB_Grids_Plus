@@ -4,7 +4,7 @@ British National Grid (`EPSG:27700`) dataset generator and geospatial pipeline b
 
 ## Navigation Pointers
 - **Domain vocabulary & canonical terms:** read `GLOSSARY.md`.
-- **Contributor workflow and completion gates:** read `CONTRIBUTING.md`.
+- **Contributor workflow, changelog format (`What changed` / `Why`), and completion gates:** read `CONTRIBUTING.md`.
 - **Schemas, DuckDB pragmas, CRS & spatial predicates:** read `docs/DATA_MODEL.md`.
 - **Mechanical guardrails (including banned GDAL calls and workflow process substitution):** enforced by `tests/test_macros.py`.
 - **Architecture decisions (ADRs):** read `docs/adr/`.
