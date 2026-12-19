@@ -1,0 +1,73 @@
+name: Deploy GitHub Pages site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["CalVer Dataset Release"]
+    types: [completed]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.14"
+      - run: uv sync
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+
+      - name: Resolve latest CalVer release metadata
+        id: release-meta
+        run: |
+          set -euo pipefail
+          TAG=""
+          PUBLISHED_AT=""
+          if META=$(gh release view --repo "${{ github.repository }}" --json tagName,publishedAt 2>/dev/null); then
+            TAG=$(uv run python -c 'import json, sys; print(json.loads(sys.argv[1]).get("tagName", ""))' "$META")
+            PUBLISHED_AT=$(uv run python -c 'import json, sys; print(json.loads(sys.argv[1]).get("publishedAt", ""))' "$META")
+          else
+            echo "Latest GitHub Release unavailable; falling back to manifest.json metadata."
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "published_at=${PUBLISHED_AT}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Pages bundle
+        run: |
+          set -euo pipefail
+          ARGS=(--out-dir _site)
+          [ -n "${{ steps.release-meta.outputs.tag }}" ] && ARGS+=(--release-tag "${{ steps.release-meta.outputs.tag }}")
+          [ -n "${{ steps.release-meta.outputs.published_at }}" ] && ARGS+=(--release-date "${{ steps.release-meta.outputs.published_at }}")
+          uv run build_site.py "${ARGS[@]}"
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

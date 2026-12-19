@@ -4,6 +4,7 @@ __pycache__/
 .pytest_cache/
 data/
 dist/
+_site/
 *.duckdb
 *.duckdb.wal
 .DS_Store
