@@ -1,9 +1,10 @@
 {
   "schema_version": "1.0",
-  "built_at": "2026-12-18T00:19:27.725716+00:00",
+  "extent": "gb_12nm",
+  "built_at": "2026-12-19T00:46:03.006164+00:00",
   "versions": {
     "duckdb": "2.0.1",
-    "terrio": "0.14.0"
+    "terrio": "0.14.2"
   },
   "boundary_cache": {
     "path": "data/cache/gb_12nm_subdivided.parquet",
@@ -82,83 +83,83 @@
     "bng_grid_100km": {
       "path": "dist/bng_grid_100km.parquet",
       "rows": 60,
-      "size_bytes": 3882,
-      "sha256": "619b22317dac15194184d2545ce3fabcf908694b6c0bf360093617e3ef9c5f8b",
-      "build_seconds": 0.172,
-      "gpkg_append_seconds": 0.518
+      "size_bytes": 6165,
+      "sha256": "415570017e70edc60ea2b91d56ef8de5940cf8ff5539b058db8e5c888aacca28",
+      "build_seconds": 0.041,
+      "gpkg_append_seconds": 0.479
     },
     "bng_grid_50km": {
       "path": "dist/bng_grid_50km.parquet",
       "rows": 204,
-      "size_bytes": 5923,
-      "sha256": "165867e9c63826273124a22734765916894d853ccf63c8529f04b6e2906feb01",
-      "build_seconds": 5.62,
-      "gpkg_append_seconds": 0.414
+      "size_bytes": 8205,
+      "sha256": "3e12e4a06e845e3d7168ded4494ae2ecaf547f441c40b21a8086bda7682981a8",
+      "build_seconds": 5.494,
+      "gpkg_append_seconds": 0.363
     },
     "bng_grid_20km": {
       "path": "dist/bng_grid_20km.parquet",
       "rows": 1106,
-      "size_bytes": 18777,
-      "sha256": "8f6b417108ecc1340706475e37c79a3f53ee7b0596a4bbef020a457a3b45cb89",
-      "build_seconds": 5.917,
-      "gpkg_append_seconds": 0.356
+      "size_bytes": 21059,
+      "sha256": "d40aefdd364cb7409bd827683e5371d9994ce24fbeb80800148964773ad35e14",
+      "build_seconds": 5.839,
+      "gpkg_append_seconds": 0.284
     },
     "bng_grid_10km": {
       "path": "dist/bng_grid_10km.parquet",
       "rows": 4130,
-      "size_bytes": 65546,
-      "sha256": "dd21a44bca3e7c3d2450d103f5f0c2f9c004ded8866693db3b346d0ad0124446",
-      "build_seconds": 6.614,
-      "gpkg_append_seconds": 0.444
+      "size_bytes": 67828,
+      "sha256": "10d98e04d5de5f87f1c0a626e4a6058a7cc4fd7146e1b18617b5be0aee62eef9",
+      "build_seconds": 7.069,
+      "gpkg_append_seconds": 0.34
     },
     "bng_grid_5km": {
       "path": "dist/bng_grid_5km.parquet",
       "rows": 15971,
-      "size_bytes": 220071,
-      "sha256": "eebf408f16aaa5160f2acada34ba333e79a1713e132eece3ec85bbed961d29fc",
-      "build_seconds": 8.012,
-      "gpkg_append_seconds": 0.542
+      "size_bytes": 222352,
+      "sha256": "503276b2126b71d511155b393661eb37f38c8216d354cb7926b47ec3b01063c7",
+      "build_seconds": 8.177,
+      "gpkg_append_seconds": 0.565
     },
     "bng_grid_2km": {
       "path": "dist/bng_grid_2km.parquet",
       "rows": 97680,
-      "size_bytes": 1370511,
-      "sha256": "82d87725611f121dcededc92fb38b9bee12dc76340451e51632e37526a916d2e",
-      "build_seconds": 4.344,
-      "gpkg_append_seconds": 2.027
+      "size_bytes": 1372792,
+      "sha256": "4ec52a7c907b107d7de94f3c75bd6fc525e4fe4f772f4fe6fe079f598cf3895a",
+      "build_seconds": 4.75,
+      "gpkg_append_seconds": 1.331
     },
     "bng_grid_1km": {
       "path": "dist/bng_grid_1km.parquet",
       "rows": 387715,
-      "size_bytes": 4975349,
-      "sha256": "9764c7bc072c2ac1caaf46636dfe1bbc01d07cc17cbef010b2d0e1655f1805d5",
-      "build_seconds": 8.798,
-      "gpkg_append_seconds": 8.34
+      "size_bytes": 4977759,
+      "sha256": "6e4db3ef1007ab2c3b6a1376a2440a6581add0bc699f74a790e57c17f0a4c63e",
+      "build_seconds": 9.733,
+      "gpkg_append_seconds": 5.193
     },
     "osgb_grids_gpkg": {
       "path": "dist/osgb_grids.gpkg",
-      "size_bytes": 238489600,
-      "sha256": "1e16f0023fe02f7cdd800d4f4397e2c7311ea6d5eb5b21ae5683509eb531d21f"
+      "size_bytes": 308658176,
+      "sha256": "248a86101db0122188434ac369cee9b2e9c06bbb899e776bb30099fd096bf9a2"
     },
     "bng_admin_bridge": {
       "path": "dist/bng_admin_bridge.parquet",
       "rows": 1464606,
-      "size_bytes": 7765543,
-      "sha256": "2cff178db787674774f47b33d249f529574e20b5be252b95e6878d321f5f0e3c",
+      "size_bytes": 7766000,
+      "sha256": "151124b47d90090f29f5ae68b36174df3f9f4ea9c68f6ca02fb9b67cb7a50b74",
       "gpkg_registration_method": "terrio",
-      "gpkg_registration_seconds": 28.878
+      "gpkg_registration_seconds": 22.035
     },
     "bng_admin_bridge_vice_county": {
       "path": "dist/bng_admin_bridge_vice_county.parquet",
       "rows": 346955,
-      "size_bytes": 1987865,
-      "sha256": "9404828ac0b09090d4d78b3adcb0cd718229afdb79782ba0cf7dad7281b7a90c"
+      "size_bytes": 1988317,
+      "sha256": "4afa14d6e6fa1b45e055d396fbbca203bb7b91f82c08f61f851348aaf7f9a63e"
     },
     "bng_entities": {
       "path": "dist/bng_entities.parquet",
       "rows": 1057,
-      "size_bytes": 12502,
-      "sha256": "bf19957117107aef85877f36291eef860ca4ecd848632f021c2f2e1beac8edf9"
+      "size_bytes": 12977,
+      "sha256": "64f4fe5577d145630a6ef2b6a622fd1cb2931ee053a315a828198e3c600a5796"
     }
   },
   "enrichments": {
@@ -174,7 +175,7 @@
         "hydrated": false,
         "hydrate_seconds": 0.0,
         "bridge_rows": 320845,
-        "join_seconds": 0.0
+        "join_seconds": 32.251
       },
       "county_unitary": {
         "domain": "county_unitary",
@@ -185,7 +186,7 @@
         "hydrated": false,
         "hydrate_seconds": 0.0,
         "bridge_rows": 349898,
-        "join_seconds": 0.0
+        "join_seconds": 47.399
       },
       "itl1": {
         "domain": "itl1",
@@ -196,7 +197,7 @@
         "hydrated": false,
         "hydrate_seconds": 0.0,
         "bridge_rows": 322016,
-        "join_seconds": 0.0
+        "join_seconds": 30.351
       },
       "westminster_const": {
         "domain": "westminster_const",
@@ -207,7 +208,7 @@
         "hydrated": false,
         "hydrate_seconds": 0.0,
         "bridge_rows": 380071,
-        "join_seconds": 0.0
+        "join_seconds": 67.492
       },
       "national_park": {
         "domain": "national_park",
@@ -218,7 +219,7 @@
         "hydrated": false,
         "hydrate_seconds": 0.0,
         "bridge_rows": 34989,
-        "join_seconds": 0.0
+        "join_seconds": 5.191
       },
       "national_landscape": {
         "domain": "national_landscape",
@@ -229,7 +230,7 @@
         "hydrated": false,
         "hydrate_seconds": 0.0,
         "bridge_rows": 56787,
-        "join_seconds": 0.0
+        "join_seconds": 13.654
       },
       "vice_county": {
         "domain": "vice_county",
@@ -240,7 +241,7 @@
         "hydrated": false,
         "hydrate_seconds": 0.0,
         "bridge_rows": 346955,
-        "join_seconds": 0.0
+        "join_seconds": 36.763
       }
     },
     "snapshot_index": "enrichment_snapshots.json",

@@ -465,3 +465,58 @@ Measured locally from `manifest.json` and `uv run verify_pipeline.py` (DuckDB `2
 
 1. **DuckDB Non-Spatial GeoPackage Export Metadata:** `COPY (...) TO '...gpkg' (FORMAT GDAL, DRIVER 'GPKG')` writes a valid table named after the file stem with `data_type = 'features'` in `gpkg_contents` (no geometry) unless `LAYER_NAME` is passed; adding `LAYER_NAME 'bng_admin_bridge_vice_county'` keeps the table name consistent with the Parquet asset.
 2. **Existing `bng_admin_bridge` Join Cache Reuse:** Because per-**Domain** bridge caches stayed valid on disk, rebuilding after the split rewrote all three Parquet outputs and refreshed `osgb_grids.gpkg` (`28.878 s`) without re-running spatial joins (`join_seconds: 0.0`).
+
+---
+
+## Issue #20 — Embedded Parquet/GeoParquet Metadata & GeoPackage Bridge Indexes
+
+### 1. The Engineering Problem & Why It Matters
+
+Downloaded in isolation, exported Parquet files carried no title, licence, attribution, or version metadata — leaving consumers and agents to guess whether a file was `CC-BY-4.0` or `GPL-3.0-only`. Inside `osgb_grids.gpkg`, the `1,464,606`-row `bng_admin_bridge` attributes table had no SQLite indexes, forcing full table scans for filters and Virtual Layer joins on `domain`, `resolution`, `bng_ref`, and `entity_code`.
+
+### 2. Concept Primer
+
+- **Parquet `KV_METADATA`:** Key-value footer pairs written natively by DuckDB `COPY ... TO ... (FORMAT PARQUET, COMPRESSION ZSTD, KV_METADATA {...})` travel inside the file header/footer and are readable via `parquet_kv_metadata()` without downloading row data.
+- **GeoParquet `1.0` vs Parquet Native `GeometryType` (`GEOPARQUET_VERSION 'BOTH'`):** DuckDB `2.0.1` supports `GEOPARQUET_VERSION` values `'NONE'`, `'V1'` (default), and `'BOTH'`. `'BOTH'` preserves the GeoParquet `1.0.0` `geo` footer for existing clients while also writing the Parquet native `GeometryType(crs=...)` logical type and per-row-group `geo_bbox` statistics used for spatial row-group pruning.
+- **SQLite B-Tree Indexes:** Single-column indexes on `domain`, `resolution`, `bng_ref`, and `entity_code` let SQLite replace full table scans with `SEARCH ... USING INDEX` seeks on each column individually.
+
+### 3. Implementation & Tradeoffs
+
+- `pipeline_common.py` centralises `ATTRIBUTION_PREFIX`, `dataset_version()` (UTC `YYYY.0M` **CalVer** series, since `release.yml` computes `YYYY.0M.MICRO` post-build), and SQL-escaped `parquet_kv_metadata_sql()`.
+- `build_grids.py` writes `KV_METADATA` (`CC-BY-4.0`) with `GEOPARQUET_VERSION 'BOTH'` across all seven **Grid Tile** layers.
+- `build_bridge.py` writes `KV_METADATA` to `bng_admin_bridge.parquet` (`CC-BY-4.0`), `bng_admin_bridge_vice_county.parquet` (`GPL-3.0-only`), and `bng_entities.parquet` (`CC-BY-4.0`), and creates `idx_bng_admin_bridge_{domain,resolution,bng_ref,entity_code}` on both the `terrio` and `sqlite3` fallback registration paths.
+- `verify_pipeline.py` rejects duplicate Parquet metadata keys (preventing silent `dict(...)` masking of duplicate `geo` headers), checks all four required keys, spells out `British National Grid` and `EPSG:27700` in titles, asserts exact licences, and confirms all four indexed columns via `PRAGMA index_list` / `index_info`.
+
+### 4. Empirical Telemetry
+
+Rebuilt locally on DuckDB `2.0.1` and Terrio `0.14.0` (`713 MiB` available RAM, `6.0 GiB` swap free):
+
+| Metric | Value |
+| --- | --- |
+| `build_grids.py` (7 layers, `GEOPARQUET_VERSION 'BOTH'`, `KV_METADATA`, GPKG) | **57.00 s** (Stage 1 `60/91` in `5.27 s`; base GPKG `98.23 MB`) |
+| `build_bridge.py` (all 7 **Domains** re-joined + 3 Parquets + GPKG indexes) | **264.44 s** (`terrio` + 4 indexes `22.04 s`) |
+| `verify_pipeline.py` | **37 s** (`ALL VERIFICATION CHECKS PASSED.`) |
+| `bng_grid_1km.parquet` row groups with `geo_bbox` stats | `4` row groups |
+| `dist/osgb_grids.gpkg` freelist after indexing | `0` pages (`page_size=4096`) |
+
+| Output | Prior Bytes | New Bytes | Delta | Codec |
+| --- | ---: | ---: | ---: | --- |
+| `bng_grid_100km.parquet` | `3,882` | `6,165` | `+2,283` | `ZSTD` |
+| `bng_grid_50km.parquet` | `5,923` | `8,205` | `+2,282` | `ZSTD` |
+| `bng_grid_20km.parquet` | `18,777` | `21,059` | `+2,282` | `ZSTD` |
+| `bng_grid_10km.parquet` | `65,546` | `67,828` | `+2,282` | `ZSTD` |
+| `bng_grid_5km.parquet` | `220,071` | `222,352` | `+2,281` | `ZSTD` |
+| `bng_grid_2km.parquet` | `1,370,511` | `1,372,792` | `+2,281` | `ZSTD` |
+| `bng_grid_1km.parquet` | `4,975,349` | `4,977,759` | `+2,410` | `ZSTD` |
+| `bng_admin_bridge.parquet` | `7,765,543` | `7,766,000` | `+457` | `ZSTD` |
+| `bng_admin_bridge_vice_county.parquet` | `1,987,865` | `1,988,317` | `+452` | `ZSTD` |
+| `bng_entities.parquet` | `12,502` | `12,977` | `+475` | `ZSTD` |
+| `osgb_grids.gpkg` | `238,489,600` | `308,658,176` | `+70,168,576` | SQLite (uncompressed) |
+
+`EXPLAIN QUERY PLAN` on `dist/osgb_grids.gpkg` confirmed `SEARCH bng_admin_bridge USING INDEX idx_bng_admin_bridge_<col> (<col>=?)` for all four columns (`domain`, `resolution`, `bng_ref`, `entity_code`).
+
+### 5. Gotchas & Edge Cases
+
+1. **No Native GeoParquet `1.1.0` `covering.bbox` in DuckDB `2.0.1`:** Even with a `bbox` struct column `{xmin, ymin, xmax, ymax}`, neither `'V1'` nor `'BOTH'` emits `covering.bbox`, and passing a custom `geo` entry via `KV_METADATA` produces a duplicate `'geo'` footer key alongside DuckDB's `1.0.0` entry (documented in `docs/RUNBOOK.md`).
+2. **Index Storage Cost vs Read Speed:** Four single-column SQLite indexes across `1,464,606` rows add `66.9 MiB` (`+29.4%`) to `osgb_grids.gpkg` with zero reclaimable freelist pages.
+3. **Full Re-Join Triggered by Grid Rebuild:** Rebuilding `bng_grid_*.parquet` advances `max_grid_mtime`, causing `build_bridge.py` to re-join all seven **Domains** (`country` `32.25 s`, `county_unitary` `47.40 s`, `itl1` `30.35 s`, `westminster_const` `67.49 s`, `national_park` `5.19 s`, `national_landscape` `13.65 s`, `vice_county` `36.76 s`).
