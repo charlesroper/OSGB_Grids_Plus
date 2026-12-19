@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 import ci_sync
 
 
@@ -360,6 +362,21 @@ def test_workflows_contain_required_triggers_permissions_and_safeguards():
 
     assert "generate-metadata" in sync_yml
     assert "datapackage.json" in sync_yml
+
+    ci_yml = (repo_root / ".github" / "workflows" / "ci.yml").read_text()
+    assert "uv sync --dev --group publish" in ci_yml
+
+    rel_parsed = yaml.safe_load(release_yml)
+    assert rel_parsed["jobs"]["release"]["outputs"]["tag"] == "${{ steps.publish.outputs.tag }}"
+    hf_job = rel_parsed["jobs"]["sync-huggingface"]
+    assert hf_job["needs"] == ["release"]
+    assert hf_job["continue-on-error"] is True
+    assert hf_job["permissions"] == {"contents": "read"}
+    assert "HF_TOKEN" in release_yml
+    assert "uv sync --group publish" in release_yml
+    assert "ci_sync.py sync-huggingface" in release_yml
+    assert "osgb_grids.gpkg" not in release_yml
+    assert "skipped" in release_yml
 
 
 def test_has_meaningful_data_diff_and_fetch_boundaries_alert_command():
@@ -779,3 +796,362 @@ def test_cli_main_dispatches_generate_metadata(tmp_path: Path, monkeypatch):
         sha256sums_path=sums_out,
     )
     assert called == []
+
+
+def _parse_hf_frontmatter(card_text: str) -> tuple[dict[str, Any], str]:
+    assert card_text.startswith("---\n")
+    _, fm_raw, body = card_text.split("---\n", 2)
+    meta = yaml.safe_load(fm_raw)
+    assert isinstance(meta, dict)
+    return meta, body
+
+
+def test_render_hf_dataset_card_frontmatter_configs_and_licences():
+    manifest = _manifest()
+    manifest["crs"] = "EPSG:27700"
+    manifest["outputs"]["bng_admin_bridge_vice_county"] = {"rows": 346955}
+    manifest["outputs"]["bng_entities"] = {"rows": 1057}
+
+    permissive_card = ci_sync.render_hf_dataset_card(
+        variant="permissive",
+        tag="2026.12.2",
+        repo="owner/repo",
+        hf_repo="owner/osgb-grids-plus",
+        manifest=manifest,
+    )
+    p_meta, p_body = _parse_hf_frontmatter(permissive_card)
+    assert p_meta["license"] == ["cc-by-4.0", "other"]
+    assert p_meta["license_name"] == "ogl-uk-3.0"
+    assert (
+        p_meta["license_link"]
+        == "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/"
+    )
+    p_configs = {cfg["config_name"]: cfg for cfg in p_meta["configs"]}
+    expected_permissive = {
+        *ci_sync.GRID_LAYER_ORDER,
+        "bng_admin_bridge",
+        "bng_entities",
+    }
+    assert set(p_configs) == expected_permissive
+    assert "bng_admin_bridge_vice_county" not in p_configs
+    for name, cfg in p_configs.items():
+        assert cfg["data_files"] == [{"split": "train", "path": f"{name}.parquet"}]
+    assert sum(1 for cfg in p_configs.values() if cfg.get("default") is True) == 1
+    assert (
+        "https://huggingface.co/datasets/owner/osgb-grids-plus/resolve/main/bng_admin_bridge.parquet"
+        in p_body
+    )
+    assert "2026.12.2" in p_body
+    assert "320,000" in p_body
+    assert "1,057" in p_body
+    assert "bng_admin_bridge_vice_county.parquet" not in yaml.safe_dump(p_meta)
+
+    vc_card = ci_sync.render_hf_dataset_card(
+        variant="vice_county",
+        tag="2026.12.2",
+        repo="owner/repo",
+        hf_repo="owner/osgb-grids-plus-vice-county",
+        manifest=manifest,
+    )
+    v_meta, v_body = _parse_hf_frontmatter(vc_card)
+    assert v_meta["license"] == "gpl-3.0"
+    assert v_meta["configs"] == [
+        {
+            "config_name": "bng_admin_bridge_vice_county",
+            "default": True,
+            "data_files": [{"split": "train", "path": "bng_admin_bridge_vice_county.parquet"}],
+        }
+    ]
+    assert (
+        "https://huggingface.co/datasets/owner/osgb-grids-plus-vice-county/resolve/main/bng_admin_bridge_vice_county.parquet"
+        in v_body
+    )
+    assert "346,955" in v_body
+    assert "2026.12.2" in v_body
+    assert "GPL-3.0-only" in v_body
+
+
+def _make_hf_fixture_tree(tmp_path: Path) -> dict[str, Any]:
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    for layer in ci_sync.GRID_LAYER_ORDER:
+        (dist_dir / f"{layer}.parquet").write_bytes(f"grid:{layer}".encode())
+    (dist_dir / "bng_admin_bridge.parquet").write_bytes(b"bridge-permissive")
+    (dist_dir / "bng_admin_bridge_vice_county.parquet").write_bytes(b"bridge-vice-county")
+    (dist_dir / "bng_entities.parquet").write_bytes(b"entities")
+    (dist_dir / "osgb_grids.gpkg").write_bytes(b"huge-gpkg")
+    sums_path = dist_dir / "SHA256SUMS"
+    sums_path.write_text("deadbeef  bng_admin_bridge.parquet\n")
+
+    manifest = _manifest()
+    manifest["crs"] = "EPSG:27700"
+    manifest["outputs"]["bng_admin_bridge_vice_county"] = {"rows": 346955}
+    manifest["outputs"]["bng_entities"] = {"rows": 1057}
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest))
+
+    snapshots_path = tmp_path / "enrichment_snapshots.json"
+    snapshots_path.write_text(json.dumps(_snapshots()) + "\n")
+
+    datapackage_path = tmp_path / "datapackage.json"
+    datapackage_path.write_text('{"name": "osgb-grids-plus"}\n')
+
+    notice_path = tmp_path / "NOTICE"
+    notice_path.write_text("NOTICE text\n")
+
+    licences_dir = tmp_path / "LICENSES"
+    licences_dir.mkdir()
+    (licences_dir / "CC-BY-4.0.txt").write_text("CC-BY-4.0")
+    (licences_dir / "OGL-UK-3.0.txt").write_text("OGL-UK-3.0")
+    (licences_dir / "GPL-3.0-only.txt").write_text("GPL-3.0-only")
+
+    return {
+        "dist_dir": dist_dir,
+        "manifest_path": manifest_path,
+        "snapshots_path": snapshots_path,
+        "datapackage_path": datapackage_path,
+        "sha256sums_path": sums_path,
+        "notice_path": notice_path,
+        "licences_dir": licences_dir,
+    }
+
+
+def test_stage_hf_repo_separates_permissive_and_vice_county_strictly(tmp_path: Path):
+    fx = _make_hf_fixture_tree(tmp_path)
+    p_dir = tmp_path / "stage_permissive"
+    v_dir = tmp_path / "stage_vice_county"
+
+    ci_sync.stage_hf_repo(variant="permissive", tag="2026.12.2", stage_dir=p_dir, **fx)
+    p_files = {p.relative_to(p_dir).as_posix() for p in p_dir.rglob("*") if p.is_file()}
+    expected_permissive = {
+        *(f"{layer}.parquet" for layer in ci_sync.GRID_LAYER_ORDER),
+        "bng_admin_bridge.parquet",
+        "bng_entities.parquet",
+        "manifest.json",
+        "enrichment_snapshots.json",
+        "datapackage.json",
+        "SHA256SUMS",
+        "NOTICE",
+        "LICENSES/CC-BY-4.0.txt",
+        "LICENSES/OGL-UK-3.0.txt",
+        "README.md",
+    }
+    assert p_files == expected_permissive
+    assert not any("vice_county" in rel for rel in p_files)
+    assert "osgb_grids.gpkg" not in p_files
+    assert "LICENSES/GPL-3.0-only.txt" not in p_files
+    assert (p_dir / "bng_admin_bridge.parquet").read_bytes() == b"bridge-permissive"
+
+    ci_sync.stage_hf_repo(variant="vice_county", tag="2026.12.2", stage_dir=v_dir, **fx)
+    v_files = {p.relative_to(v_dir).as_posix() for p in v_dir.rglob("*") if p.is_file()}
+    expected_vc = {
+        "bng_admin_bridge_vice_county.parquet",
+        "manifest.json",
+        "enrichment_snapshots.json",
+        "SHA256SUMS",
+        "NOTICE",
+        "LICENSES/GPL-3.0-only.txt",
+        "README.md",
+    }
+    assert v_files == expected_vc
+    assert "osgb_grids.gpkg" not in v_files
+    assert "datapackage.json" not in v_files
+    assert "bng_admin_bridge.parquet" not in v_files
+    assert (v_dir / "bng_admin_bridge_vice_county.parquet").read_bytes() == b"bridge-vice-county"
+
+    (fx["dist_dir"] / "bng_admin_bridge.parquet").unlink()
+    try:
+        ci_sync.stage_hf_repo(
+            variant="permissive", tag="2026.12.2", stage_dir=tmp_path / "missing", **fx
+        )
+    except FileNotFoundError as exc:
+        assert "bng_admin_bridge.parquet" in str(exc)
+    else:
+        raise AssertionError("Expected FileNotFoundError for missing parquet")
+
+
+class _FakeHfApi:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.uploaded_files: dict[str, set[str]] = {}
+
+    def create_repo(self, repo_id: str, *, repo_type: str | None = None, exist_ok: bool = False):
+        self.calls.append(
+            ("create_repo", {"repo_id": repo_id, "repo_type": repo_type, "exist_ok": exist_ok})
+        )
+
+    def upload_folder(
+        self,
+        *,
+        repo_id: str,
+        folder_path: str | Path,
+        commit_message: str | None = None,
+        repo_type: str | None = None,
+        delete_patterns: list[str] | str | None = None,
+    ):
+        root = Path(folder_path)
+        self.uploaded_files[repo_id] = {
+            p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
+        }
+        self.calls.append(
+            (
+                "upload_folder",
+                {
+                    "repo_id": repo_id,
+                    "commit_message": commit_message,
+                    "repo_type": repo_type,
+                    "delete_patterns": delete_patterns,
+                },
+            )
+        )
+
+    def create_tag(
+        self,
+        repo_id: str,
+        *,
+        tag: str,
+        tag_message: str | None = None,
+        repo_type: str | None = None,
+        exist_ok: bool = False,
+    ):
+        self.calls.append(
+            (
+                "create_tag",
+                {
+                    "repo_id": repo_id,
+                    "tag": tag,
+                    "tag_message": tag_message,
+                    "repo_type": repo_type,
+                    "exist_ok": exist_ok,
+                },
+            )
+        )
+
+
+def test_sync_huggingface_mirror_and_cli_dispatch(tmp_path: Path, capsys, monkeypatch):
+    fx = _make_hf_fixture_tree(tmp_path)
+    fake_api = _FakeHfApi()
+
+    result = ci_sync.sync_huggingface_mirror(
+        tag="2026.12.2",
+        hf_repo="owner/osgb-grids-plus",
+        hf_vice_county_repo="owner/osgb-grids-plus-vice-county",
+        repo="owner/repo",
+        api=fake_api,
+        **fx,
+    )
+    assert result["status"] == "synced"
+    assert result["tag"] == "2026.12.2"
+    assert set(result["repos"]) == {
+        "owner/osgb-grids-plus",
+        "owner/osgb-grids-plus-vice-county",
+    }
+
+    assert fake_api.calls == [
+        (
+            "create_repo",
+            {"repo_id": "owner/osgb-grids-plus", "repo_type": "dataset", "exist_ok": True},
+        ),
+        (
+            "upload_folder",
+            {
+                "repo_id": "owner/osgb-grids-plus",
+                "commit_message": "chore(release): sync 2026.12.2",
+                "repo_type": "dataset",
+                "delete_patterns": None,
+            },
+        ),
+        (
+            "create_tag",
+            {
+                "repo_id": "owner/osgb-grids-plus",
+                "tag": "2026.12.2",
+                "tag_message": "Mirror of GitHub Release 2026.12.2",
+                "repo_type": "dataset",
+                "exist_ok": True,
+            },
+        ),
+        (
+            "create_repo",
+            {
+                "repo_id": "owner/osgb-grids-plus-vice-county",
+                "repo_type": "dataset",
+                "exist_ok": True,
+            },
+        ),
+        (
+            "upload_folder",
+            {
+                "repo_id": "owner/osgb-grids-plus-vice-county",
+                "commit_message": "chore(release): sync 2026.12.2",
+                "repo_type": "dataset",
+                "delete_patterns": None,
+            },
+        ),
+        (
+            "create_tag",
+            {
+                "repo_id": "owner/osgb-grids-plus-vice-county",
+                "tag": "2026.12.2",
+                "tag_message": "Mirror of GitHub Release 2026.12.2",
+                "repo_type": "dataset",
+                "exist_ok": True,
+            },
+        ),
+    ]
+    assert (
+        "bng_admin_bridge_vice_county.parquet"
+        not in fake_api.uploaded_files["owner/osgb-grids-plus"]
+    )
+    assert (
+        "bng_admin_bridge_vice_county.parquet"
+        in fake_api.uploaded_files["owner/osgb-grids-plus-vice-county"]
+    )
+    assert "osgb_grids.gpkg" not in fake_api.uploaded_files["owner/osgb-grids-plus"]
+    assert "osgb_grids.gpkg" not in fake_api.uploaded_files["owner/osgb-grids-plus-vice-county"]
+
+    json_out = tmp_path / "hf_sync.json"
+    seen: dict[str, Any] = {}
+
+    def _fake_sync(**kw: Any) -> dict[str, Any]:
+        seen.update(kw)
+        return {"status": "synced", "tag": kw["tag"], "repos": {}}
+
+    monkeypatch.setattr(ci_sync, "sync_huggingface_mirror", _fake_sync)
+    monkeypatch.setenv("HF_TOKEN", "hf_test_token")
+    rc = ci_sync.main(
+        [
+            "sync-huggingface",
+            "--tag",
+            "2026.12.5",
+            "--repo",
+            "owner/repo",
+            "--hf-repo",
+            "owner/primary",
+            "--hf-vice-county-repo",
+            "owner/vc",
+            "--dist-dir",
+            str(fx["dist_dir"]),
+            "--manifest",
+            str(fx["manifest_path"]),
+            "--snapshots",
+            str(fx["snapshots_path"]),
+            "--datapackage",
+            str(fx["datapackage_path"]),
+            "--sha256sums",
+            str(fx["sha256sums_path"]),
+            "--notice",
+            str(fx["notice_path"]),
+            "--licences-dir",
+            str(fx["licences_dir"]),
+            "--json-out",
+            str(json_out),
+        ]
+    )
+    assert rc == 0
+    assert seen["token"] == "hf_test_token"
+    assert seen["hf_repo"] == "owner/primary"
+    assert seen["hf_vice_county_repo"] == "owner/vc"
+    assert seen["dist_dir"] == fx["dist_dir"]
+    assert json.loads(json_out.read_text())["tag"] == "2026.12.5"
+    assert '"status": "synced"' in capsys.readouterr().out

@@ -24,6 +24,9 @@ dev = [
     "ruff",
     "ty>=1.4.0",
 ]
+publish = [
+    "huggingface_hub",
+]
 
 [tool.ruff]
 line-length = 100

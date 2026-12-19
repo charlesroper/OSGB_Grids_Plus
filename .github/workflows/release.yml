@@ -17,6 +17,8 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -110,3 +112,92 @@ jobs:
           [ -n "${{ steps.publish.outputs.tag }}" ] && ARGS+=(--release-tag "${{ steps.publish.outputs.tag }}")
           [ -n "${{ steps.publish.outputs.url }}" ] && ARGS+=(--release-url "${{ steps.publish.outputs.url }}")
           uv run ci_sync.py step-summary "${ARGS[@]}"
+
+  sync-huggingface:
+    needs: [release]
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      CALVER_TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - name: Check HF_TOKEN availability
+        id: check-token
+        run: |
+          if [ -n "${HF_TOKEN:-}" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## Hugging Face Datasets Mirror — skipped"
+              echo ""
+              echo "\`HF_TOKEN\` is not configured in repository secrets. Skipping mirror sync for \`${CALVER_TAG}\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.check-token.outputs.configured == 'true'
+      - uses: astral-sh/setup-uv@v10.4.2
+        if: steps.check-token.outputs.configured == 'true'
+        with:
+          python-version: "3.14"
+      - name: Install publish dependency group
+        if: steps.check-token.outputs.configured == 'true'
+        run: uv sync --group publish
+
+      - name: Download Parquet and metadata assets from canonical GitHub Release
+        if: steps.check-token.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          echo "::group::Download ${CALVER_TAG} assets for Hugging Face mirror"
+          ASSET_DIR="${RUNNER_TEMP}/hf-release-assets"
+          mkdir -p "$ASSET_DIR"
+          gh release download "$CALVER_TAG" \
+            --repo "${{ github.repository }}" \
+            --pattern '*.parquet' \
+            --pattern 'manifest.json' \
+            --pattern 'enrichment_snapshots.json' \
+            --pattern 'datapackage.json' \
+            --pattern 'SHA256SUMS' \
+            --dir "$ASSET_DIR"
+          echo "::endgroup::"
+
+      - name: Sync dual Hugging Face Datasets repositories
+        id: sync
+        if: steps.check-token.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          echo "::group::Mirror Parquet and metadata to Hugging Face Datasets"
+          ASSET_DIR="${RUNNER_TEMP}/hf-release-assets"
+          uv run ci_sync.py sync-huggingface \
+            --tag "$CALVER_TAG" \
+            --repo "${{ github.repository }}" \
+            --dist-dir "$ASSET_DIR" \
+            --manifest "${ASSET_DIR}/manifest.json" \
+            --snapshots "${ASSET_DIR}/enrichment_snapshots.json" \
+            --datapackage "${ASSET_DIR}/datapackage.json" \
+            --sha256sums "${ASSET_DIR}/SHA256SUMS" \
+            --json-out "${RUNNER_TEMP}/hf-sync.json"
+          echo "::endgroup::"
+
+      - name: Write Hugging Face sync step summary
+        if: always() && steps.check-token.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.sync.outcome }}" = "success" ]; then
+            {
+              echo "## Hugging Face Datasets Mirror — synced (${CALVER_TAG})"
+              echo ""
+              echo "- Permissive mirror (\`CC-BY-4.0\` / \`OGL-UK-3.0\`): https://huggingface.co/datasets/charlesroper/osgb-grids-plus/tree/${CALVER_TAG}"
+              echo "- Vice-county mirror (\`GPL-3.0-only\`): https://huggingface.co/datasets/charlesroper/osgb-grids-plus-vice-county/tree/${CALVER_TAG}"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "## Hugging Face Datasets Mirror — failed (${CALVER_TAG})"
+              echo ""
+              echo "Mirror sync failed, but the canonical GitHub Release \`${CALVER_TAG}\` succeeded."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
