@@ -1,6 +1,6 @@
 # OSGB Grids Plus
 
-OSGB Grids Plus provides ready-to-use **British National Grid (BNG)** (`EPSG:27700`) grid datasets for Great Britain from 100km down to 1km, plus a pre-computed **Administrative Bridge** that links each tile to official boundaries (such as counties, parliamentary constituencies, national parks and vice-counties). Built for GIS analysts, ecologists and data engineers, the datasets ship as GeoParquet and GeoPackage files and update monthly.
+OSGB Grids Plus provides ready-to-use **British National Grid (BNG)** (`EPSG:27700`) grid datasets for Great Britain from 100km down to 1km, plus a pre-computed **Administrative Bridge** that links each tile to official boundaries (such as counties, parliamentary constituencies, national parks and vice-counties). Built for GIS analysts, ecologists and data engineers, the datasets ship as GeoParquet and GeoPackage files and are checked monthly for upstream changes.
 
 | National overview (`gb_overview.svg`) | Coastal **Hectad** inset (`coastal_hectad_inset.svg`) |
 | --- | --- |
