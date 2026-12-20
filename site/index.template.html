@@ -2,7 +2,7 @@
 <html lang="en-GB" class="govuk-template">
 <head>
   <meta charset="utf-8">
-  <title>OSGB Grids Plus — British National Grid (EPSG:27700) datasets</title>
+  <title>OSGB Grids Plus – British National Grid (EPSG:27700) datasets</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="Ready-to-use British National Grid (EPSG:27700, OSGB36) map grids from 100km to 1km for Great Britain, with lookup tables matching each land square to counties, regions and national parks.">
   <meta name="color-scheme" content="light dark">
@@ -12,7 +12,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="OSGB Grids Plus">
   <meta property="og:locale" content="en_GB">
-  <meta property="og:title" content="OSGB Grids Plus — British National Grid (EPSG:27700)">
+  <meta property="og:title" content="OSGB Grids Plus – British National Grid (EPSG:27700)">
   <meta property="og:description" content="GeoParquet and GeoPackage British National Grid layers (100km to 1km) with boundary lookup tables for Great Britain.">
   <meta property="og:url" content="{{PAGES_URL}}">
   <script>
@@ -59,7 +59,7 @@
     <main class="govuk-main-wrapper" id="main-content">
       <h1 class="govuk-heading-xl">British National Grid datasets for Great Britain</h1>
       <p class="govuk-body-l intro">
-        Ready-to-use <strong>British National Grid</strong> (<code>{{CRS}}</code>, <code>OSGB36</code>) grid squares from 100km down to 1km covering Great Britain and its coastal waters out to 12 nautical miles. Includes lookup tables matching each land square to seven sets of boundaries, such as counties, national parks and constituencies.
+        Ready-to-use <strong>British National Grid</strong> (<code>{{CRS}}</code>, <code>OSGB36</code>) squares from 100km down to 1km, covering Great Britain and its coastal waters out to 12 nautical miles. They come with lookup tables matching each land square to seven boundary sets, including counties, national parks and constituencies.
       </p>
 
       <dl class="meta-strip" aria-label="Latest release summary">
@@ -80,12 +80,12 @@
       </div>
 
       <p class="govuk-body">
-        Download everything – including the all-in-one GeoPackage and source boundary files – from GitHub Releases. Because Watsonian vice-counties use a different licence ({{VICE_COUNTY_LICENCE}}), their lookup file sits in a separate Hugging Face repository (<a class="govuk-link" href="{{HF_VC_REPO_URL}}"><code>{{HF_VC_REPO_ID}}</code></a>).
+        Download everything – including the all-in-one GeoPackage and source boundary files – from GitHub Releases. To stay compliant with their restrictive copyleft licence ({{VICE_COUNTY_LICENCE}}), the Watsonian vice-counties lookup file sits in a separate Hugging Face repository (<a class="govuk-link" href="{{HF_VC_REPO_URL}}"><code>{{HF_VC_REPO_ID}}</code></a>).
       </p>
 
       <div class="govuk-inset-text">
         <p class="govuk-body">
-          <strong>Why are the files also on Hugging Face?</strong> Web browsers use a security rule called CORS (Cross-Origin Resource Sharing) that blocks one website from reading files hosted on another unless that host grants permission. GitHub Releases does not grant that permission for direct browser requests, so browser-based tools such as GeoLibre cannot open those links directly. Hugging Face mirrors the GeoParquet files with CORS turned on so you can view and query them in your browser without downloading them.
+          <strong>Why are the files also on Hugging Face?</strong> Web browsers use a security rule called CORS (Cross-Origin Resource Sharing) that blocks one website from reading files hosted on another unless that host grants permission. GitHub Releases does not grant that permission, so browser-based tools such as GeoLibre cannot open those links directly. Hugging Face mirrors the GeoParquet files with CORS turned on so you can view and query them in your browser without downloading them.
         </p>
       </div>
 
@@ -106,9 +106,9 @@
           </figure>
           <figure class="map-card">
             <div class="map-card__frame">
-              <img src="assets/national_parks_bridge.svg" alt="Map of Great Britain showing 10km grid squares where at least 50% of the square lies inside a national park, with Peak District highlighted" loading="lazy">
+              <img src="assets/national_parks_bridge.svg" alt="Map of Great Britain showing 10km grid squares where at least 10% of the square lies inside a national park, with Peak District highlighted" loading="lazy">
             </div>
-            <figcaption class="map-card__caption">Lookup example: 10km grid squares with at least 50% inside a national park (Peak District in amber). <a class="govuk-link" href="https://web.geolibre.app/?url={{PAGES_URL}}osgb_grids_plus_10km.geolibre.json">Explore interactively in GeoLibre</a>.</figcaption>
+            <figcaption class="map-card__caption">Lookup example: 10km grid squares with at least 10% of their area inside a national park (Peak District in amber). <a class="govuk-link" href="https://web.geolibre.app/?url={{PAGES_URL}}osgb_grids_plus_10km.geolibre.json">Explore interactively in GeoLibre</a>.</figcaption>
           </figure>
         </div>
       </section>
@@ -116,17 +116,17 @@
       <section aria-labelledby="grids-heading">
         <h2 class="govuk-heading-l" id="grids-heading">Grid layers (<code>{{CRS}}</code>)</h2>
         <p class="govuk-body">
-          All seven grid layers use the same columns: <code>bng_ref</code> (grid reference), <code>tile_100km</code>, <code>tile_10km</code>, <code>england</code>, <code>wales</code>, <code>scotland</code> and <code>geometry</code>. Tiny overlaps under <code>1.0&nbsp;m²</code> are left out so coastal squares stay clean. Counts and file sizes come straight from <code>manifest.json</code>.
+          All seven grid layers use the same columns: <code>bng_ref</code> (grid reference), <code>tile_100km</code>, <code>tile_10km</code>, <code>england</code>, <code>wales</code>, <code>scotland</code> and <code>geometry</code>. Tiny overlaps under <code>1.0&nbsp;m²</code> are left out so coastal squares stay clean.
         </p>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
                 <th scope="col">File</th>
-                <th scope="col">Tile size</th>
+                <th scope="col">Square size</th>
                 <th scope="col">Naming rule</th>
                 <th scope="col">Example</th>
-                <th scope="col" class="num">Tiles</th>
+                <th scope="col" class="num">Squares</th>
                 <th scope="col" class="num">File size</th>
                 <th scope="col">Downloads</th>
               </tr>
@@ -141,7 +141,7 @@
       <section aria-labelledby="bridge-heading">
         <h2 class="govuk-heading-l" id="bridge-heading">Lookup tables and GeoPackage</h2>
         <p class="govuk-body">
-          Sea squares still record their country (<code>england</code>, <code>wales</code> or <code>scotland</code>) on the grid layers, but they do not appear in the lookup tables because all seven boundary sets only cover land. Watsonian vice-counties (<code>vice_county</code>) come in a separate GeoParquet file – and are left out of the GeoPackage – because their {{VICE_COUNTY_LICENCE}} licence requires derivative works to use the same licence. Keeping them separate lets you use the rest of the dataset freely.
+          Sea squares still record their country (<code>england</code>, <code>wales</code> or <code>scotland</code>) on the grid layers, but they do not appear in the lookup tables because all seven boundary sets only cover land. Watsonian vice-counties (<code>vice_county</code>) come in a separate GeoParquet file – and are left out of the GeoPackage – because their restrictive copyleft licence ({{VICE_COUNTY_LICENCE}}) requires derivative works to carry the same terms. Keeping them separate lets you use the rest of the dataset freely.
         </p>
         <div class="table-wrap">
           <table class="data-table">
@@ -165,7 +165,7 @@
       <section aria-labelledby="domains-heading">
         <h2 class="govuk-heading-l" id="domains-heading">Boundary sets</h2>
         <p class="govuk-body">
-          Counts of areas, lookup table rows and licences come straight from <code>manifest.json</code> and <code>enrichment_snapshots.json</code>.
+          Each row in the lookup tables links a grid square to one of these seven boundary sets, along with the percentage of the square covered.
         </p>
         <div class="table-wrap">
           <table class="data-table">
@@ -189,12 +189,12 @@
       <section aria-labelledby="quickstart-heading">
         <h2 class="govuk-heading-l" id="quickstart-heading">Quick start (web maps, desktop GIS and SQL)</h2>
         <p class="govuk-body">
-          To view the data straight away with no install, open it in <strong>GeoLibre</strong> – a free, browser-based GIS viewer that loads map layers directly from the web.
+          To view the data straight away without installing anything, open it in <strong>GeoLibre</strong> – a free, browser-based GIS viewer that loads map layers directly from the web.
         </p>
         <ul class="govuk-list govuk-list--bullet">
-          <li>Open the <a class="govuk-link" href="https://web.geolibre.app/?url={{PAGES_URL}}osgb_grids_plus_10km.geolibre.json">10km grid and national parks in GeoLibre</a>, or just the <a class="govuk-link" href="https://web.geolibre.app/?data={{HF_RESOLVE_BASE}}/bng_grid_10km.parquet">10km grid squares</a>.</li>
-          <li>For offline desktop GIS, download the GeoPackage above or grab individual files from <a class="govuk-link" href="{{RELEASE_PAGE_URL}}">GitHub Releases</a> for QGIS, ArcGIS, MapInfo (GeoPackage) or <a class="govuk-link" href="https://rustgis.app">RustGIS</a> (desktop and mobile apps). The web version of RustGIS cannot currently load these files directly from Hugging Face.</li>
-          <li>To lock a link to a specific release instead of the latest files, replace <code>/resolve/main/</code> with a release date tag such as <code>2026.12.1</code>.</li>
+          <li>Open the <a class="govuk-link" href="https://web.geolibre.app/?url={{PAGES_URL}}osgb_grids_plus_10km.geolibre.json">10km grid and national parks in GeoLibre</a>, or view the <a class="govuk-link" href="https://web.geolibre.app/?data={{HF_RESOLVE_BASE}}/bng_grid_10km.parquet">10km grid squares</a> on their own.</li>
+          <li>For offline desktop GIS, download the GeoPackage above or individual files from <a class="govuk-link" href="{{RELEASE_PAGE_URL}}">GitHub Releases</a> for QGIS, ArcGIS, MapInfo (GeoPackage) or <a class="govuk-link" href="https://rustgis.app">RustGIS</a> (desktop and mobile apps). The web version of RustGIS cannot load these files directly from Hugging Face.</li>
+          <li>In any Hugging Face link, replace <code>/resolve/main/</code> with a release date tag such as <code>2026.12.1</code> to lock the link to a specific release instead of the latest files.</li>
         </ul>
         <p class="govuk-body">
           To query the GeoParquet files with SQL without downloading them, paste this into DuckDB (2.0.0 or later), or <a class="govuk-link" href="https://shell.duckdb.org/#queries=v0,SELECT-g.bng_ref%2C-b.entity_name%2C-round(b.coverage_pct%2C-1)-AS-coverage_pct-FROM-read_parquet('https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcharlesroper%2Fosgb%20grids%20plus%2Fresolve%2Fmain%2Fbng_grid_10km.parquet')-AS-g-JOIN-read_parquet('https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcharlesroper%2Fosgb%20grids%20plus%2Fresolve%2Fmain%2Fbng_admin_bridge.parquet')-AS-b-ON-g.bng_ref-%3D-b.bng_ref-WHERE-b.resolution-%3D-'10km'-AND-b.domain-%3D-'national_park'-AND-b.entity_name-%3D-'Peak-District'-AND-b.coverage_pct-%3E%3D-50-ORDER-BY-g.bng_ref~">run this query in DuckDB Shell</a> in your browser:
@@ -226,7 +226,7 @@ ORDER BY g.bng_ref;</code></pre>
         <h2 class="govuk-heading-l" id="licensing-heading">Licensing and metadata</h2>
         <div class="govuk-inset-text">
           <p class="govuk-body">
-            <strong>Licences at a glance:</strong> code is MIT, the generated grids and tables are {{DEFAULT_LICENCE}}, and the original boundary shapes keep their source licences (OGL-UK-3.0 for UK government and Office for National Statistics (ONS) data; {{VICE_COUNTY_LICENCE}} for Watsonian vice-counties in <code>bng_admin_bridge_vice_county.parquet</code>). See <a class="govuk-link" href="{{REPO_URL}}/blob/main/NOTICE">NOTICE</a> and <a class="govuk-link" href="{{REPO_URL}}/tree/main/LICENSES">LICENSES/</a> for full attribution.
+            <strong>Licences at a glance:</strong> code is MIT; the generated grids and tables are {{DEFAULT_LICENCE}}; the original boundary shapes keep their source licences (OGL-UK-3.0 for UK government and Office for National Statistics data; {{VICE_COUNTY_LICENCE}} for Watsonian vice-counties in <code>bng_admin_bridge_vice_county.parquet</code>). See <a class="govuk-link" href="{{REPO_URL}}/blob/main/NOTICE">NOTICE</a> and <a class="govuk-link" href="{{REPO_URL}}/tree/main/LICENSES">LICENSES/</a> for full attribution.
           </p>
         </div>
         <ul class="govuk-list govuk-list--bullet">
@@ -235,7 +235,7 @@ ORDER BY g.bng_ref;</code></pre>
           <li><a class="govuk-link" href="{{GITHUB_DOWNLOAD_BASE}}manifest.json">manifest.json</a> – build details, row counts and file checksums (SHA-256).</li>
           <li><a class="govuk-link" href="{{GITHUB_DOWNLOAD_BASE}}enrichment_snapshots.json">enrichment_snapshots.json</a> – links to original boundary sources, licences and checksums.</li>
           <li><a class="govuk-link" href="{{GITHUB_DOWNLOAD_BASE}}SHA256SUMS">SHA256SUMS</a> – checksum list for checking downloaded files.</li>
-          <li><a class="govuk-link" href="{{REPO_URL}}/blob/main/docs/DATA_MODEL.md">DATA_MODEL.md</a>, <a class="govuk-link" href="{{REPO_URL}}/blob/main/GLOSSARY.md">GLOSSARY.md</a> and <a class="govuk-link" href="{{REPO_URL}}/tree/main/docs/adr">ADRs</a> – technical documentation and design notes.</li>
+          <li><a class="govuk-link" href="{{REPO_URL}}/blob/main/docs/DATA_MODEL.md">DATA_MODEL.md</a>, <a class="govuk-link" href="{{REPO_URL}}/blob/main/GLOSSARY.md">GLOSSARY.md</a> and <a class="govuk-link" href="{{REPO_URL}}/tree/main/docs/adr">ADRs</a> – technical documentation and architecture decisions.</li>
         </ul>
       </section>
     </main>
@@ -245,7 +245,7 @@ ORDER BY g.bng_ref;</code></pre>
     <div class="govuk-width-container">
       <h2 class="govuk-heading-s">OSGB Grids Plus</h2>
       <p class="govuk-body-s footer-about">
-        Open British National Grid (<code>{{CRS}}</code>, <code>OSGB36</code>) datasets built with DuckDB and Terrio and checked monthly for upstream changes. Built {{BUILT_DATE}} (DuckDB {{DUCKDB_VERSION}}, Terrio {{TERRIO_VERSION}}). Contains public sector information licensed under the Open Government Licence v3.0.
+        Open British National Grid (<code>{{CRS}}</code>, <code>OSGB36</code>) datasets built with DuckDB and Terrio, checked monthly for boundary updates. Built {{BUILT_DATE}} (DuckDB {{DUCKDB_VERSION}}, Terrio {{TERRIO_VERSION}}). Contains public sector information licensed under the Open Government Licence v3.0.
       </p>
       <ul class="footer-links">
         <li><a class="govuk-link" href="{{REPO_URL}}">GitHub repository</a></li>
