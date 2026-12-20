@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <title>OSGB Grids Plus — British National Grid (EPSG:27700) datasets</title>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="Ready-to-use British National Grid (EPSG:27700, OSGB36) Grid Tile datasets from 100km to 1km and a pre-computed Administrative Bridge for Great Britain, shipped as GeoParquet and GeoPackage.">
+  <meta name="description" content="Ready-to-use British National Grid (EPSG:27700, OSGB36) map grids from 100km to 1km for Great Britain, with lookup tables matching each land square to counties, regions and national parks.">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#163323" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0b140f" media="(prefers-color-scheme: dark)">
@@ -13,7 +13,7 @@
   <meta property="og:site_name" content="OSGB Grids Plus">
   <meta property="og:locale" content="en_GB">
   <meta property="og:title" content="OSGB Grids Plus — British National Grid (EPSG:27700)">
-  <meta property="og:description" content="GeoParquet and GeoPackage Grid Tile layers (100km to 1km) and Administrative Bridge across seven Great Britain boundary Domains.">
+  <meta property="og:description" content="GeoParquet and GeoPackage British National Grid layers (100km to 1km) with boundary lookup tables for Great Britain.">
   <meta property="og:url" content="{{PAGES_URL}}">
   <script>
     try {
@@ -59,12 +59,12 @@
     <main class="govuk-main-wrapper" id="main-content">
       <h1 class="govuk-heading-xl">British National Grid datasets for Great Britain</h1>
       <p class="govuk-body-l intro">
-        Ready-to-use <strong>British National Grid</strong> (<code>{{CRS}}</code>, <code>OSGB36</code>) <strong>Grid Tile</strong> layers from 100km down to 1km across the <strong>Great Britain 12NM Extent</strong>, paired with a pre-computed <strong>Administrative Bridge</strong> linking every onshore tile to seven boundary <strong>Domains</strong>.
+        Ready-to-use <strong>British National Grid</strong> (<code>{{CRS}}</code>, <code>OSGB36</code>) grid squares from 100km down to 1km covering Great Britain and its coastal waters out to 12 nautical miles. Includes lookup tables matching each land square to seven sets of boundaries, such as counties, national parks and constituencies.
       </p>
 
       <dl class="meta-strip" aria-label="Latest release summary">
         <div class="meta-card">
-          <dt class="meta-card__term">Latest CalVer release</dt>
+          <dt class="meta-card__term">Latest release</dt>
           <dd class="meta-card__value"><a class="govuk-link" href="{{RELEASE_PAGE_URL}}">{{RELEASE_TAG_LABEL}}</a></dd>
         </div>
         <div class="meta-card">
@@ -72,23 +72,23 @@
           <dd class="meta-card__value">{{RELEASE_DATE}}</dd>
         </div>
         <div class="meta-card">
-          <dt class="meta-card__term">Total Grid Tiles</dt>
+          <dt class="meta-card__term">Total grid squares</dt>
           <dd class="meta-card__value">{{TOTAL_GRID_TILES}}</dd>
         </div>
         <div class="meta-card">
-          <dt class="meta-card__term">Domains / Entities</dt>
+          <dt class="meta-card__term">Boundary sets / areas</dt>
           <dd class="meta-card__value">{{DOMAIN_COUNT}} / {{TOTAL_ENTITIES}}</dd>
         </div>
       </dl>
 
       <div class="action-row">
-        <a class="govuk-button" href="{{RELEASE_PAGE_URL}}">Download from GitHub Releases</a>
-        <a class="govuk-button govuk-button--secondary" href="{{HF_REPO_URL}}">Hugging Face CORS mirror</a>
+        <a class="govuk-button" href="{{RELEASE_PAGE_URL}}">Download files (GitHub)</a>
+        <a class="govuk-button govuk-button--secondary" href="{{HF_REPO_URL}}">Web-ready files (Hugging Face)</a>
         <a class="govuk-button govuk-button--secondary" href="llms.txt">Read llms.txt</a>
       </div>
 
       <p class="govuk-body">
-        GitHub Releases is the canonical release source (including the desktop GeoPackage and raw <strong>Boundary Snapshots</strong>). Hugging Face mirrors the Parquet files only with browser CORS headers for DuckDB-WASM and web GIS previews; the {{VICE_COUNTY_LICENCE}} vice-county bridge lives in its own mirror repository (<a class="govuk-link" href="{{HF_VC_REPO_URL}}"><code>{{HF_VC_REPO_ID}}</code></a>).
+        Download everything – including the QGIS-ready GeoPackage and source boundary files – from GitHub Releases. Hugging Face hosts copies of the GeoParquet files so web maps and browser tools can read them directly. Because Watsonian vice-counties have a share-alike licence ({{VICE_COUNTY_LICENCE}}), their lookup file sits in a separate Hugging Face repository (<a class="govuk-link" href="{{HF_VC_REPO_URL}}"><code>{{HF_VC_REPO_ID}}</code></a>).
       </p>
 
       <section aria-labelledby="maps-heading">
@@ -96,23 +96,23 @@
         <div class="map-grid">
           <figure class="map-card">
             <div class="map-card__frame">
-              <img src="assets/gb_overview.svg" alt="Great Britain 12NM National Overview showing active 100km Grid Tiles and onshore countries" loading="lazy">
+              <img src="assets/gb_overview.svg" alt="Map of Great Britain and its 12-nautical-mile coastal waters showing 100km grid squares and countries" loading="lazy">
             </div>
-            <figcaption class="map-card__caption">Great Britain 12NM Extent showing active 100km Grid Tiles and onshore countries (<code>{{CRS}}</code>).</figcaption>
+            <figcaption class="map-card__caption">Great Britain and its 12-nautical-mile coastal waters, showing 100km grid squares and countries (<code>{{CRS}}</code>).</figcaption>
           </figure>
           <figure class="map-card">
             <div class="map-card__frame">
-              <img src="assets/coastal_hectad_inset.svg" alt="Coastal Hectad inset for SS48 showing 2km DINTY Tetrads and 1km onshore and offshore Grid Tiles" loading="lazy">
+              <img src="assets/coastal_hectad_inset.svg" alt="Zoomed-in map of coastal 10km square SS48 showing DINTY tetrads (2km squares) and 1km land and sea squares" loading="lazy">
             </div>
-            <figcaption class="map-card__caption">Coastal Hectad inset (<code>SS48</code>) showing 2km DINTY Tetrads and 1km onshore and offshore Grid Tiles.</figcaption>
+            <figcaption class="map-card__caption">Zoomed-in view of coastal 10km square <code>SS48</code>, showing DINTY tetrads (2km squares) and 1km land and sea squares.</figcaption>
           </figure>
         </div>
       </section>
 
       <section aria-labelledby="grids-heading">
-        <h2 class="govuk-heading-l" id="grids-heading">Grid Tile layers (<code>{{CRS}}</code>)</h2>
+        <h2 class="govuk-heading-l" id="grids-heading">Grid layers (<code>{{CRS}}</code>)</h2>
         <p class="govuk-body">
-          All seven layers share one schema (<code>bng_ref</code>, <code>tile_100km</code>, <code>tile_10km</code>, <code>england</code>, <code>wales</code>, <code>scotland</code>, <code>geometry</code>), exclude <strong>Slivers</strong> smaller than <code>1.0&nbsp;m²</code>, and are Hilbert-sorted GeoParquet files. Counts and sizes are rendered from <code>manifest.json</code>.
+          All seven grid layers use the same columns: <code>bng_ref</code> (grid reference), <code>tile_100km</code>, <code>tile_10km</code>, <code>england</code>, <code>wales</code>, <code>scotland</code> and <code>geometry</code>. Tiny overlaps under <code>1.0&nbsp;m²</code> are left out so coastal squares stay clean. Counts and file sizes come straight from <code>manifest.json</code>.
         </p>
         <div class="table-wrap">
           <table class="data-table">
@@ -135,9 +135,9 @@
       </section>
 
       <section aria-labelledby="bridge-heading">
-        <h2 class="govuk-heading-l" id="bridge-heading">Administrative Bridge and supporting assets</h2>
+        <h2 class="govuk-heading-l" id="bridge-heading">Lookup tables and GeoPackage</h2>
         <p class="govuk-body">
-          <strong>Offshore Tiles</strong> carry country flags on the grid layers with zero rows in either bridge file because all seven <strong>Domains</strong> describe onshore boundaries. The copyleft <code>vice_county</code> <strong>Domain</strong> ships separately as Parquet-only so default outputs remain permissive.
+          Sea squares still record their country (<code>england</code>, <code>wales</code> or <code>scotland</code>) on the grid layers, but they do not appear in the lookup tables because all seven boundary sets only cover land. Watsonian vice-counties (<code>vice_county</code>) come in a separate GeoParquet file – and are left out of the GeoPackage – because their share-alike licence ({{VICE_COUNTY_LICENCE}}) requires derivative works to use the same licence. Keeping them separate lets you use the rest of the dataset freely.
         </p>
         <div class="table-wrap">
           <table class="data-table">
@@ -159,19 +159,19 @@
       </section>
 
       <section aria-labelledby="domains-heading">
-        <h2 class="govuk-heading-l" id="domains-heading">Boundary Domains</h2>
+        <h2 class="govuk-heading-l" id="domains-heading">Boundary sets</h2>
         <p class="govuk-body">
-          Entity counts, bridge row totals, and licences are rendered directly from <code>manifest.json</code> and <code>enrichment_snapshots.json</code>.
+          Counts of areas, lookup table rows and licences come straight from <code>manifest.json</code> and <code>enrichment_snapshots.json</code>.
         </p>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
-                <th scope="col">Domain</th>
+                <th scope="col">Boundary set</th>
                 <th scope="col">Description</th>
-                <th scope="col" class="num">Entities</th>
-                <th scope="col" class="num">Bridge rows</th>
-                <th scope="col">Bridge file</th>
+                <th scope="col" class="num">Areas</th>
+                <th scope="col" class="num">Lookup rows</th>
+                <th scope="col">Lookup file</th>
                 <th scope="col">Licence</th>
               </tr>
             </thead>
@@ -183,9 +183,9 @@
       </section>
 
       <section aria-labelledby="quickstart-heading">
-        <h2 class="govuk-heading-l" id="quickstart-heading">Quick start (DuckDB SQL &amp; browser GIS)</h2>
+        <h2 class="govuk-heading-l" id="quickstart-heading">Quick start (DuckDB SQL and web maps)</h2>
         <p class="govuk-body">
-          Stream directly from the CORS-enabled Hugging Face mirror in DuckDB (2.0.0+) or DuckDB-WASM:
+          For desktop GIS, download the GeoPackage above and open it in QGIS. To query the GeoParquet files straight from the web without downloading them, paste this into DuckDB (2.0.0 or later):
         </p>
         <pre class="code-block" tabindex="0"><code>INSTALL httpfs; LOAD httpfs;
 INSTALL spatial; LOAD spatial;
@@ -208,25 +208,28 @@ WHERE
     AND b.entity_name = 'Peak District'
     AND b.coverage_pct &gt;= 50
 ORDER BY g.bng_ref;</code></pre>
-        <p class="govuk-body">
-          <a class="govuk-link" href="https://shell.duckdb.org/#queries=v0,SELECT-g.bng_ref%2C-b.entity_name%2C-round(b.coverage_pct%2C-1)-AS-coverage_pct-FROM-read_parquet('https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcharlesroper%2Fosgb%20grids%20plus%2Fresolve%2Fmain%2Fbng_grid_10km.parquet')-AS-g-JOIN-read_parquet('https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcharlesroper%2Fosgb%20grids%20plus%2Fresolve%2Fmain%2Fbng_admin_bridge.parquet')-AS-b-ON-g.bng_ref-%3D-b.bng_ref-WHERE-b.resolution-%3D-'10km'-AND-b.domain-%3D-'national_park'-AND-b.entity_name-%3D-'Peak-District'-AND-b.coverage_pct-%3E%3D-50-ORDER-BY-g.bng_ref~">Run this query in DuckDB Shell</a>, open the <a class="govuk-link" href="https://web.geolibre.app/?url={{PAGES_URL}}osgb_grids_plus_10km.geolibre.json">10km explorer in GeoLibre</a> (or just the raw <a class="govuk-link" href="https://web.geolibre.app/?data={{HF_RESOLVE_BASE}}/bng_grid_10km.parquet">10km grid</a> via Hugging Face CORS), or download canonical assets from <a class="govuk-link" href="{{RELEASE_PAGE_URL}}">GitHub Releases</a> for QGIS, <a class="govuk-link" href="https://rustgis.app">RustGIS</a> (desktop/mobile; <code>web.rustgis.app</code> rejects Hugging Face cross-origin redirects), and other desktop GIS tools. Swap <code>/resolve/main/</code> for a bare <strong>CalVer</strong> tag to pin a mirror snapshot.
-        </p>
+        <ul class="govuk-list govuk-list--bullet">
+          <li><a class="govuk-link" href="https://shell.duckdb.org/#queries=v0,SELECT-g.bng_ref%2C-b.entity_name%2C-round(b.coverage_pct%2C-1)-AS-coverage_pct-FROM-read_parquet('https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcharlesroper%2Fosgb%20grids%20plus%2Fresolve%2Fmain%2Fbng_grid_10km.parquet')-AS-g-JOIN-read_parquet('https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcharlesroper%2Fosgb%20grids%20plus%2Fresolve%2Fmain%2Fbng_admin_bridge.parquet')-AS-b-ON-g.bng_ref-%3D-b.bng_ref-WHERE-b.resolution-%3D-'10km'-AND-b.domain-%3D-'national_park'-AND-b.entity_name-%3D-'Peak-District'-AND-b.coverage_pct-%3E%3D-50-ORDER-BY-g.bng_ref~">Run this query in DuckDB Shell</a> in your browser.</li>
+          <li>Open the <a class="govuk-link" href="https://web.geolibre.app/?url={{PAGES_URL}}osgb_grids_plus_10km.geolibre.json">10km grid and national parks in GeoLibre</a>, or just the <a class="govuk-link" href="https://web.geolibre.app/?data={{HF_RESOLVE_BASE}}/bng_grid_10km.parquet">10km grid squares</a>.</li>
+          <li>Download files from <a class="govuk-link" href="{{RELEASE_PAGE_URL}}">GitHub Releases</a> for offline use in QGIS or <a class="govuk-link" href="https://rustgis.app">RustGIS</a> (desktop and mobile apps). The web version of RustGIS cannot currently load these files directly from Hugging Face.</li>
+          <li>To lock a link to a specific release instead of the latest files, replace <code>/resolve/main/</code> with a release date tag such as <code>2026.12.1</code>.</li>
+        </ul>
       </section>
 
       <section aria-labelledby="licensing-heading">
         <h2 class="govuk-heading-l" id="licensing-heading">Licensing and metadata</h2>
         <div class="govuk-inset-text">
           <p class="govuk-body">
-            <strong>Three-layer model:</strong> pipeline code is MIT; compiled and derived datasets are {{DEFAULT_LICENCE}}; upstream boundary data retains its upstream licence (OGL-UK-3.0 for Crown, ONS, and devolved administration sources; {{VICE_COUNTY_LICENCE}} for Watsonian vice-counties in <code>bng_admin_bridge_vice_county.parquet</code>). See <a class="govuk-link" href="{{REPO_URL}}/blob/main/NOTICE">NOTICE</a> and <a class="govuk-link" href="{{REPO_URL}}/tree/main/LICENSES">LICENSES/</a> for full attribution.
+            <strong>Licences at a glance:</strong> code is MIT, the generated grids and tables are {{DEFAULT_LICENCE}}, and the original boundary shapes keep their source licences (OGL-UK-3.0 for UK government and Office for National Statistics (ONS) data; {{VICE_COUNTY_LICENCE}} for Watsonian vice-counties in <code>bng_admin_bridge_vice_county.parquet</code>). See <a class="govuk-link" href="{{REPO_URL}}/blob/main/NOTICE">NOTICE</a> and <a class="govuk-link" href="{{REPO_URL}}/tree/main/LICENSES">LICENSES/</a> for full attribution.
           </p>
         </div>
         <ul class="govuk-list govuk-list--bullet">
-          <li><a class="govuk-link" href="llms.txt">llms.txt</a> — concise machine-readable discovery index</li>
-          <li><a class="govuk-link" href="{{GITHUB_DOWNLOAD_BASE}}datapackage.json">datapackage.json</a> — Frictionless Data Package descriptor</li>
-          <li><a class="govuk-link" href="{{GITHUB_DOWNLOAD_BASE}}manifest.json">manifest.json</a> — build manifest and output SHA-256 digests</li>
-          <li><a class="govuk-link" href="{{GITHUB_DOWNLOAD_BASE}}enrichment_snapshots.json">enrichment_snapshots.json</a> — upstream source URLs, licences, and snapshot hashes</li>
-          <li><a class="govuk-link" href="{{GITHUB_DOWNLOAD_BASE}}SHA256SUMS">SHA256SUMS</a> — coreutils checksum list for all release assets</li>
-          <li><a class="govuk-link" href="{{REPO_URL}}/blob/main/docs/DATA_MODEL.md">DATA_MODEL.md</a>, <a class="govuk-link" href="{{REPO_URL}}/blob/main/GLOSSARY.md">GLOSSARY.md</a>, and <a class="govuk-link" href="{{REPO_URL}}/tree/main/docs/adr">ADRs</a></li>
+          <li><a class="govuk-link" href="llms.txt">llms.txt</a> – short plain-text summary for AI tools and scripts.</li>
+          <li><a class="govuk-link" href="{{GITHUB_DOWNLOAD_BASE}}datapackage.json">datapackage.json</a> – machine-readable file descriptions and column definitions.</li>
+          <li><a class="govuk-link" href="{{GITHUB_DOWNLOAD_BASE}}manifest.json">manifest.json</a> – build details, row counts and file checksums (SHA-256).</li>
+          <li><a class="govuk-link" href="{{GITHUB_DOWNLOAD_BASE}}enrichment_snapshots.json">enrichment_snapshots.json</a> – links to original boundary sources, licences and checksums.</li>
+          <li><a class="govuk-link" href="{{GITHUB_DOWNLOAD_BASE}}SHA256SUMS">SHA256SUMS</a> – checksum list for checking downloaded files.</li>
+          <li><a class="govuk-link" href="{{REPO_URL}}/blob/main/docs/DATA_MODEL.md">DATA_MODEL.md</a>, <a class="govuk-link" href="{{REPO_URL}}/blob/main/GLOSSARY.md">GLOSSARY.md</a> and <a class="govuk-link" href="{{REPO_URL}}/tree/main/docs/adr">ADRs</a> – technical documentation and design notes.</li>
         </ul>
       </section>
     </main>
