@@ -6,6 +6,9 @@ from __future__ import annotations
 import argparse
 import contextlib
 import html
+import shutil
+import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -385,19 +388,163 @@ def generate_coastal_hectad_inset(
     return _write_svg(output_path, parts)
 
 
+def generate_national_parks_bridge(
+    con: duckdb.DuckDBPyConnection,
+    dist_dir: Path,
+    country_parquet: Path,
+    output_path: Path,
+) -> Path:
+    """Render a National Parks 10km bridge example SVG (<100 KB), matching the GeoLibre project."""
+    p10 = dist_dir / "bng_grid_10km.parquet"
+    p_bridge = dist_dir / "bng_admin_bridge.parquet"
+    p100 = dist_dir / "bng_grid_100km.parquet"
+    _require_inputs(p10, p_bridge, p100, country_parquet)
+
+    country_paths = [
+        row[0]
+        for row in con.execute(f"""
+            SELECT ST_AsSVG(
+                ST_Scale(
+                    ST_ReducePrecision(ST_SimplifyPreserveTopology(geom, 1500), 500),
+                    0.001,
+                    0.001
+                ),
+                true,
+                0
+            ) AS d
+            FROM (
+                SELECT (unnest(ST_Dump(geometry))).geom AS geom
+                FROM read_parquet('{country_parquet}')
+            )
+            WHERE ST_Area(geom) >= 4000000
+        """).fetchall()
+        if row[0]
+    ]
+
+    tiles_100km = con.execute(f"""
+        SELECT
+            CAST(ROUND(ST_XMin(geometry) / 1000.0) AS INTEGER) AS x_km,
+            CAST(ROUND(-ST_YMax(geometry) / 1000.0) AS INTEGER) AS y_svg
+        FROM read_parquet('{p100}')
+        ORDER BY bng_ref
+    """).fetchall()
+
+    matched = con.execute(f"""
+        SELECT
+            b.entity_name,
+            CAST(ROUND(ST_XMin(g.geometry) / 1000.0) AS INTEGER) AS x_km,
+            CAST(ROUND(-ST_YMax(g.geometry) / 1000.0) AS INTEGER) AS y_svg
+        FROM read_parquet('{p10}') AS g
+        JOIN read_parquet('{p_bridge}') AS b
+            ON g.bng_ref = b.bng_ref
+        WHERE
+            b.resolution = '10km'
+            AND b.domain = 'national_park'
+            AND b.coverage_pct >= 50
+        ORDER BY b.entity_name, g.bng_ref
+    """).fetchall()
+
+    np_squares = [(x_km, y_svg) for _, x_km, y_svg in matched]
+    peak_squares = [(x_km, y_svg) for name, x_km, y_svg in matched if name == "Peak District"]
+    n_np = len(np_squares)
+    n_peak = len(peak_squares)
+
+    grid_100km_d = " ".join(f"M {x_km} {y_svg} h 100 v 100 h -100 z" for x_km, y_svg in tiles_100km)
+    np_d = " ".join(f"M {x_km} {y_svg} h 10 v 10 h -10 z" for x_km, y_svg in np_squares)
+    peak_d = " ".join(f"M {x_km} {y_svg} h 10 v 10 h -10 z" for x_km, y_svg in peak_squares)
+
+    parts: list[str] = [
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-40 -1385 780 1445" width="780" height="1445" role="img" aria-labelledby="title desc">',
+        '  <title id="title">OSGB Grids Plus — National Parks lookup example (10km, ≥50% coverage)</title>',
+        '  <desc id="desc">Great Britain 10km grid squares matched to national parks via the lookup table (at least 50% coverage), with Peak District highlighted.</desc>',
+        "  <style>",
+        "    svg { background: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }",
+        "    .title { font-size: 26px; font-weight: 700; fill: #0f172a; }",
+        "    .subtitle { font-size: 14px; fill: #475569; }",
+        "    .bng-frame { fill: #f1f5f9; stroke: #94a3b8; stroke-width: 1.2; stroke-dasharray: 6 4; }",
+        "    .land { fill: #e2e8f0; stroke: #94a3b8; stroke-width: 0.7; }",
+        "    .grid-100km { fill: none; stroke: #64748b; stroke-width: 0.6; stroke-opacity: 0.45; }",
+        "    .np-tile { fill: #15803d; fill-opacity: 0.62; stroke: #14532d; stroke-width: 0.8; }",
+        "    .peak-tile { fill: #f59e0b; fill-opacity: 0.82; stroke: #92400e; stroke-width: 1.0; }",
+        "    .legend-text { font-size: 13px; fill: #334155; dominant-baseline: central; }",
+        "    .attr { font-size: 11px; fill: #64748b; }",
+        "  </style>",
+        '  <text x="0" y="-1348" class="title">National Parks — 10km Lookup Example</text>',
+        f'  <text x="0" y="-1324" class="subtitle">British National Grid (EPSG:27700) · {n_np:,} squares ≥50% in a national park ({n_peak:,} in Peak District)</text>',
+        '  <rect x="0" y="-1300" width="700" height="1300" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" stroke-opacity="1" class="bng-frame" />',
+        '  <g id="land" fill="#e2e8f0" stroke="#94a3b8" stroke-width="0.7">',
+    ]
+    for d in country_paths:
+        parts.append(f'    <path class="land" d="{html.escape(d)}" />')
+    parts.append("  </g>")
+    parts.append(
+        f'  <path id="grid-100km" class="grid-100km" fill="none" stroke="#64748b" stroke-width="0.6" stroke-opacity="0.45" d="{grid_100km_d}" />'
+    )
+    if np_d:
+        parts.append(
+            f'  <path id="national-parks-10km" class="np-tile" fill="#15803d" fill-opacity="0.62" stroke="#14532d" stroke-width="0.8" d="{np_d}" />'
+        )
+    if peak_d:
+        parts.append(
+            f'  <path id="peak-district-10km" class="peak-tile" fill="#f59e0b" fill-opacity="0.82" stroke="#92400e" stroke-width="1.0" d="{peak_d}" />'
+        )
+
+    parts.extend(
+        [
+            '  <g id="legend">',
+            '    <rect x="0" y="14" width="16" height="16" fill="#15803d" fill-opacity="0.62" stroke="#14532d" stroke-width="0.8" />',
+            '    <text x="22" y="22" class="legend-text">National parks (10km, ≥50%)</text>',
+            '    <rect x="220" y="14" width="16" height="16" fill="#f59e0b" fill-opacity="0.82" stroke="#92400e" stroke-width="1.0" />',
+            '    <text x="242" y="22" class="legend-text">Peak District (10km, ≥50%)</text>',
+            '    <rect x="425" y="14" width="16" height="16" fill="#e2e8f0" stroke="#94a3b8" stroke-width="0.7" />',
+            '    <text x="447" y="22" class="legend-text">Great Britain</text>',
+            '    <text x="0" y="46" class="attr">Contains OS, ONS &amp; national park data © Crown copyright 2026 (OGL v3.0). Generated via DuckDB ST_AsSVG.</text>',
+            "  </g>",
+            "</svg>",
+        ]
+    )
+
+    return _write_svg(output_path, parts)
+
+
+def _optimise_svgs(paths: list[Path]) -> None:
+    """Optimise SVGs with npx svgo when available, preserving IDs, classes, and descriptions."""
+    npx = shutil.which("npx")
+    if npx is None:
+        print("Skipping svgo optimisation (npx not found)")
+        return
+    config = (
+        "export default { multipass: true, plugins: [{ name: 'preset-default', params: {"
+        " overrides: { cleanupIds: false, removeDesc: false, inlineStyles: false,"
+        " collapseGroups: false } } }] };\n"
+    )
+    with tempfile.TemporaryDirectory(prefix="osgb-svgo-") as tmp:
+        cfg_path = Path(tmp) / "svgo.config.mjs"
+        cfg_path.write_text(config, encoding="utf-8")
+        subprocess.run(
+            [npx, "--yes", "svgo", "--config", str(cfg_path), *(str(p) for p in paths)],
+            check=True,
+        )
+
+
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     t0 = time.perf_counter()
     overview_path = args.output_dir / "gb_overview.svg"
     inset_path = args.output_dir / "coastal_hectad_inset.svg"
+    bridge_path = args.output_dir / "national_parks_bridge.svg"
 
     with contextlib.closing(open_duckdb()) as con:
         generate_national_overview(con, args.dist_dir, args.country_parquet, overview_path)
         generate_coastal_hectad_inset(
             con, args.dist_dir, args.country_parquet, inset_path, hectad=args.hectad
         )
+        generate_national_parks_bridge(con, args.dist_dir, args.country_parquet, bridge_path)
 
-    for path in (overview_path, inset_path):
+    paths = [overview_path, inset_path, bridge_path]
+    _optimise_svgs(paths)
+
+    for path in paths:
         size_bytes = path.stat().st_size
         if size_bytes >= MAX_SVG_BYTES:
             raise ValueError(

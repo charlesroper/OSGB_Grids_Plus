@@ -90,6 +90,17 @@ def _write_synthetic_cartography_inputs(tmp_path: Path) -> tuple[Path, Path]:
                 CROSS JOIN generate_series(0, 9000, 1000) AS gy(dy)
             ) TO '{dist_dir / "bng_grid_1km.parquet"}' (FORMAT PARQUET)
         """)
+
+        con.execute(f"""
+            COPY (
+                SELECT
+                    'SS48' AS bng_ref,
+                    '10km' AS resolution,
+                    'national_park' AS domain,
+                    'Peak District' AS entity_name,
+                    75.0 AS coverage_pct
+            ) TO '{dist_dir / "bng_admin_bridge.parquet"}' (FORMAT PARQUET)
+        """)
     finally:
         con.close()
 
@@ -140,6 +151,10 @@ def test_build_cartography_generates_valid_svgs_on_synthetic_data(tmp_path: Path
     assert "O" not in tetrad_labels
     assert any("SS48" in (el.text or "") for el in inset_root.findall(f".//{SVG_NS}text"))
 
+    bridge_root = _parse_valid_svg(out_dir / "national_parks_bridge.svg")
+    bridge_texts = {(el.text or "").strip() for el in bridge_root.findall(f".//{SVG_NS}text")}
+    assert any("1 squares ≥50% in a national park (1 in Peak District)" in t for t in bridge_texts)
+
 
 def test_committed_cartography_assets_are_valid_and_under_100kb() -> None:
     assets_dir = Path("docs/assets")
@@ -155,3 +170,6 @@ def test_committed_cartography_assets_are_valid_and_under_100kb() -> None:
     }
     assert tetrad_labels == set(DINTY_ALPHABET)
     assert "O" not in tetrad_labels
+
+    bridge_root = _parse_valid_svg(assets_dir / "national_parks_bridge.svg")
+    assert bridge_root.find(".//*[@id='peak-district-10km']") is not None
