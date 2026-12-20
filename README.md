@@ -98,7 +98,7 @@ Included **Domains** (representative build counts; exact figures are in `manifes
 
 ### QGIS (GeoParquet and GeoPackage)
 
-Modern QGIS (Windows and most Linux installers) opens spatial `.parquet` layers and both bridge Parquet files (`bng_admin_bridge.parquet` and `bng_admin_bridge_vice_county.parquet`) via GDAL's Parquet driver. If your macOS or Linux QGIS build reports an unrecognised format (without Apache Arrow/Parquet support), download `osgb_grids.gpkg` instead (note that `osgb_grids.gpkg` excludes `vice_county`).
+Modern QGIS (Windows and most Linux installers) opens spatial `.parquet` layers and both bridge Parquet files (`bng_admin_bridge.parquet` and `bng_admin_bridge_vice_county.parquet`) via GDAL's Parquet driver. If your macOS or Linux QGIS build lacks Apache Arrow/Parquet support, download `osgb_grids.gpkg` instead. It excludes `vice_county`.
 
 #### Load GeoParquet directly (smallest download)
 
@@ -123,7 +123,7 @@ WHERE b.resolution = '10km'
   AND b.coverage_pct >= 50;
 ```
 
-For Watsonian vice-counties, join `bng_admin_bridge_vice_county` (`347k` rows, `GPL-3.0-only`) instead and filter on `b.domain = 'vice_county'` (for example `b.entity_name = 'West Cornwall'`).
+For Watsonian vice-counties, join `bng_admin_bridge_vice_county` (`346,955` rows, `GPL-3.0-only`). Filter on `b.domain = 'vice_county'` (for example `'West Cornwall'`).
 
 If you need one local slice for QGIS (for example 1km **Monads** in the Peak District), filter with DuckDB below to write a `43KB` `.parquet` or `463KB` `.gpkg`.
 
@@ -163,7 +163,7 @@ WHERE b.resolution = '10km'
 ORDER BY g.bng_ref;
 ```
 
-To discover valid **Entity** codes, names, licences and bridge files across all seven **Domains** without downloading either bridge file, query `bng_entities.parquet`:
+To find **Entity** codes, names, licences and bridge files across all seven **Domains** first, query `bng_entities.parquet`:
 
 ```sql
 SELECT domain, entity_code, entity_name, licence, target_bridge_file
@@ -172,7 +172,7 @@ WHERE entity_name ILIKE '%Cornwall%'
 ORDER BY domain, entity_code;
 ```
 
-Export a 1km slice straight to a local GeoParquet (`EPSG:27700`) or GeoPackage file. For a `vice_county` slice, replace `bng_admin_bridge.parquet` with `bng_admin_bridge_vice_county.parquet` and filter on `domain = 'vice_county'`:
+Export a 1km slice to a local GeoParquet (`EPSG:27700`) or GeoPackage file. For a `vice_county` slice, use `bng_admin_bridge_vice_county.parquet` and filter on `domain = 'vice_county'`:
 
 ```sql
 COPY (
@@ -219,7 +219,7 @@ rows = con.execute("""
 """).fetchall()
 ```
 
-For Watsonian vice-counties, replace `bng_admin_bridge.parquet` with `bng_admin_bridge_vice_county.parquet` (`GPL-3.0-only`) and filter on `b.domain = 'vice_county'` (for example `West Cornwall` or `East Cornwall`).
+For Watsonian vice-counties, use `bng_admin_bridge_vice_county.parquet` (`GPL-3.0-only`). Filter on `b.domain = 'vice_county'` (for example `'West Cornwall'` or `'East Cornwall'`).
 
 If you use GeoPandas (`geopandas >= 1.0`), `geopandas.read_parquet("bng_grid_10km.parquet")` loads any downloaded grid layer directly with `EPSG:27700` preserved.
 
