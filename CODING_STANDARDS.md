@@ -6,7 +6,7 @@ Judgement-call standards for `/code-review`. Mechanical rules are enforced deter
 - **No string-mutating SQL templates:** Pass macro or column names cleanly and interpolate `{macro}(x, y)` rather than mutating SQL strings with `.replace('x', ...)`.
 - **Self-contained SQL macros:** Every BNG coordinate macro (`bng_100km`..`bng_1km`) must map *any* `(x, y)` coordinate inside a tile to that tile's reference via integer floor division — never rely implicitly on caller step alignment.
 - **No dead columns in CTEs:** Drop diagnostic columns (e.g. `zone`) from intermediate SQL tables if no downstream query reads them.
-- **Keep asset splits consistent across docs and CI:** When splitting or adding a built output, check every consumer summary (`README.md` overview/build steps, `llms.txt`, `docs/DATA_MODEL.md`), verify prerequisites on remote SQL snippets (`httpfs`/`spatial`), and confirm `ci_sync.py` release and diff tables include the new asset.
+- **Keep asset splits consistent across docs and CI:** When splitting or adding a built output, check every consumer summary (`README.md` overview, usage examples and build steps, `llms.txt`, `docs/DATA_MODEL.md`), verify prerequisites on remote SQL snippets (`httpfs`/`spatial`), and confirm `ci_sync.py` release and diff tables include the new asset.
 
 ## Python CLI Scripts
 - **Single locked environment:** Keep all dependencies in `pyproject.toml` + `uv.lock` (no `# /// script` PEP 723 sandboxes); keep repo-root CLI scripts runnable via `uv run <script>.py` from repo root.

@@ -149,3 +149,15 @@ After regenerating `docs/assets/*.svg` via `uv run build_cartography.py`, raster
 sharp-img docs/assets/gb_overview.svg /tmp/gb_overview.png --lossless
 sharp-img docs/assets/coastal_hectad_inset.svg /tmp/coastal_hectad_inset.png --lossless
 ```
+
+## Live Infrastructure State Check
+
+Run these read-only commands before you advise from open issues about secrets, Pages or Hugging Face mirrors:
+
+```bash
+gh secret list
+gh api repos/charlesroper/OSGB_Grids_Plus/pages --jq '{status, html_url, build_type}'
+curl -sSIL -H "Origin: https://web.geolibre.app" https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet | rg -i '^(http/|access-control-|accept-ranges:)'
+curl -sS -o /dev/null -w "croissant_primary=%{http_code}\n" https://huggingface.co/api/datasets/charlesroper/osgb-grids-plus/croissant
+curl -sS -o /dev/null -w "croissant_vc=%{http_code}\n" https://huggingface.co/api/datasets/charlesroper/osgb-grids-plus-vice-county/croissant
+```
