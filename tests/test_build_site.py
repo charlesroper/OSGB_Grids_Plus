@@ -145,6 +145,7 @@ def test_render_site_html_injects_stats_and_keeps_domain_union():
         "https://web.rustgis.app/?data=https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet"
         in html
     )
+    assert "https://shell.duckdb.org/#queries=v0," in html
     assert "INSTALL httpfs; LOAD httpfs;" in html
     assert "INSTALL spatial; LOAD spatial;" in html
     assert "SET geometry_always_xy = true;" in html

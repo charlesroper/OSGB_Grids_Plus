@@ -156,6 +156,8 @@ WHERE
 ORDER BY g.bng_ref;
 ```
 
+[Run in DuckDB Shell (Hugging Face CORS)](https://shell.duckdb.org/#queries=v0,SELECT-g.bng_ref%2C-b.entity_name%2C-round(b.coverage_pct%2C-1)-AS-coverage_pct-FROM-read_parquet('https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcharlesroper%2Fosgb%20grids%20plus%2Fresolve%2Fmain%2Fbng_grid_10km.parquet')-AS-g-JOIN-read_parquet('https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcharlesroper%2Fosgb%20grids%20plus%2Fresolve%2Fmain%2Fbng_admin_bridge.parquet')-AS-b-ON-g.bng_ref-%3D-b.bng_ref-WHERE-b.resolution-%3D-'10km'-AND-b.domain-%3D-'national_park'-AND-b.entity_name-%3D-'Peak-District'-AND-b.coverage_pct-%3E%3D-50-ORDER-BY-g.bng_ref~).
+
 With `httpfs` and `spatial` loaded as above, query Watsonian vice-counties from the separate `GPL-3.0-only` bridge file:
 
 ```sql
@@ -181,6 +183,8 @@ WHERE
 ORDER BY g.bng_ref;
 ```
 
+[Run in DuckDB Shell (Hugging Face CORS)](https://shell.duckdb.org/#queries=v0,SELECT-g.bng_ref%2C-b.entity_code%2C-b.entity_name%2C-round(b.coverage_pct%2C-1)-AS-coverage_pct-FROM-read_parquet('https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcharlesroper%2Fosgb%20grids%20plus%2Fresolve%2Fmain%2Fbng_grid_10km.parquet')-AS-g-JOIN-read_parquet('https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcharlesroper%2Fosgb%20grids%20plus%20vice%20county%2Fresolve%2Fmain%2Fbng_admin_bridge_vice_county.parquet')-AS-b-ON-g.bng_ref-%3D-b.bng_ref-WHERE-b.resolution-%3D-'10km'-AND-b.domain-%3D-'vice_county'-AND-b.entity_name-%3D-'West-Cornwall'-ORDER-BY-g.bng_ref~).
+
 To find **Entity** codes, names, licences and bridge files across all seven **Domains** first, query `bng_entities.parquet`:
 
 ```sql
@@ -192,6 +196,8 @@ FROM
 WHERE entity_name ILIKE '%Cornwall%'
 ORDER BY domain, entity_code;
 ```
+
+[Run in DuckDB Shell (Hugging Face CORS)](https://shell.duckdb.org/#queries=v0,SELECT-domain%2C-entity_code%2C-entity_name%2C-licence%2C-target_bridge_file-FROM-read_parquet('https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcharlesroper%2Fosgb%20grids%20plus%2Fresolve%2Fmain%2Fbng_entities.parquet')-WHERE-entity_name-ILIKE-'%25Cornwall%25'-ORDER-BY-domain%2C-entity_code~).
 
 Export a 1km slice to a local GeoParquet (`EPSG:27700`) or GeoPackage file. For a `vice_county` slice, use `bng_admin_bridge_vice_county.parquet` and filter on `domain = 'vice_county'`:
 
