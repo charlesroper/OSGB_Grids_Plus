@@ -187,7 +187,7 @@
     },
     {
       "id": "5bb0925f-5e92-4f2e-a278-f6507441e682",
-      "name": "National Parks (10km, >=50%)",
+      "name": "National Parks (10km, >=10%)",
       "type": "geojson",
       "visible": true,
       "opacity": 1,
@@ -332,7 +332,7 @@
         "sourceKind": "sql-query",
         "sqlQuery": {
           "engine": "duckdb",
-          "sql": "SELECT\n  g.bng_ref,\n  b.entity_code,\n  b.entity_name,\n  round(b.coverage_pct, 1) AS coverage_pct,\n  g.england,\n  g.wales,\n  g.scotland,\n  ST_Transform(g.geometry, 'EPSG:27700', 'EPSG:4326', always_xy := true) AS geometry\nFROM read_parquet('https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet') AS g\nJOIN read_parquet('https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_admin_bridge.parquet') AS b\n  ON g.bng_ref = b.bng_ref\nWHERE b.resolution = '10km'\n  AND b.domain = 'national_park'\n  AND b.coverage_pct >= 50\nORDER BY b.entity_name, g.bng_ref"
+          "sql": "SELECT\n  g.bng_ref,\n  b.entity_code,\n  b.entity_name,\n  round(b.coverage_pct, 1) AS coverage_pct,\n  g.england,\n  g.wales,\n  g.scotland,\n  ST_Transform(g.geometry, 'EPSG:27700', 'EPSG:4326', always_xy := true) AS geometry\nFROM read_parquet('https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet') AS g\nJOIN read_parquet('https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_admin_bridge.parquet') AS b\n  ON g.bng_ref = b.bng_ref\nWHERE b.resolution = '10km'\n  AND b.domain = 'national_park'\n  AND b.coverage_pct >= 10\nORDER BY b.entity_name, g.bng_ref"
         }
       },
       "source": {
@@ -341,6 +341,84 @@
       "geojson": {
         "type": "FeatureCollection",
         "features": [
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SN61",
+              "entity_code": "W18000001",
+              "entity_name": "Bannau Brycheiniog",
+              "coverage_pct": 28.6,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.03042,
+                    51.77112
+                  ],
+                  [
+                    -4.03447,
+                    51.86097
+                  ],
+                  [
+                    -3.88934,
+                    51.86339
+                  ],
+                  [
+                    -3.88558,
+                    51.77353
+                  ],
+                  [
+                    -4.03042,
+                    51.77112
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SN62",
+              "entity_code": "W18000001",
+              "entity_name": "Bannau Brycheiniog",
+              "coverage_pct": 26.7,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.03447,
+                    51.86097
+                  ],
+                  [
+                    -4.03853,
+                    51.95082
+                  ],
+                  [
+                    -3.89311,
+                    51.95325
+                  ],
+                  [
+                    -3.88934,
+                    51.86339
+                  ],
+                  [
+                    -4.03447,
+                    51.86097
+                  ]
+                ]
+              ]
+            }
+          },
           {
             "type": "Feature",
             "properties": {
@@ -422,6 +500,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SN73",
+              "entity_code": "W18000001",
+              "entity_name": "Bannau Brycheiniog",
+              "coverage_pct": 12.8,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.89311,
+                    51.95325
+                  ],
+                  [
+                    -3.89691,
+                    52.04311
+                  ],
+                  [
+                    -3.75118,
+                    52.04536
+                  ],
+                  [
+                    -3.74767,
+                    51.9555
+                  ],
+                  [
+                    -3.89311,
+                    51.95325
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SN81",
               "entity_code": "W18000001",
               "entity_name": "Bannau Brycheiniog",
@@ -492,6 +609,84 @@
                   [
                     -3.74419,
                     51.86563
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SN83",
+              "entity_code": "W18000001",
+              "entity_name": "Bannau Brycheiniog",
+              "coverage_pct": 17.1,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.74767,
+                    51.9555
+                  ],
+                  [
+                    -3.75118,
+                    52.04536
+                  ],
+                  [
+                    -3.60543,
+                    52.04744
+                  ],
+                  [
+                    -3.60222,
+                    51.95757
+                  ],
+                  [
+                    -3.74767,
+                    51.9555
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SN90",
+              "entity_code": "W18000001",
+              "entity_name": "Bannau Brycheiniog",
+              "coverage_pct": 31.7,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.59268,
+                    51.68795
+                  ],
+                  [
+                    -3.59584,
+                    51.77782
+                  ],
+                  [
+                    -3.45094,
+                    51.7797
+                  ],
+                  [
+                    -3.44807,
+                    51.68982
+                  ],
+                  [
+                    -3.59268,
+                    51.68795
                   ]
                 ]
               ]
@@ -734,6 +929,84 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SO13",
+              "entity_code": "W18000001",
+              "entity_name": "Bannau Brycheiniog",
+              "coverage_pct": 35.0,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.31125,
+                    51.96117
+                  ],
+                  [
+                    -3.31388,
+                    52.05105
+                  ],
+                  [
+                    -3.16809,
+                    52.05259
+                  ],
+                  [
+                    -3.16575,
+                    51.9627
+                  ],
+                  [
+                    -3.31125,
+                    51.96117
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SO20",
+              "entity_code": "W18000001",
+              "entity_name": "Bannau Brycheiniog",
+              "coverage_pct": 12.7,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.15881,
+                    51.69303
+                  ],
+                  [
+                    -3.16111,
+                    51.78292
+                  ],
+                  [
+                    -3.01617,
+                    51.78426
+                  ],
+                  [
+                    -3.01416,
+                    51.69437
+                  ],
+                  [
+                    -3.15881,
+                    51.69303
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SO21",
               "entity_code": "W18000001",
               "entity_name": "Bannau Brycheiniog",
@@ -851,6 +1124,123 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SO31",
+              "entity_code": "W18000001",
+              "entity_name": "Bannau Brycheiniog",
+              "coverage_pct": 15.8,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.01617,
+                    51.78426
+                  ],
+                  [
+                    -3.0182,
+                    51.87416
+                  ],
+                  [
+                    -2.87296,
+                    51.87533
+                  ],
+                  [
+                    -2.87122,
+                    51.78543
+                  ],
+                  [
+                    -3.01617,
+                    51.78426
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SO32",
+              "entity_code": "W18000001",
+              "entity_name": "Bannau Brycheiniog",
+              "coverage_pct": 20.6,
+              "england": true,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.0182,
+                    51.87416
+                  ],
+                  [
+                    -3.02023,
+                    51.96405
+                  ],
+                  [
+                    -2.87471,
+                    51.96522
+                  ],
+                  [
+                    -2.87296,
+                    51.87533
+                  ],
+                  [
+                    -3.0182,
+                    51.87416
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NH60",
+              "entity_code": "S21000003",
+              "entity_name": "Cairngorms",
+              "coverage_pct": 45.3,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.31074,
+                    57.06968
+                  ],
+                  [
+                    -4.31634,
+                    57.15944
+                  ],
+                  [
+                    -4.15114,
+                    57.16238
+                  ],
+                  [
+                    -4.14594,
+                    57.07262
+                  ],
+                  [
+                    -4.31074,
+                    57.06968
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "NH70",
               "entity_code": "S21000003",
               "entity_name": "Cairngorms",
@@ -960,6 +1350,45 @@
                   [
                     -3.98591,
                     57.16511
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NH82",
+              "entity_code": "S21000003",
+              "entity_name": "Cairngorms",
+              "coverage_pct": 49.5,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.99074,
+                    57.25488
+                  ],
+                  [
+                    -3.9956,
+                    57.34466
+                  ],
+                  [
+                    -3.82954,
+                    57.34718
+                  ],
+                  [
+                    -3.82508,
+                    57.2574
+                  ],
+                  [
+                    -3.99074,
+                    57.25488
                   ]
                 ]
               ]
@@ -1202,6 +1631,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "NJ03",
+              "entity_code": "S21000003",
+              "entity_name": "Cairngorms",
+              "coverage_pct": 43.7,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.66345,
+                    57.34949
+                  ],
+                  [
+                    -3.66752,
+                    57.43927
+                  ],
+                  [
+                    -3.50101,
+                    57.44137
+                  ],
+                  [
+                    -3.49734,
+                    57.35157
+                  ],
+                  [
+                    -3.66345,
+                    57.34949
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "NJ10",
               "entity_code": "S21000003",
               "entity_name": "Cairngorms",
@@ -1397,6 +1865,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "NJ22",
+              "entity_code": "S21000003",
+              "entity_name": "Cairngorms",
+              "coverage_pct": 47.0,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.32796,
+                    57.26364
+                  ],
+                  [
+                    -3.3312,
+                    57.35344
+                  ],
+                  [
+                    -3.16505,
+                    57.35509
+                  ],
+                  [
+                    -3.16221,
+                    57.26528
+                  ],
+                  [
+                    -3.32796,
+                    57.26364
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "NJ30",
               "entity_code": "S21000003",
               "entity_name": "Cairngorms",
@@ -1467,6 +1974,162 @@
                   [
                     -3.15939,
                     57.17547
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NJ32",
+              "entity_code": "S21000003",
+              "entity_name": "Cairngorms",
+              "coverage_pct": 12.8,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.16221,
+                    57.26528
+                  ],
+                  [
+                    -3.16505,
+                    57.35509
+                  ],
+                  [
+                    -2.99888,
+                    57.35652
+                  ],
+                  [
+                    -2.99645,
+                    57.2667
+                  ],
+                  [
+                    -3.16221,
+                    57.26528
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NJ40",
+              "entity_code": "S21000003",
+              "entity_name": "Cairngorms",
+              "coverage_pct": 27.9,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.99163,
+                    57.08707
+                  ],
+                  [
+                    -2.99403,
+                    57.17689
+                  ],
+                  [
+                    -2.82865,
+                    57.17809
+                  ],
+                  [
+                    -2.82665,
+                    57.08827
+                  ],
+                  [
+                    -2.99163,
+                    57.08707
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NJ41",
+              "entity_code": "S21000003",
+              "entity_name": "Cairngorms",
+              "coverage_pct": 11.5,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.99403,
+                    57.17689
+                  ],
+                  [
+                    -2.99645,
+                    57.2667
+                  ],
+                  [
+                    -2.83067,
+                    57.26791
+                  ],
+                  [
+                    -2.82865,
+                    57.17809
+                  ],
+                  [
+                    -2.99403,
+                    57.17689
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NN58",
+              "entity_code": "S21000003",
+              "entity_name": "Cairngorms",
+              "coverage_pct": 19.9,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.46362,
+                    56.88704
+                  ],
+                  [
+                    -4.46955,
+                    56.97679
+                  ],
+                  [
+                    -4.30518,
+                    56.97992
+                  ],
+                  [
+                    -4.29964,
+                    56.89016
+                  ],
+                  [
+                    -4.46362,
+                    56.88704
                   ]
                 ]
               ]
@@ -1631,6 +2294,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "NN76",
+              "entity_code": "S21000003",
+              "entity_name": "Cairngorms",
+              "coverage_pct": 13.5,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.12545,
+                    56.71353
+                  ],
+                  [
+                    -4.13053,
+                    56.8033
+                  ],
+                  [
+                    -3.96688,
+                    56.80599
+                  ],
+                  [
+                    -3.96219,
+                    56.71621
+                  ],
+                  [
+                    -4.12545,
+                    56.71353
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "NN77",
               "entity_code": "S21000003",
               "entity_name": "Cairngorms",
@@ -1748,6 +2450,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "NN86",
+              "entity_code": "S21000003",
+              "entity_name": "Cairngorms",
+              "coverage_pct": 49.2,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.96219,
+                    56.71621
+                  ],
+                  [
+                    -3.96688,
+                    56.80599
+                  ],
+                  [
+                    -3.8032,
+                    56.80846
+                  ],
+                  [
+                    -3.7989,
+                    56.71867
+                  ],
+                  [
+                    -3.96219,
+                    56.71621
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "NN87",
               "entity_code": "S21000003",
               "entity_name": "Cairngorms",
@@ -1857,6 +2598,45 @@
                   [
                     -3.97634,
                     56.98555
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NN96",
+              "entity_code": "S21000003",
+              "entity_name": "Cairngorms",
+              "coverage_pct": 28.2,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.7989,
+                    56.71867
+                  ],
+                  [
+                    -3.8032,
+                    56.80846
+                  ],
+                  [
+                    -3.6395,
+                    56.81072
+                  ],
+                  [
+                    -3.63559,
+                    56.72092
+                  ],
+                  [
+                    -3.7989,
+                    56.71867
                   ]
                 ]
               ]
@@ -2099,6 +2879,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "NO16",
+              "entity_code": "S21000003",
+              "entity_name": "Cairngorms",
+              "coverage_pct": 31.8,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.47226,
+                    56.72296
+                  ],
+                  [
+                    -3.47578,
+                    56.81277
+                  ],
+                  [
+                    -3.31203,
+                    56.8146
+                  ],
+                  [
+                    -3.3089,
+                    56.72478
+                  ],
+                  [
+                    -3.47226,
+                    56.72296
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "NO17",
               "entity_code": "S21000003",
               "entity_name": "Cairngorms",
@@ -2208,6 +3027,45 @@
                   [
                     -3.48288,
                     56.99237
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NO26",
+              "entity_code": "S21000003",
+              "entity_name": "Cairngorms",
+              "coverage_pct": 13.9,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.3089,
+                    56.72478
+                  ],
+                  [
+                    -3.31203,
+                    56.8146
+                  ],
+                  [
+                    -3.14827,
+                    56.81621
+                  ],
+                  [
+                    -3.14553,
+                    56.72639
+                  ],
+                  [
+                    -3.3089,
+                    56.72478
                   ]
                 ]
               ]
@@ -2450,6 +3308,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "NO47",
+              "entity_code": "S21000003",
+              "entity_name": "Cairngorms",
+              "coverage_pct": 25.6,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.98449,
+                    56.81761
+                  ],
+                  [
+                    -2.98686,
+                    56.90743
+                  ],
+                  [
+                    -2.82267,
+                    56.90862
+                  ],
+                  [
+                    -2.8207,
+                    56.8188
+                  ],
+                  [
+                    -2.98449,
+                    56.81761
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "NO48",
               "entity_code": "S21000003",
               "entity_name": "Cairngorms",
@@ -2520,6 +3417,45 @@
                   [
                     -2.98923,
                     56.99725
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SX47",
+              "entity_code": "E26000001",
+              "entity_name": "Dartmoor",
+              "coverage_pct": 10.1,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.25781,
+                    50.50788
+                  ],
+                  [
+                    -4.26211,
+                    50.59774
+                  ],
+                  [
+                    -4.12092,
+                    50.60039
+                  ],
+                  [
+                    -4.11688,
+                    50.51053
+                  ],
+                  [
+                    -4.25781,
+                    50.50788
                   ]
                 ]
               ]
@@ -2645,6 +3581,84 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SX59",
+              "entity_code": "E26000001",
+              "entity_name": "Dartmoor",
+              "coverage_pct": 20.8,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.12497,
+                    50.69026
+                  ],
+                  [
+                    -4.12904,
+                    50.78012
+                  ],
+                  [
+                    -3.98729,
+                    50.78263
+                  ],
+                  [
+                    -3.98349,
+                    50.69275
+                  ],
+                  [
+                    -4.12497,
+                    50.69026
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SX65",
+              "entity_code": "E26000001",
+              "entity_name": "Dartmoor",
+              "coverage_pct": 26.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.96847,
+                    50.33325
+                  ],
+                  [
+                    -3.9722,
+                    50.42313
+                  ],
+                  [
+                    -3.8315,
+                    50.42543
+                  ],
+                  [
+                    -3.82804,
+                    50.33554
+                  ],
+                  [
+                    -3.96847,
+                    50.33325
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SX66",
               "entity_code": "E26000001",
               "entity_name": "Dartmoor",
@@ -2762,6 +3776,84 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SX69",
+              "entity_code": "E26000001",
+              "entity_name": "Dartmoor",
+              "coverage_pct": 43.5,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.98349,
+                    50.69275
+                  ],
+                  [
+                    -3.98729,
+                    50.78263
+                  ],
+                  [
+                    -3.84552,
+                    50.78496
+                  ],
+                  [
+                    -3.84199,
+                    50.69508
+                  ],
+                  [
+                    -3.98349,
+                    50.69275
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SX76",
+              "entity_code": "E26000001",
+              "entity_name": "Dartmoor",
+              "coverage_pct": 36.3,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.8315,
+                    50.42543
+                  ],
+                  [
+                    -3.83498,
+                    50.51531
+                  ],
+                  [
+                    -3.694,
+                    50.51745
+                  ],
+                  [
+                    -3.69079,
+                    50.42756
+                  ],
+                  [
+                    -3.8315,
+                    50.42543
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SX77",
               "entity_code": "E26000001",
               "entity_name": "Dartmoor",
@@ -2832,6 +3924,240 @@
                   [
                     -3.83848,
                     50.6052
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SX79",
+              "entity_code": "E26000001",
+              "entity_name": "Dartmoor",
+              "coverage_pct": 24.2,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.84199,
+                    50.69508
+                  ],
+                  [
+                    -3.84552,
+                    50.78496
+                  ],
+                  [
+                    -3.70373,
+                    50.78711
+                  ],
+                  [
+                    -3.70047,
+                    50.69723
+                  ],
+                  [
+                    -3.84199,
+                    50.69508
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SX88",
+              "entity_code": "E26000001",
+              "entity_name": "Dartmoor",
+              "coverage_pct": 35.7,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.69723,
+                    50.60734
+                  ],
+                  [
+                    -3.70047,
+                    50.69723
+                  ],
+                  [
+                    -3.55894,
+                    50.69921
+                  ],
+                  [
+                    -3.55596,
+                    50.60931
+                  ],
+                  [
+                    -3.69723,
+                    50.60734
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SH44",
+              "entity_code": "W18000003",
+              "entity_name": "Eryri",
+              "coverage_pct": 10.7,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.38204,
+                    52.93349
+                  ],
+                  [
+                    -4.38699,
+                    53.0233
+                  ],
+                  [
+                    -4.23802,
+                    53.0262
+                  ],
+                  [
+                    -4.23338,
+                    52.93638
+                  ],
+                  [
+                    -4.38204,
+                    52.93349
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SH50",
+              "entity_code": "W18000003",
+              "entity_name": "Eryri",
+              "coverage_pct": 23.6,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.21507,
+                    52.57707
+                  ],
+                  [
+                    -4.21961,
+                    52.6669
+                  ],
+                  [
+                    -4.07184,
+                    52.66958
+                  ],
+                  [
+                    -4.0676,
+                    52.57974
+                  ],
+                  [
+                    -4.21507,
+                    52.57707
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SH52",
+              "entity_code": "W18000003",
+              "entity_name": "Eryri",
+              "coverage_pct": 33.0,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.22417,
+                    52.75673
+                  ],
+                  [
+                    -4.22876,
+                    52.84655
+                  ],
+                  [
+                    -4.08039,
+                    52.84925
+                  ],
+                  [
+                    -4.0761,
+                    52.75941
+                  ],
+                  [
+                    -4.22417,
+                    52.75673
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SH53",
+              "entity_code": "W18000003",
+              "entity_name": "Eryri",
+              "coverage_pct": 20.3,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.22876,
+                    52.84655
+                  ],
+                  [
+                    -4.23338,
+                    52.93638
+                  ],
+                  [
+                    -4.0847,
+                    52.93908
+                  ],
+                  [
+                    -4.08039,
+                    52.84925
+                  ],
+                  [
+                    -4.22876,
+                    52.84655
                   ]
                 ]
               ]
@@ -3191,6 +4517,84 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SH67",
+              "entity_code": "W18000003",
+              "entity_name": "Eryri",
+              "coverage_pct": 21.2,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.09776,
+                    53.20857
+                  ],
+                  [
+                    -4.10216,
+                    53.2984
+                  ],
+                  [
+                    -3.95221,
+                    53.30095
+                  ],
+                  [
+                    -3.94812,
+                    53.21111
+                  ],
+                  [
+                    -4.09776,
+                    53.20857
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SH70",
+              "entity_code": "W18000003",
+              "entity_name": "Eryri",
+              "coverage_pct": 43.7,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.92011,
+                    52.58222
+                  ],
+                  [
+                    -3.92405,
+                    52.67207
+                  ],
+                  [
+                    -3.77623,
+                    52.67438
+                  ],
+                  [
+                    -3.7726,
+                    52.58452
+                  ],
+                  [
+                    -3.92011,
+                    52.58222
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SH71",
               "entity_code": "W18000003",
               "entity_name": "Eryri",
@@ -3425,6 +4829,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SH77",
+              "entity_code": "W18000003",
+              "entity_name": "Eryri",
+              "coverage_pct": 39.4,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.94812,
+                    53.21111
+                  ],
+                  [
+                    -3.95221,
+                    53.30095
+                  ],
+                  [
+                    -3.80224,
+                    53.30331
+                  ],
+                  [
+                    -3.79846,
+                    53.21347
+                  ],
+                  [
+                    -3.94812,
+                    53.21111
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SH81",
               "entity_code": "W18000003",
               "entity_name": "Eryri",
@@ -3581,6 +5024,123 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SH85",
+              "entity_code": "W18000003",
+              "entity_name": "Eryri",
+              "coverage_pct": 40.0,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.79097,
+                    53.03378
+                  ],
+                  [
+                    -3.79471,
+                    53.12362
+                  ],
+                  [
+                    -3.64534,
+                    53.12578
+                  ],
+                  [
+                    -3.64192,
+                    53.03593
+                  ],
+                  [
+                    -3.79097,
+                    53.03378
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SH91",
+              "entity_code": "W18000003",
+              "entity_name": "Eryri",
+              "coverage_pct": 17.3,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.6284,
+                    52.6765
+                  ],
+                  [
+                    -3.63175,
+                    52.76636
+                  ],
+                  [
+                    -3.4836,
+                    52.76831
+                  ],
+                  [
+                    -3.48055,
+                    52.67844
+                  ],
+                  [
+                    -3.6284,
+                    52.6765
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SH92",
+              "entity_code": "W18000003",
+              "entity_name": "Eryri",
+              "coverage_pct": 43.0,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.63175,
+                    52.76636
+                  ],
+                  [
+                    -3.63512,
+                    52.85622
+                  ],
+                  [
+                    -3.48666,
+                    52.85817
+                  ],
+                  [
+                    -3.4836,
+                    52.76831
+                  ],
+                  [
+                    -3.63175,
+                    52.76636
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SH93",
               "entity_code": "W18000003",
               "entity_name": "Eryri",
@@ -3612,6 +5172,45 @@
                   [
                     -3.63512,
                     52.85622
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SN69",
+              "entity_code": "W18000003",
+              "entity_name": "Eryri",
+              "coverage_pct": 31.7,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.06338,
+                    52.4899
+                  ],
+                  [
+                    -4.0676,
+                    52.57974
+                  ],
+                  [
+                    -3.92011,
+                    52.58222
+                  ],
+                  [
+                    -3.91619,
+                    52.49237
+                  ],
+                  [
+                    -4.06338,
+                    52.4899
                   ]
                 ]
               ]
@@ -3737,6 +5336,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SS82",
+              "entity_code": "E26000002",
+              "entity_name": "Exmoor",
+              "coverage_pct": 12.0,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.7103,
+                    50.96688
+                  ],
+                  [
+                    -3.71361,
+                    51.05676
+                  ],
+                  [
+                    -3.57099,
+                    51.05877
+                  ],
+                  [
+                    -3.56795,
+                    50.96888
+                  ],
+                  [
+                    -3.7103,
+                    50.96688
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SS83",
               "entity_code": "E26000002",
               "entity_name": "Exmoor",
@@ -3815,6 +5453,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SS92",
+              "entity_code": "E26000002",
+              "entity_name": "Exmoor",
+              "coverage_pct": 25.5,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.56795,
+                    50.96888
+                  ],
+                  [
+                    -3.57099,
+                    51.05877
+                  ],
+                  [
+                    -3.42834,
+                    51.0606
+                  ],
+                  [
+                    -3.42558,
+                    50.97071
+                  ],
+                  [
+                    -3.56795,
+                    50.96888
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SS93",
               "entity_code": "E26000002",
               "entity_name": "Exmoor",
@@ -3885,6 +5562,123 @@
                   [
                     -3.57404,
                     51.14866
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "ST03",
+              "entity_code": "E26000002",
+              "entity_name": "Exmoor",
+              "coverage_pct": 43.3,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.42834,
+                    51.0606
+                  ],
+                  [
+                    -3.43112,
+                    51.15049
+                  ],
+                  [
+                    -3.28818,
+                    51.15216
+                  ],
+                  [
+                    -3.28569,
+                    51.06226
+                  ],
+                  [
+                    -3.42834,
+                    51.0606
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NY00",
+              "entity_code": "E26000011",
+              "entity_name": "Lake District",
+              "coverage_pct": 40.7,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.54135,
+                    54.38563
+                  ],
+                  [
+                    -3.54473,
+                    54.47547
+                  ],
+                  [
+                    -3.39046,
+                    54.47734
+                  ],
+                  [
+                    -3.38742,
+                    54.3875
+                  ],
+                  [
+                    -3.54135,
+                    54.38563
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NY01",
+              "entity_code": "E26000011",
+              "entity_name": "Lake District",
+              "coverage_pct": 35.9,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.54473,
+                    54.47547
+                  ],
+                  [
+                    -3.54812,
+                    54.56531
+                  ],
+                  [
+                    -3.39352,
+                    54.56719
+                  ],
+                  [
+                    -3.39046,
+                    54.47734
+                  ],
+                  [
+                    -3.54473,
+                    54.47547
                   ]
                 ]
               ]
@@ -4002,6 +5796,45 @@
                   [
                     -3.39352,
                     54.56719
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NY13",
+              "entity_code": "E26000011",
+              "entity_name": "Lake District",
+              "coverage_pct": 39.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.39659,
+                    54.65703
+                  ],
+                  [
+                    -3.39968,
+                    54.74687
+                  ],
+                  [
+                    -3.24437,
+                    54.74856
+                  ],
+                  [
+                    -3.24162,
+                    54.65872
+                  ],
+                  [
+                    -3.39659,
+                    54.65703
                   ]
                 ]
               ]
@@ -4517,6 +6350,84 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "NY52",
+              "entity_code": "E26000011",
+              "entity_name": "Lake District",
+              "coverage_pct": 21.6,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.77494,
+                    54.57273
+                  ],
+                  [
+                    -2.77665,
+                    54.66259
+                  ],
+                  [
+                    -2.62163,
+                    54.66348
+                  ],
+                  [
+                    -2.62026,
+                    54.57362
+                  ],
+                  [
+                    -2.77494,
+                    54.57273
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SD09",
+              "entity_code": "E26000011",
+              "entity_name": "Lake District",
+              "coverage_pct": 25.5,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.53799,
+                    54.29579
+                  ],
+                  [
+                    -3.54135,
+                    54.38563
+                  ],
+                  [
+                    -3.38742,
+                    54.3875
+                  ],
+                  [
+                    -3.3844,
+                    54.29766
+                  ],
+                  [
+                    -3.53799,
+                    54.29579
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SD18",
               "entity_code": "E26000011",
               "entity_name": "Lake District",
@@ -4587,6 +6498,45 @@
                   [
                     -3.3844,
                     54.29766
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SD28",
+              "entity_code": "E26000011",
+              "entity_name": "Lake District",
+              "coverage_pct": 43.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -3.22811,
+                    54.20947
+                  ],
+                  [
+                    -3.23078,
+                    54.29932
+                  ],
+                  [
+                    -3.07715,
+                    54.30079
+                  ],
+                  [
+                    -3.07481,
+                    54.21094
+                  ],
+                  [
+                    -3.22811,
+                    54.20947
                   ]
                 ]
               ]
@@ -4790,6 +6740,84 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SD59",
+              "entity_code": "E26000011",
+              "entity_name": "Lake District",
+              "coverage_pct": 14.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.76986,
+                    54.30315
+                  ],
+                  [
+                    -2.77154,
+                    54.39301
+                  ],
+                  [
+                    -2.61755,
+                    54.39389
+                  ],
+                  [
+                    -2.6162,
+                    54.30403
+                  ],
+                  [
+                    -2.76986,
+                    54.30315
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NN10",
+              "entity_code": "S21000002",
+              "entity_name": "Loch Lomond and The Trossachs",
+              "coverage_pct": 24.1,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -5.06072,
+                    56.15471
+                  ],
+                  [
+                    -5.06788,
+                    56.24443
+                  ],
+                  [
+                    -4.90674,
+                    56.24832
+                  ],
+                  [
+                    -4.89995,
+                    56.15859
+                  ],
+                  [
+                    -5.06072,
+                    56.15471
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "NN20",
               "entity_code": "S21000002",
               "entity_name": "Loch Lomond and The Trossachs",
@@ -4821,6 +6849,84 @@
                   [
                     -4.89995,
                     56.15859
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NN21",
+              "entity_code": "S21000002",
+              "entity_name": "Loch Lomond and The Trossachs",
+              "coverage_pct": 42.2,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.90674,
+                    56.24832
+                  ],
+                  [
+                    -4.91356,
+                    56.33804
+                  ],
+                  [
+                    -4.752,
+                    56.34174
+                  ],
+                  [
+                    -4.74556,
+                    56.252
+                  ],
+                  [
+                    -4.90674,
+                    56.24832
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NN22",
+              "entity_code": "S21000002",
+              "entity_name": "Loch Lomond and The Trossachs",
+              "coverage_pct": 37.2,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.91356,
+                    56.33804
+                  ],
+                  [
+                    -4.92043,
+                    56.42777
+                  ],
+                  [
+                    -4.75849,
+                    56.43148
+                  ],
+                  [
+                    -4.752,
+                    56.34174
+                  ],
+                  [
+                    -4.91356,
+                    56.33804
                   ]
                 ]
               ]
@@ -4946,6 +7052,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "NN33",
+              "entity_code": "S21000002",
+              "entity_name": "Loch Lomond and The Trossachs",
+              "coverage_pct": 23.6,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.75849,
+                    56.43148
+                  ],
+                  [
+                    -4.76501,
+                    56.52121
+                  ],
+                  [
+                    -4.60265,
+                    56.52472
+                  ],
+                  [
+                    -4.59651,
+                    56.43498
+                  ],
+                  [
+                    -4.75849,
+                    56.43148
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "NN40",
               "entity_code": "S21000002",
               "entity_name": "Loch Lomond and The Trossachs",
@@ -5055,6 +7200,45 @@
                   [
                     -4.59041,
                     56.34523
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NN43",
+              "entity_code": "S21000002",
+              "entity_name": "Loch Lomond and The Trossachs",
+              "coverage_pct": 20.6,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.59651,
+                    56.43498
+                  ],
+                  [
+                    -4.60265,
+                    56.52472
+                  ],
+                  [
+                    -4.44026,
+                    56.52802
+                  ],
+                  [
+                    -4.4345,
+                    56.43826
+                  ],
+                  [
+                    -4.59651,
+                    56.43498
                   ]
                 ]
               ]
@@ -5180,6 +7364,240 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "NN53",
+              "entity_code": "S21000002",
+              "entity_name": "Loch Lomond and The Trossachs",
+              "coverage_pct": 26.7,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.4345,
+                    56.43826
+                  ],
+                  [
+                    -4.44026,
+                    56.52802
+                  ],
+                  [
+                    -4.27783,
+                    56.5311
+                  ],
+                  [
+                    -4.27246,
+                    56.44134
+                  ],
+                  [
+                    -4.4345,
+                    56.43826
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NN60",
+              "entity_code": "S21000002",
+              "entity_name": "Loch Lomond and The Trossachs",
+              "coverage_pct": 27.3,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.25651,
+                    56.17202
+                  ],
+                  [
+                    -4.2618,
+                    56.26179
+                  ],
+                  [
+                    -4.10048,
+                    56.26464
+                  ],
+                  [
+                    -4.09557,
+                    56.17485
+                  ],
+                  [
+                    -4.25651,
+                    56.17202
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NN61",
+              "entity_code": "S21000002",
+              "entity_name": "Loch Lomond and The Trossachs",
+              "coverage_pct": 41.7,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.2618,
+                    56.26179
+                  ],
+                  [
+                    -4.26711,
+                    56.35157
+                  ],
+                  [
+                    -4.10542,
+                    56.35442
+                  ],
+                  [
+                    -4.10048,
+                    56.26464
+                  ],
+                  [
+                    -4.2618,
+                    56.26179
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NN62",
+              "entity_code": "S21000002",
+              "entity_name": "Loch Lomond and The Trossachs",
+              "coverage_pct": 38.1,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.26711,
+                    56.35157
+                  ],
+                  [
+                    -4.27246,
+                    56.44134
+                  ],
+                  [
+                    -4.11038,
+                    56.4442
+                  ],
+                  [
+                    -4.10542,
+                    56.35442
+                  ],
+                  [
+                    -4.26711,
+                    56.35157
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NS08",
+              "entity_code": "S21000002",
+              "entity_name": "Loch Lomond and The Trossachs",
+              "coverage_pct": 12.9,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -5.20651,
+                    55.97121
+                  ],
+                  [
+                    -5.21396,
+                    56.06092
+                  ],
+                  [
+                    -5.0536,
+                    56.06499
+                  ],
+                  [
+                    -5.04652,
+                    55.97527
+                  ],
+                  [
+                    -5.20651,
+                    55.97121
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NS09",
+              "entity_code": "S21000002",
+              "entity_name": "Loch Lomond and The Trossachs",
+              "coverage_pct": 14.2,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -5.21396,
+                    56.06092
+                  ],
+                  [
+                    -5.22145,
+                    56.15062
+                  ],
+                  [
+                    -5.06072,
+                    56.15471
+                  ],
+                  [
+                    -5.0536,
+                    56.06499
+                  ],
+                  [
+                    -5.21396,
+                    56.06092
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "NS18",
               "entity_code": "S21000002",
               "entity_name": "Loch Lomond and The Trossachs",
@@ -5250,6 +7668,84 @@
                   [
                     -5.0536,
                     56.06499
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NS28",
+              "entity_code": "S21000002",
+              "entity_name": "Loch Lomond and The Trossachs",
+              "coverage_pct": 10.3,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.8865,
+                    55.97913
+                  ],
+                  [
+                    -4.89321,
+                    56.06886
+                  ],
+                  [
+                    -4.73277,
+                    56.07252
+                  ],
+                  [
+                    -4.72643,
+                    55.98277
+                  ],
+                  [
+                    -4.8865,
+                    55.97913
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NS29",
+              "entity_code": "S21000002",
+              "entity_name": "Loch Lomond and The Trossachs",
+              "coverage_pct": 44.1,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.89321,
+                    56.06886
+                  ],
+                  [
+                    -4.89995,
+                    56.15859
+                  ],
+                  [
+                    -4.73915,
+                    56.16226
+                  ],
+                  [
+                    -4.73277,
+                    56.07252
+                  ],
+                  [
+                    -4.89321,
+                    56.06886
                   ]
                 ]
               ]
@@ -5414,6 +7910,123 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "NS59",
+              "entity_code": "S21000002",
+              "entity_name": "Loch Lomond and The Trossachs",
+              "coverage_pct": 24.9,
+              "england": false,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.4118,
+                    56.07921
+                  ],
+                  [
+                    -4.41742,
+                    56.16898
+                  ],
+                  [
+                    -4.25651,
+                    56.17202
+                  ],
+                  [
+                    -4.25126,
+                    56.08224
+                  ],
+                  [
+                    -4.4118,
+                    56.07921
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SU10",
+              "entity_code": "E26000009",
+              "entity_name": "New Forest",
+              "coverage_pct": 39.5,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.85947,
+                    50.79948
+                  ],
+                  [
+                    -1.8592,
+                    50.8894
+                  ],
+                  [
+                    -1.71703,
+                    50.88914
+                  ],
+                  [
+                    -1.71757,
+                    50.79922
+                  ],
+                  [
+                    -1.85947,
+                    50.79948
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SU11",
+              "entity_code": "E26000009",
+              "entity_name": "New Forest",
+              "coverage_pct": 37.9,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.8592,
+                    50.8894
+                  ],
+                  [
+                    -1.85893,
+                    50.97932
+                  ],
+                  [
+                    -1.71649,
+                    50.97907
+                  ],
+                  [
+                    -1.71703,
+                    50.88914
+                  ],
+                  [
+                    -1.8592,
+                    50.8894
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SU20",
               "entity_code": "E26000009",
               "entity_name": "New Forest",
@@ -5492,6 +8105,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SU22",
+              "entity_code": "E26000009",
+              "entity_name": "New Forest",
+              "coverage_pct": 11.7,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.71649,
+                    50.97907
+                  ],
+                  [
+                    -1.71594,
+                    51.06899
+                  ],
+                  [
+                    -1.57322,
+                    51.06855
+                  ],
+                  [
+                    -1.57405,
+                    50.97863
+                  ],
+                  [
+                    -1.71649,
+                    50.97907
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SU30",
               "entity_code": "E26000009",
               "entity_name": "New Forest",
@@ -5523,6 +8175,240 @@
                   [
                     -1.57568,
                     50.79879
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SU31",
+              "entity_code": "E26000009",
+              "entity_name": "New Forest",
+              "coverage_pct": 32.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.57487,
+                    50.88871
+                  ],
+                  [
+                    -1.57405,
+                    50.97863
+                  ],
+                  [
+                    -1.43161,
+                    50.97803
+                  ],
+                  [
+                    -1.4327,
+                    50.88811
+                  ],
+                  [
+                    -1.57487,
+                    50.88871
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SU40",
+              "entity_code": "E26000009",
+              "entity_name": "New Forest",
+              "coverage_pct": 30.2,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.43379,
+                    50.79819
+                  ],
+                  [
+                    -1.4327,
+                    50.88811
+                  ],
+                  [
+                    -1.29055,
+                    50.88733
+                  ],
+                  [
+                    -1.29191,
+                    50.79741
+                  ],
+                  [
+                    -1.43379,
+                    50.79819
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SZ29",
+              "entity_code": "E26000009",
+              "entity_name": "New Forest",
+              "coverage_pct": 37.0,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.71811,
+                    50.70929
+                  ],
+                  [
+                    -1.71757,
+                    50.79922
+                  ],
+                  [
+                    -1.57568,
+                    50.79879
+                  ],
+                  [
+                    -1.57649,
+                    50.70887
+                  ],
+                  [
+                    -1.71811,
+                    50.70929
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SZ39",
+              "entity_code": "E26000009",
+              "entity_name": "New Forest",
+              "coverage_pct": 46.0,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.57649,
+                    50.70887
+                  ],
+                  [
+                    -1.57568,
+                    50.79879
+                  ],
+                  [
+                    -1.43379,
+                    50.79819
+                  ],
+                  [
+                    -1.43488,
+                    50.70827
+                  ],
+                  [
+                    -1.57649,
+                    50.70887
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SZ49",
+              "entity_code": "E26000009",
+              "entity_name": "New Forest",
+              "coverage_pct": 13.5,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.43488,
+                    50.70827
+                  ],
+                  [
+                    -1.43379,
+                    50.79819
+                  ],
+                  [
+                    -1.29191,
+                    50.79741
+                  ],
+                  [
+                    -1.29326,
+                    50.70749
+                  ],
+                  [
+                    -1.43488,
+                    50.70827
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NZ40",
+              "entity_code": "E26000005",
+              "entity_name": "North York Moors",
+              "coverage_pct": 13.1,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.38546,
+                    54.39391
+                  ],
+                  [
+                    -1.38412,
+                    54.48378
+                  ],
+                  [
+                    -1.22978,
+                    54.48289
+                  ],
+                  [
+                    -1.23147,
+                    54.39303
+                  ],
+                  [
+                    -1.38546,
+                    54.39391
                   ]
                 ]
               ]
@@ -5570,6 +8456,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "NZ51",
+              "entity_code": "E26000005",
+              "entity_name": "North York Moors",
+              "coverage_pct": 13.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.22978,
+                    54.48289
+                  ],
+                  [
+                    -1.22809,
+                    54.57275
+                  ],
+                  [
+                    -1.07343,
+                    54.57167
+                  ],
+                  [
+                    -1.07546,
+                    54.48181
+                  ],
+                  [
+                    -1.22978,
+                    54.48289
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "NZ60",
               "entity_code": "E26000005",
               "entity_name": "North York Moors",
@@ -5601,6 +8526,45 @@
                   [
                     -1.07748,
                     54.39195
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NZ61",
+              "entity_code": "E26000005",
+              "entity_name": "North York Moors",
+              "coverage_pct": 45.9,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.07546,
+                    54.48181
+                  ],
+                  [
+                    -1.07343,
+                    54.57167
+                  ],
+                  [
+                    -0.91878,
+                    54.57039
+                  ],
+                  [
+                    -0.92115,
+                    54.48053
+                  ],
+                  [
+                    -1.07546,
+                    54.48181
                   ]
                 ]
               ]
@@ -5726,6 +8690,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "NZ81",
+              "entity_code": "E26000005",
+              "entity_name": "North York Moors",
+              "coverage_pct": 36.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.76685,
+                    54.47906
+                  ],
+                  [
+                    -0.76414,
+                    54.56891
+                  ],
+                  [
+                    -0.60951,
+                    54.56723
+                  ],
+                  [
+                    -0.61256,
+                    54.47739
+                  ],
+                  [
+                    -0.76685,
+                    54.47906
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "NZ90",
               "entity_code": "E26000005",
               "entity_name": "North York Moors",
@@ -5765,6 +8768,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SE48",
+              "entity_code": "E26000005",
+              "entity_name": "North York Moors",
+              "coverage_pct": 14.2,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.38813,
+                    54.21418
+                  ],
+                  [
+                    -1.3868,
+                    54.30405
+                  ],
+                  [
+                    -1.23314,
+                    54.30317
+                  ],
+                  [
+                    -1.23481,
+                    54.2133
+                  ],
+                  [
+                    -1.38813,
+                    54.21418
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SE49",
               "entity_code": "E26000005",
               "entity_name": "North York Moors",
@@ -5796,6 +8838,45 @@
                   [
                     -1.3868,
                     54.30405
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SE57",
+              "entity_code": "E26000005",
+              "entity_name": "North York Moors",
+              "coverage_pct": 16.0,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.23646,
+                    54.12344
+                  ],
+                  [
+                    -1.23481,
+                    54.2133
+                  ],
+                  [
+                    -1.08149,
+                    54.21223
+                  ],
+                  [
+                    -1.08348,
+                    54.12237
+                  ],
+                  [
+                    -1.23646,
+                    54.12344
                   ]
                 ]
               ]
@@ -5882,6 +8963,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SE68",
+              "entity_code": "E26000005",
+              "entity_name": "North York Moors",
+              "coverage_pct": 36.1,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.08149,
+                    54.21223
+                  ],
+                  [
+                    -1.07949,
+                    54.30209
+                  ],
+                  [
+                    -0.92585,
+                    54.30082
+                  ],
+                  [
+                    -0.92818,
+                    54.21097
+                  ],
+                  [
+                    -1.08149,
+                    54.21223
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SE69",
               "entity_code": "E26000005",
               "entity_name": "North York Moors",
@@ -5913,6 +9033,45 @@
                   [
                     -1.07949,
                     54.30209
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SE78",
+              "entity_code": "E26000005",
+              "entity_name": "North York Moors",
+              "coverage_pct": 20.3,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.92818,
+                    54.21097
+                  ],
+                  [
+                    -0.92585,
+                    54.30082
+                  ],
+                  [
+                    -0.77222,
+                    54.29936
+                  ],
+                  [
+                    -0.77489,
+                    54.20951
+                  ],
+                  [
+                    -0.92818,
+                    54.21097
                   ]
                 ]
               ]
@@ -5960,6 +9119,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SE88",
+              "entity_code": "E26000005",
+              "entity_name": "North York Moors",
+              "coverage_pct": 48.5,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.77489,
+                    54.20951
+                  ],
+                  [
+                    -0.77222,
+                    54.29936
+                  ],
+                  [
+                    -0.61861,
+                    54.2977
+                  ],
+                  [
+                    -0.62161,
+                    54.20785
+                  ],
+                  [
+                    -0.77489,
+                    54.20951
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SE89",
               "entity_code": "E26000005",
               "entity_name": "North York Moors",
@@ -5999,6 +9197,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SE98",
+              "entity_code": "E26000005",
+              "entity_name": "North York Moors",
+              "coverage_pct": 47.7,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.62161,
+                    54.20785
+                  ],
+                  [
+                    -0.61861,
+                    54.2977
+                  ],
+                  [
+                    -0.46501,
+                    54.29584
+                  ],
+                  [
+                    -0.46834,
+                    54.206
+                  ],
+                  [
+                    -0.62161,
+                    54.20785
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SE99",
               "entity_code": "E26000005",
               "entity_name": "North York Moors",
@@ -6030,6 +9267,45 @@
                   [
                     -0.61861,
                     54.2977
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NT70",
+              "entity_code": "E26000004",
+              "entity_name": "Northumberland",
+              "coverage_pct": 43.7,
+              "england": true,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.47397,
+                    55.29319
+                  ],
+                  [
+                    -2.47504,
+                    55.38305
+                  ],
+                  [
+                    -2.31721,
+                    55.38356
+                  ],
+                  [
+                    -2.3165,
+                    55.2937
+                  ],
+                  [
+                    -2.47397,
+                    55.29319
                   ]
                 ]
               ]
@@ -6108,6 +9384,84 @@
                   [
                     -2.31721,
                     55.38356
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NT82",
+              "entity_code": "E26000004",
+              "entity_name": "Northumberland",
+              "coverage_pct": 40.5,
+              "england": true,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.31794,
+                    55.47341
+                  ],
+                  [
+                    -2.31866,
+                    55.56326
+                  ],
+                  [
+                    -2.16011,
+                    55.56357
+                  ],
+                  [
+                    -2.15975,
+                    55.47372
+                  ],
+                  [
+                    -2.31794,
+                    55.47341
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NT83",
+              "entity_code": "E26000004",
+              "entity_name": "Northumberland",
+              "coverage_pct": 13.9,
+              "england": true,
+              "wales": false,
+              "scotland": true
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.31866,
+                    55.56326
+                  ],
+                  [
+                    -2.31939,
+                    55.65312
+                  ],
+                  [
+                    -2.16048,
+                    55.65343
+                  ],
+                  [
+                    -2.16011,
+                    55.56357
+                  ],
+                  [
+                    -2.31866,
+                    55.56326
                   ]
                 ]
               ]
@@ -6233,6 +9587,162 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "NU01",
+              "entity_code": "E26000004",
+              "entity_name": "Northumberland",
+              "coverage_pct": 12.8,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.00155,
+                    55.38397
+                  ],
+                  [
+                    -2.00155,
+                    55.47383
+                  ],
+                  [
+                    -1.84336,
+                    55.47373
+                  ],
+                  [
+                    -1.84372,
+                    55.38387
+                  ],
+                  [
+                    -2.00155,
+                    55.38397
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NY66",
+              "entity_code": "E26000004",
+              "entity_name": "Northumberland",
+              "coverage_pct": 24.3,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.62578,
+                    54.93306
+                  ],
+                  [
+                    -2.62718,
+                    55.02292
+                  ],
+                  [
+                    -2.47078,
+                    55.02362
+                  ],
+                  [
+                    -2.46973,
+                    54.93377
+                  ],
+                  [
+                    -2.62578,
+                    54.93306
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NY67",
+              "entity_code": "E26000004",
+              "entity_name": "Northumberland",
+              "coverage_pct": 18.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.62718,
+                    55.02292
+                  ],
+                  [
+                    -2.62859,
+                    55.11277
+                  ],
+                  [
+                    -2.47183,
+                    55.11348
+                  ],
+                  [
+                    -2.47078,
+                    55.02362
+                  ],
+                  [
+                    -2.62718,
+                    55.02292
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NY76",
+              "entity_code": "E26000004",
+              "entity_name": "Northumberland",
+              "coverage_pct": 36.9,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.46973,
+                    54.93377
+                  ],
+                  [
+                    -2.47078,
+                    55.02362
+                  ],
+                  [
+                    -2.31437,
+                    55.02413
+                  ],
+                  [
+                    -2.31366,
+                    54.93427
+                  ],
+                  [
+                    -2.46973,
+                    54.93377
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "NY77",
               "entity_code": "E26000004",
               "entity_name": "Northumberland",
@@ -6303,6 +9813,84 @@
                   [
                     -2.47183,
                     55.11348
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NY79",
+              "entity_code": "E26000004",
+              "entity_name": "Northumberland",
+              "coverage_pct": 11.9,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.4729,
+                    55.20334
+                  ],
+                  [
+                    -2.47397,
+                    55.29319
+                  ],
+                  [
+                    -2.3165,
+                    55.2937
+                  ],
+                  [
+                    -2.31578,
+                    55.20385
+                  ],
+                  [
+                    -2.4729,
+                    55.20334
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "NY87",
+              "entity_code": "E26000004",
+              "entity_name": "Northumberland",
+              "coverage_pct": 39.8,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.31437,
+                    55.02413
+                  ],
+                  [
+                    -2.31507,
+                    55.11399
+                  ],
+                  [
+                    -2.15831,
+                    55.11429
+                  ],
+                  [
+                    -2.15795,
+                    55.02443
+                  ],
+                  [
+                    -2.31437,
+                    55.02413
                   ]
                 ]
               ]
@@ -6428,6 +10016,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "NZ09",
+              "entity_code": "E26000004",
+              "entity_name": "Northumberland",
+              "coverage_pct": 26.3,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.00154,
+                    55.20426
+                  ],
+                  [
+                    -2.00155,
+                    55.29411
+                  ],
+                  [
+                    -1.84407,
+                    55.29401
+                  ],
+                  [
+                    -1.84442,
+                    55.20416
+                  ],
+                  [
+                    -2.00154,
+                    55.20426
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SE00",
               "entity_code": "E26000006",
               "entity_name": "Peak District",
@@ -6459,6 +10086,162 @@
                   [
                     -2.00147,
                     53.4967
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SE10",
+              "entity_code": "E26000006",
+              "entity_name": "Peak District",
+              "coverage_pct": 40.6,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.85073,
+                    53.49661
+                  ],
+                  [
+                    -1.85041,
+                    53.58649
+                  ],
+                  [
+                    -1.69936,
+                    53.58621
+                  ],
+                  [
+                    -1.69999,
+                    53.49633
+                  ],
+                  [
+                    -1.85073,
+                    53.49661
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SJ96",
+              "entity_code": "E26000006",
+              "entity_name": "Peak District",
+              "coverage_pct": 45.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.15093,
+                    53.13706
+                  ],
+                  [
+                    -2.15125,
+                    53.22695
+                  ],
+                  [
+                    -2.00146,
+                    53.22704
+                  ],
+                  [
+                    -2.00145,
+                    53.13715
+                  ],
+                  [
+                    -2.15093,
+                    53.13706
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SJ97",
+              "entity_code": "E26000006",
+              "entity_name": "Peak District",
+              "coverage_pct": 48.3,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.15125,
+                    53.22695
+                  ],
+                  [
+                    -2.15157,
+                    53.31683
+                  ],
+                  [
+                    -2.00146,
+                    53.31693
+                  ],
+                  [
+                    -2.00146,
+                    53.22704
+                  ],
+                  [
+                    -2.15125,
+                    53.22695
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SJ98",
+              "entity_code": "E26000006",
+              "entity_name": "Peak District",
+              "coverage_pct": 12.5,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.15157,
+                    53.31683
+                  ],
+                  [
+                    -2.15189,
+                    53.40672
+                  ],
+                  [
+                    -2.00147,
+                    53.40682
+                  ],
+                  [
+                    -2.00146,
+                    53.31693
+                  ],
+                  [
+                    -2.15157,
+                    53.31683
                   ]
                 ]
               ]
@@ -6537,6 +10320,45 @@
                   [
                     -2.00145,
                     53.13715
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SK07",
+              "entity_code": "E26000006",
+              "entity_name": "Peak District",
+              "coverage_pct": 48.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.00146,
+                    53.22704
+                  ],
+                  [
+                    -2.00146,
+                    53.31693
+                  ],
+                  [
+                    -1.85136,
+                    53.31684
+                  ],
+                  [
+                    -1.85167,
+                    53.22695
+                  ],
+                  [
+                    -2.00146,
+                    53.22704
                   ]
                 ]
               ]
@@ -6818,6 +10640,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SK25",
+              "entity_code": "E26000006",
+              "entity_name": "Peak District",
+              "coverage_pct": 27.6,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.70312,
+                    53.04689
+                  ],
+                  [
+                    -1.7025,
+                    53.13678
+                  ],
+                  [
+                    -1.55303,
+                    53.13632
+                  ],
+                  [
+                    -1.55396,
+                    53.04643
+                  ],
+                  [
+                    -1.70312,
+                    53.04689
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SK26",
               "entity_code": "E26000006",
               "entity_name": "Peak District",
@@ -6974,6 +10835,396 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SM70",
+              "entity_code": "W18000002",
+              "entity_name": "Pembrokeshire Coast",
+              "coverage_pct": 12.8,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -5.32628,
+                    51.65162
+                  ],
+                  [
+                    -5.33288,
+                    51.74138
+                  ],
+                  [
+                    -5.18828,
+                    51.74539
+                  ],
+                  [
+                    -5.18197,
+                    51.65562
+                  ],
+                  [
+                    -5.32628,
+                    51.65162
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SM72",
+              "entity_code": "W18000002",
+              "entity_name": "Pembrokeshire Coast",
+              "coverage_pct": 42.0,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -5.33951,
+                    51.83114
+                  ],
+                  [
+                    -5.34617,
+                    51.92089
+                  ],
+                  [
+                    -5.201,
+                    51.92493
+                  ],
+                  [
+                    -5.19462,
+                    51.83516
+                  ],
+                  [
+                    -5.33951,
+                    51.83114
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SM80",
+              "entity_code": "W18000002",
+              "entity_name": "Pembrokeshire Coast",
+              "coverage_pct": 46.1,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -5.18197,
+                    51.65562
+                  ],
+                  [
+                    -5.18828,
+                    51.74539
+                  ],
+                  [
+                    -5.04365,
+                    51.74923
+                  ],
+                  [
+                    -5.03762,
+                    51.65945
+                  ],
+                  [
+                    -5.18197,
+                    51.65562
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SM81",
+              "entity_code": "W18000002",
+              "entity_name": "Pembrokeshire Coast",
+              "coverage_pct": 34.9,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -5.18828,
+                    51.74539
+                  ],
+                  [
+                    -5.19462,
+                    51.83516
+                  ],
+                  [
+                    -5.0497,
+                    51.83902
+                  ],
+                  [
+                    -5.04365,
+                    51.74923
+                  ],
+                  [
+                    -5.18828,
+                    51.74539
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SM82",
+              "entity_code": "W18000002",
+              "entity_name": "Pembrokeshire Coast",
+              "coverage_pct": 25.0,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -5.19462,
+                    51.83516
+                  ],
+                  [
+                    -5.201,
+                    51.92493
+                  ],
+                  [
+                    -5.05579,
+                    51.9288
+                  ],
+                  [
+                    -5.0497,
+                    51.83902
+                  ],
+                  [
+                    -5.19462,
+                    51.83516
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SM83",
+              "entity_code": "W18000002",
+              "entity_name": "Pembrokeshire Coast",
+              "coverage_pct": 23.5,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -5.201,
+                    51.92493
+                  ],
+                  [
+                    -5.20741,
+                    52.0147
+                  ],
+                  [
+                    -5.06191,
+                    52.01858
+                  ],
+                  [
+                    -5.05579,
+                    51.9288
+                  ],
+                  [
+                    -5.201,
+                    51.92493
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SM93",
+              "entity_code": "W18000002",
+              "entity_name": "Pembrokeshire Coast",
+              "coverage_pct": 15.4,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -5.05579,
+                    51.9288
+                  ],
+                  [
+                    -5.06191,
+                    52.01858
+                  ],
+                  [
+                    -4.91638,
+                    52.02227
+                  ],
+                  [
+                    -4.91055,
+                    51.93248
+                  ],
+                  [
+                    -5.05579,
+                    51.9288
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SN00",
+              "entity_code": "W18000002",
+              "entity_name": "Pembrokeshire Coast",
+              "coverage_pct": 28.2,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.89324,
+                    51.6631
+                  ],
+                  [
+                    -4.89898,
+                    51.75289
+                  ],
+                  [
+                    -4.75429,
+                    51.75638
+                  ],
+                  [
+                    -4.74884,
+                    51.66657
+                  ],
+                  [
+                    -4.89324,
+                    51.6631
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SN01",
+              "entity_code": "W18000002",
+              "entity_name": "Pembrokeshire Coast",
+              "coverage_pct": 21.6,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.89898,
+                    51.75289
+                  ],
+                  [
+                    -4.90475,
+                    51.84269
+                  ],
+                  [
+                    -4.75977,
+                    51.84618
+                  ],
+                  [
+                    -4.75429,
+                    51.75638
+                  ],
+                  [
+                    -4.89898,
+                    51.75289
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SN02",
+              "entity_code": "W18000002",
+              "entity_name": "Pembrokeshire Coast",
+              "coverage_pct": 11.7,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.90475,
+                    51.84269
+                  ],
+                  [
+                    -4.91055,
+                    51.93248
+                  ],
+                  [
+                    -4.76528,
+                    51.93598
+                  ],
+                  [
+                    -4.75977,
+                    51.84618
+                  ],
+                  [
+                    -4.90475,
+                    51.84269
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SN03",
               "entity_code": "W18000002",
               "entity_name": "Pembrokeshire Coast",
@@ -7005,6 +11256,84 @@
                   [
                     -4.91055,
                     51.93248
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SN04",
+              "entity_code": "W18000002",
+              "entity_name": "Pembrokeshire Coast",
+              "coverage_pct": 18.9,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.91638,
+                    52.02227
+                  ],
+                  [
+                    -4.92224,
+                    52.11206
+                  ],
+                  [
+                    -4.77639,
+                    52.11559
+                  ],
+                  [
+                    -4.77082,
+                    52.02579
+                  ],
+                  [
+                    -4.91638,
+                    52.02227
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SN10",
+              "entity_code": "W18000002",
+              "entity_name": "Pembrokeshire Coast",
+              "coverage_pct": 19.0,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.74884,
+                    51.66657
+                  ],
+                  [
+                    -4.75429,
+                    51.75638
+                  ],
+                  [
+                    -4.60957,
+                    51.75968
+                  ],
+                  [
+                    -4.6044,
+                    51.66986
+                  ],
+                  [
+                    -4.74884,
+                    51.66657
                   ]
                 ]
               ]
@@ -7052,6 +11381,201 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SN14",
+              "entity_code": "W18000002",
+              "entity_name": "Pembrokeshire Coast",
+              "coverage_pct": 33.4,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.77082,
+                    52.02579
+                  ],
+                  [
+                    -4.77639,
+                    52.11559
+                  ],
+                  [
+                    -4.63051,
+                    52.11893
+                  ],
+                  [
+                    -4.62523,
+                    52.02912
+                  ],
+                  [
+                    -4.77082,
+                    52.02579
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SR99",
+              "entity_code": "W18000002",
+              "entity_name": "Pembrokeshire Coast",
+              "coverage_pct": 41.7,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -5.03163,
+                    51.56966
+                  ],
+                  [
+                    -5.03762,
+                    51.65945
+                  ],
+                  [
+                    -4.89324,
+                    51.6631
+                  ],
+                  [
+                    -4.88753,
+                    51.5733
+                  ],
+                  [
+                    -5.03163,
+                    51.56966
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SS09",
+              "entity_code": "W18000002",
+              "entity_name": "Pembrokeshire Coast",
+              "coverage_pct": 22.8,
+              "england": false,
+              "wales": true,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -4.88753,
+                    51.5733
+                  ],
+                  [
+                    -4.89324,
+                    51.6631
+                  ],
+                  [
+                    -4.74884,
+                    51.66657
+                  ],
+                  [
+                    -4.74341,
+                    51.57676
+                  ],
+                  [
+                    -4.88753,
+                    51.5733
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SU42",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 16.5,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.43161,
+                    50.97803
+                  ],
+                  [
+                    -1.43051,
+                    51.06794
+                  ],
+                  [
+                    -1.2878,
+                    51.06716
+                  ],
+                  [
+                    -1.28918,
+                    50.97725
+                  ],
+                  [
+                    -1.43161,
+                    50.97803
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SU51",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 29.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.29055,
+                    50.88733
+                  ],
+                  [
+                    -1.28918,
+                    50.97725
+                  ],
+                  [
+                    -1.14676,
+                    50.97629
+                  ],
+                  [
+                    -1.1484,
+                    50.88638
+                  ],
+                  [
+                    -1.29055,
+                    50.88733
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SU52",
               "entity_code": "E26000010",
               "entity_name": "South Downs",
@@ -7083,6 +11607,45 @@
                   [
                     -1.28918,
                     50.97725
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SU53",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 23.0,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.2878,
+                    51.06716
+                  ],
+                  [
+                    -1.28642,
+                    51.15708
+                  ],
+                  [
+                    -1.14344,
+                    51.15612
+                  ],
+                  [
+                    -1.1451,
+                    51.06621
+                  ],
+                  [
+                    -1.2878,
+                    51.06716
                   ]
                 ]
               ]
@@ -7161,6 +11724,45 @@
                   [
                     -1.14676,
                     50.97629
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SU63",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 15.1,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.1451,
+                    51.06621
+                  ],
+                  [
+                    -1.14344,
+                    51.15612
+                  ],
+                  [
+                    -1.00048,
+                    51.15498
+                  ],
+                  [
+                    -1.00241,
+                    51.06508
+                  ],
+                  [
+                    -1.1451,
+                    51.06621
                   ]
                 ]
               ]
@@ -7286,6 +11888,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SU80",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 21.9,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.86631,
+                    50.79405
+                  ],
+                  [
+                    -0.86413,
+                    50.88396
+                  ],
+                  [
+                    -0.72201,
+                    50.88249
+                  ],
+                  [
+                    -0.72446,
+                    50.79259
+                  ],
+                  [
+                    -0.86631,
+                    50.79405
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SU81",
               "entity_code": "E26000010",
               "entity_name": "South Downs",
@@ -7356,6 +11997,84 @@
                   [
                     -0.86194,
                     50.97387
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SU83",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 20.6,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.85973,
+                    51.06377
+                  ],
+                  [
+                    -0.85752,
+                    51.15367
+                  ],
+                  [
+                    -0.71457,
+                    51.15219
+                  ],
+                  [
+                    -0.71706,
+                    51.06229
+                  ],
+                  [
+                    -0.85973,
+                    51.06377
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SU90",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 26.0,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.72446,
+                    50.79259
+                  ],
+                  [
+                    -0.72201,
+                    50.88249
+                  ],
+                  [
+                    -0.5799,
+                    50.88085
+                  ],
+                  [
+                    -0.58263,
+                    50.79095
+                  ],
+                  [
+                    -0.72446,
+                    50.79259
                   ]
                 ]
               ]
@@ -7442,6 +12161,84 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SU93",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 15.3,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.71706,
+                    51.06229
+                  ],
+                  [
+                    -0.71457,
+                    51.15219
+                  ],
+                  [
+                    -0.57164,
+                    51.15053
+                  ],
+                  [
+                    -0.57441,
+                    51.06064
+                  ],
+                  [
+                    -0.71706,
+                    51.06229
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TQ00",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 42.8,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.58263,
+                    50.79095
+                  ],
+                  [
+                    -0.5799,
+                    50.88085
+                  ],
+                  [
+                    -0.43781,
+                    50.87904
+                  ],
+                  [
+                    -0.44081,
+                    50.78914
+                  ],
+                  [
+                    -0.58263,
+                    50.79095
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "TQ01",
               "entity_code": "E26000010",
               "entity_name": "South Downs",
@@ -7473,6 +12270,240 @@
                   [
                     -0.5799,
                     50.88085
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TQ02",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 21.1,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.57716,
+                    50.97075
+                  ],
+                  [
+                    -0.57441,
+                    51.06064
+                  ],
+                  [
+                    -0.43177,
+                    51.05881
+                  ],
+                  [
+                    -0.43479,
+                    50.96893
+                  ],
+                  [
+                    -0.57716,
+                    50.97075
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TQ10",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 41.1,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.44081,
+                    50.78914
+                  ],
+                  [
+                    -0.43781,
+                    50.87904
+                  ],
+                  [
+                    -0.29573,
+                    50.87705
+                  ],
+                  [
+                    -0.299,
+                    50.78716
+                  ],
+                  [
+                    -0.44081,
+                    50.78914
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TQ11",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 25.9,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.43781,
+                    50.87904
+                  ],
+                  [
+                    -0.43479,
+                    50.96893
+                  ],
+                  [
+                    -0.29244,
+                    50.96693
+                  ],
+                  [
+                    -0.29573,
+                    50.87705
+                  ],
+                  [
+                    -0.43781,
+                    50.87904
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TQ20",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 26.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.299,
+                    50.78716
+                  ],
+                  [
+                    -0.29573,
+                    50.87705
+                  ],
+                  [
+                    -0.15367,
+                    50.87489
+                  ],
+                  [
+                    -0.15721,
+                    50.78501
+                  ],
+                  [
+                    -0.299,
+                    50.78716
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TQ21",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 41.8,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.29573,
+                    50.87705
+                  ],
+                  [
+                    -0.29244,
+                    50.96693
+                  ],
+                  [
+                    -0.15011,
+                    50.96476
+                  ],
+                  [
+                    -0.15367,
+                    50.87489
+                  ],
+                  [
+                    -0.29573,
+                    50.87705
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TQ30",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 43.6,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.15721,
+                    50.78501
+                  ],
+                  [
+                    -0.15367,
+                    50.87489
+                  ],
+                  [
+                    -0.01163,
+                    50.87255
+                  ],
+                  [
+                    -0.01544,
+                    50.78268
+                  ],
+                  [
+                    -0.15721,
+                    50.78501
                   ]
                 ]
               ]
@@ -7559,6 +12590,240 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "TQ41",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 16.0,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -0.01163,
+                    50.87255
+                  ],
+                  [
+                    -0.00779,
+                    50.96242
+                  ],
+                  [
+                    0.1345,
+                    50.95991
+                  ],
+                  [
+                    0.1304,
+                    50.87005
+                  ],
+                  [
+                    -0.01163,
+                    50.87255
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TQ50",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 42.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.12631,
+                    50.78018
+                  ],
+                  [
+                    0.1304,
+                    50.87005
+                  ],
+                  [
+                    0.2724,
+                    50.86737
+                  ],
+                  [
+                    0.26804,
+                    50.77751
+                  ],
+                  [
+                    0.12631,
+                    50.78018
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TV59",
+              "entity_code": "E26000010",
+              "entity_name": "South Downs",
+              "coverage_pct": 33.6,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    0.12224,
+                    50.69032
+                  ],
+                  [
+                    0.12631,
+                    50.78018
+                  ],
+                  [
+                    0.26804,
+                    50.77751
+                  ],
+                  [
+                    0.2637,
+                    50.68766
+                  ],
+                  [
+                    0.12224,
+                    50.69032
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TG30",
+              "entity_code": "E26000007",
+              "entity_name": "The Broads",
+              "coverage_pct": 27.9,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    1.39095,
+                    52.54922
+                  ],
+                  [
+                    1.39789,
+                    52.63896
+                  ],
+                  [
+                    1.54539,
+                    52.63464
+                  ],
+                  [
+                    1.53815,
+                    52.54491
+                  ],
+                  [
+                    1.39095,
+                    52.54922
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TG31",
+              "entity_code": "E26000007",
+              "entity_name": "The Broads",
+              "coverage_pct": 32.5,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    1.39789,
+                    52.63896
+                  ],
+                  [
+                    1.40487,
+                    52.7287
+                  ],
+                  [
+                    1.55267,
+                    52.72436
+                  ],
+                  [
+                    1.54539,
+                    52.63464
+                  ],
+                  [
+                    1.39789,
+                    52.63896
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TG32",
+              "entity_code": "E26000007",
+              "entity_name": "The Broads",
+              "coverage_pct": 15.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    1.40487,
+                    52.7287
+                  ],
+                  [
+                    1.41189,
+                    52.81844
+                  ],
+                  [
+                    1.55999,
+                    52.81408
+                  ],
+                  [
+                    1.55267,
+                    52.72436
+                  ],
+                  [
+                    1.40487,
+                    52.7287
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "TG40",
               "entity_code": "E26000007",
               "entity_name": "The Broads",
@@ -7590,6 +12855,162 @@
                   [
                     1.53815,
                     52.54491
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TG41",
+              "entity_code": "E26000007",
+              "entity_name": "The Broads",
+              "coverage_pct": 40.1,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    1.54539,
+                    52.63464
+                  ],
+                  [
+                    1.55267,
+                    52.72436
+                  ],
+                  [
+                    1.70043,
+                    52.71984
+                  ],
+                  [
+                    1.69285,
+                    52.63013
+                  ],
+                  [
+                    1.54539,
+                    52.63464
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TG42",
+              "entity_code": "E26000007",
+              "entity_name": "The Broads",
+              "coverage_pct": 26.7,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    1.55267,
+                    52.72436
+                  ],
+                  [
+                    1.55999,
+                    52.81408
+                  ],
+                  [
+                    1.70805,
+                    52.80954
+                  ],
+                  [
+                    1.70043,
+                    52.71984
+                  ],
+                  [
+                    1.55267,
+                    52.72436
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TM39",
+              "entity_code": "E26000007",
+              "entity_name": "The Broads",
+              "coverage_pct": 15.0,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    1.38405,
+                    52.45948
+                  ],
+                  [
+                    1.39095,
+                    52.54922
+                  ],
+                  [
+                    1.53815,
+                    52.54491
+                  ],
+                  [
+                    1.53094,
+                    52.45518
+                  ],
+                  [
+                    1.38405,
+                    52.45948
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "TM49",
+              "entity_code": "E26000007",
+              "entity_name": "The Broads",
+              "coverage_pct": 41.3,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    1.53094,
+                    52.45518
+                  ],
+                  [
+                    1.53815,
+                    52.54491
+                  ],
+                  [
+                    1.6853,
+                    52.54041
+                  ],
+                  [
+                    1.6778,
+                    52.4507
+                  ],
+                  [
+                    1.53094,
+                    52.45518
                   ]
                 ]
               ]
@@ -7793,6 +13214,84 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "NZ00",
+              "entity_code": "E26000012",
+              "entity_name": "Yorkshire Dales",
+              "coverage_pct": 22.7,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.00151,
+                    54.39547
+                  ],
+                  [
+                    -2.00151,
+                    54.48534
+                  ],
+                  [
+                    -1.84716,
+                    54.48525
+                  ],
+                  [
+                    -1.84749,
+                    54.39538
+                  ],
+                  [
+                    -2.00151,
+                    54.39547
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SD67",
+              "entity_code": "E26000012",
+              "entity_name": "Yorkshire Dales",
+              "coverage_pct": 42.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.61353,
+                    54.12429
+                  ],
+                  [
+                    -2.61486,
+                    54.21416
+                  ],
+                  [
+                    -2.46153,
+                    54.21485
+                  ],
+                  [
+                    -2.46053,
+                    54.12498
+                  ],
+                  [
+                    -2.61353,
+                    54.12429
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SD68",
               "entity_code": "E26000012",
               "entity_name": "Yorkshire Dales",
@@ -7863,6 +13362,45 @@
                   [
                     -2.6162,
                     54.30403
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SD76",
+              "entity_code": "E26000012",
+              "entity_name": "Yorkshire Dales",
+              "coverage_pct": 14.9,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.45953,
+                    54.0351
+                  ],
+                  [
+                    -2.46053,
+                    54.12498
+                  ],
+                  [
+                    -2.30752,
+                    54.12546
+                  ],
+                  [
+                    -2.30686,
+                    54.03559
+                  ],
+                  [
+                    -2.45953,
+                    54.0351
                   ]
                 ]
               ]
@@ -7980,6 +13518,45 @@
                   [
                     -2.46253,
                     54.30472
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SD85",
+              "entity_code": "E26000012",
+              "entity_name": "Yorkshire Dales",
+              "coverage_pct": 20.8,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.3062,
+                    53.94571
+                  ],
+                  [
+                    -2.30686,
+                    54.03559
+                  ],
+                  [
+                    -2.15417,
+                    54.03588
+                  ],
+                  [
+                    -2.15384,
+                    53.94601
+                  ],
+                  [
+                    -2.3062,
+                    53.94571
                   ]
                 ]
               ]
@@ -8417,6 +13994,45 @@
           {
             "type": "Feature",
             "properties": {
+              "bng_ref": "SE07",
+              "entity_code": "E26000012",
+              "entity_name": "Yorkshire Dales",
+              "coverage_pct": 26.0,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.00149,
+                    54.12586
+                  ],
+                  [
+                    -2.0015,
+                    54.21573
+                  ],
+                  [
+                    -1.84815,
+                    54.21564
+                  ],
+                  [
+                    -1.84848,
+                    54.12576
+                  ],
+                  [
+                    -2.00149,
+                    54.12586
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
               "bng_ref": "SE08",
               "entity_code": "E26000012",
               "entity_name": "Yorkshire Dales",
@@ -8491,13 +14107,52 @@
                 ]
               ]
             }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SE18",
+              "entity_code": "E26000012",
+              "entity_name": "Yorkshire Dales",
+              "coverage_pct": 16.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.84815,
+                    54.21564
+                  ],
+                  [
+                    -1.84782,
+                    54.30551
+                  ],
+                  [
+                    -1.69415,
+                    54.30522
+                  ],
+                  [
+                    -1.69481,
+                    54.21535
+                  ],
+                  [
+                    -1.84815,
+                    54.21564
+                  ]
+                ]
+              ]
+            }
           }
         ]
       }
     },
     {
       "id": "af822b29-f7c0-403f-ba51-3961374c0a1f",
-      "name": "Peak District (10km, >=50%)",
+      "name": "Peak District (10km, >=10%)",
       "type": "geojson",
       "visible": true,
       "opacity": 1,
@@ -8642,7 +14297,7 @@
         "sourceKind": "sql-query",
         "sqlQuery": {
           "engine": "duckdb",
-          "sql": "SELECT\n  g.bng_ref,\n  b.entity_code,\n  b.entity_name,\n  round(b.coverage_pct, 1) AS coverage_pct,\n  g.england,\n  g.wales,\n  g.scotland,\n  ST_Transform(g.geometry, 'EPSG:27700', 'EPSG:4326', always_xy := true) AS geometry\nFROM read_parquet('https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet') AS g\nJOIN read_parquet('https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_admin_bridge.parquet') AS b\n  ON g.bng_ref = b.bng_ref\nWHERE b.resolution = '10km'\n  AND b.domain = 'national_park'\n  AND b.entity_name = 'Peak District'\n  AND b.coverage_pct >= 50\nORDER BY g.bng_ref"
+          "sql": "SELECT\n  g.bng_ref,\n  b.entity_code,\n  b.entity_name,\n  round(b.coverage_pct, 1) AS coverage_pct,\n  g.england,\n  g.wales,\n  g.scotland,\n  ST_Transform(g.geometry, 'EPSG:27700', 'EPSG:4326', always_xy := true) AS geometry\nFROM read_parquet('https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet') AS g\nJOIN read_parquet('https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_admin_bridge.parquet') AS b\n  ON g.bng_ref = b.bng_ref\nWHERE b.resolution = '10km'\n  AND b.domain = 'national_park'\n  AND b.entity_name = 'Peak District'\n  AND b.coverage_pct >= 10\nORDER BY g.bng_ref"
         }
       },
       "source": {
@@ -8685,6 +14340,162 @@
                   [
                     -2.00147,
                     53.4967
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SE10",
+              "entity_code": "E26000006",
+              "entity_name": "Peak District",
+              "coverage_pct": 40.6,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.85073,
+                    53.49661
+                  ],
+                  [
+                    -1.85041,
+                    53.58649
+                  ],
+                  [
+                    -1.69936,
+                    53.58621
+                  ],
+                  [
+                    -1.69999,
+                    53.49633
+                  ],
+                  [
+                    -1.85073,
+                    53.49661
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SJ96",
+              "entity_code": "E26000006",
+              "entity_name": "Peak District",
+              "coverage_pct": 45.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.15093,
+                    53.13706
+                  ],
+                  [
+                    -2.15125,
+                    53.22695
+                  ],
+                  [
+                    -2.00146,
+                    53.22704
+                  ],
+                  [
+                    -2.00145,
+                    53.13715
+                  ],
+                  [
+                    -2.15093,
+                    53.13706
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SJ97",
+              "entity_code": "E26000006",
+              "entity_name": "Peak District",
+              "coverage_pct": 48.3,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.15125,
+                    53.22695
+                  ],
+                  [
+                    -2.15157,
+                    53.31683
+                  ],
+                  [
+                    -2.00146,
+                    53.31693
+                  ],
+                  [
+                    -2.00146,
+                    53.22704
+                  ],
+                  [
+                    -2.15125,
+                    53.22695
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SJ98",
+              "entity_code": "E26000006",
+              "entity_name": "Peak District",
+              "coverage_pct": 12.5,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.15157,
+                    53.31683
+                  ],
+                  [
+                    -2.15189,
+                    53.40672
+                  ],
+                  [
+                    -2.00147,
+                    53.40682
+                  ],
+                  [
+                    -2.00146,
+                    53.31693
+                  ],
+                  [
+                    -2.15157,
+                    53.31683
                   ]
                 ]
               ]
@@ -8763,6 +14574,45 @@
                   [
                     -2.00145,
                     53.13715
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SK07",
+              "entity_code": "E26000006",
+              "entity_name": "Peak District",
+              "coverage_pct": 48.4,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -2.00146,
+                    53.22704
+                  ],
+                  [
+                    -2.00146,
+                    53.31693
+                  ],
+                  [
+                    -1.85136,
+                    53.31684
+                  ],
+                  [
+                    -1.85167,
+                    53.22695
+                  ],
+                  [
+                    -2.00146,
+                    53.22704
                   ]
                 ]
               ]
@@ -9036,6 +14886,45 @@
                   [
                     -1.85104,
                     53.40672
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "type": "Feature",
+            "properties": {
+              "bng_ref": "SK25",
+              "entity_code": "E26000006",
+              "entity_name": "Peak District",
+              "coverage_pct": 27.6,
+              "england": true,
+              "wales": false,
+              "scotland": false
+            },
+            "geometry": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -1.70312,
+                    53.04689
+                  ],
+                  [
+                    -1.7025,
+                    53.13678
+                  ],
+                  [
+                    -1.55303,
+                    53.13632
+                  ],
+                  [
+                    -1.55396,
+                    53.04643
+                  ],
+                  [
+                    -1.70312,
+                    53.04689
                   ]
                 ]
               ]

@@ -440,7 +440,7 @@ def generate_national_parks_bridge(
         WHERE
             b.resolution = '10km'
             AND b.domain = 'national_park'
-            AND b.coverage_pct >= 50
+            AND b.coverage_pct >= 10
         ORDER BY b.entity_name, g.bng_ref
     """).fetchall()
 
@@ -455,8 +455,8 @@ def generate_national_parks_bridge(
 
     parts: list[str] = [
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-40 -1385 780 1445" width="780" height="1445" role="img" aria-labelledby="title desc">',
-        '  <title id="title">OSGB Grids Plus — National Parks lookup example (10km, ≥50% coverage)</title>',
-        '  <desc id="desc">Great Britain 10km grid squares matched to national parks via the lookup table (at least 50% coverage), with Peak District highlighted.</desc>',
+        '  <title id="title">OSGB Grids Plus — National Parks lookup example (10km, ≥10% coverage)</title>',
+        '  <desc id="desc">Great Britain 10km grid squares matched to national parks via the lookup table (at least 10% coverage), with Peak District highlighted.</desc>',
         "  <style>",
         "    svg { background: #f8fafc; font-family: system-ui, -apple-system, sans-serif; }",
         "    .title { font-size: 26px; font-weight: 700; fill: #0f172a; }",
@@ -470,7 +470,7 @@ def generate_national_parks_bridge(
         "    .attr { font-size: 11px; fill: #64748b; }",
         "  </style>",
         '  <text x="0" y="-1348" class="title">National Parks — 10km Lookup Example</text>',
-        f'  <text x="0" y="-1324" class="subtitle">British National Grid (EPSG:27700) · {n_np:,} squares ≥50% in a national park ({n_peak:,} in Peak District)</text>',
+        f'  <text x="0" y="-1324" class="subtitle">British National Grid (EPSG:27700) · {n_np:,} squares ≥10% in a national park ({n_peak:,} in Peak District)</text>',
         '  <rect x="0" y="-1300" width="700" height="1300" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.2" stroke-opacity="1" class="bng-frame" />',
         '  <g id="land" fill="#e2e8f0" stroke="#94a3b8" stroke-width="0.7">',
     ]
@@ -493,9 +493,9 @@ def generate_national_parks_bridge(
         [
             '  <g id="legend">',
             '    <rect x="0" y="14" width="16" height="16" fill="#15803d" fill-opacity="0.62" stroke="#14532d" stroke-width="0.8" />',
-            '    <text x="22" y="22" class="legend-text">National parks (10km, ≥50%)</text>',
+            '    <text x="22" y="22" class="legend-text">National parks (10km, ≥10%)</text>',
             '    <rect x="220" y="14" width="16" height="16" fill="#f59e0b" fill-opacity="0.82" stroke="#92400e" stroke-width="1.0" />',
-            '    <text x="242" y="22" class="legend-text">Peak District (10km, ≥50%)</text>',
+            '    <text x="242" y="22" class="legend-text">Peak District (10km, ≥10%)</text>',
             '    <rect x="425" y="14" width="16" height="16" fill="#e2e8f0" stroke="#94a3b8" stroke-width="0.7" />',
             '    <text x="447" y="22" class="legend-text">Great Britain</text>',
             '    <text x="0" y="46" class="attr">Contains OS, ONS &amp; national park data © Crown copyright 2026 (OGL v3.0). Generated via DuckDB ST_AsSVG.</text>',

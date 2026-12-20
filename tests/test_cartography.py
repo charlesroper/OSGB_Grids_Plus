@@ -153,7 +153,7 @@ def test_build_cartography_generates_valid_svgs_on_synthetic_data(tmp_path: Path
 
     bridge_root = _parse_valid_svg(out_dir / "national_parks_bridge.svg")
     bridge_texts = {(el.text or "").strip() for el in bridge_root.findall(f".//{SVG_NS}text")}
-    assert any("1 squares ≥50% in a national park (1 in Peak District)" in t for t in bridge_texts)
+    assert any("1 squares ≥10% in a national park (1 in Peak District)" in t for t in bridge_texts)
 
 
 def test_committed_cartography_assets_are_valid_and_under_100kb() -> None:
