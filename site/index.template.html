@@ -202,7 +202,7 @@ WHERE b.resolution = '10km'
   AND b.coverage_pct &gt;= 50
 ORDER BY g.bng_ref;</code></pre>
         <p class="govuk-body">
-          For browser previews, pass a Hugging Face CORS URL into <a class="govuk-link" href="https://web.geolibre.app">GeoLibre</a> or <a class="govuk-link" href="https://rustgis.app">RustGIS</a>, or download canonical assets from <a class="govuk-link" href="{{RELEASE_PAGE_URL}}">GitHub Releases</a> for QGIS and desktop GIS. Swap <code>/resolve/main/</code> for a bare <strong>CalVer</strong> tag to pin a mirror snapshot.
+          Open the 10km grid in your browser via Hugging Face CORS in <a class="govuk-link" href="https://web.geolibre.app/?data={{HF_RESOLVE_BASE}}/bng_grid_10km.parquet">GeoLibre</a> or <a class="govuk-link" href="https://web.rustgis.app/?data={{HF_RESOLVE_BASE}}/bng_grid_10km.parquet">RustGIS</a>, or download canonical assets from <a class="govuk-link" href="{{RELEASE_PAGE_URL}}">GitHub Releases</a> for QGIS and desktop GIS. Swap <code>/resolve/main/</code> for a bare <strong>CalVer</strong> tag to pin a mirror snapshot.
         </p>
       </section>
 

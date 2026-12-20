@@ -137,6 +137,14 @@ def test_render_site_html_injects_stats_and_keeps_domain_union():
         "charlesroper/osgb-grids-plus-vice-county/resolve/main/bng_admin_bridge_vice_county.parquet"
         in html
     )
+    assert (
+        "https://web.geolibre.app/?data=https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet"
+        in html
+    )
+    assert (
+        "https://web.rustgis.app/?data=https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet"
+        in html
+    )
     assert "INSTALL httpfs; LOAD httpfs;" in html
     assert "INSTALL spatial; LOAD spatial;" in html
     assert "SET geometry_always_xy = true;" in html
