@@ -30,8 +30,8 @@ Every release on the [Releases page](https://github.com/charlesroper/OSGB_Grids_
 
 - **DuckDB CLI, UI or Python (no download needed):** Query the `Latest` release URLs directly over HTTPS with DuckDB `httpfs` and `spatial` (see the SQL recipe below).
 - **QGIS:** Drag downloaded `.parquet` files (or `osgb_grids.gpkg`) straight on to the map canvas, or open remote `.parquet` URLs through **Layer** -> **Add Layer** -> **Add Vector Layer**.
-- **GeoLibre ([preview 10km grid](https://web.geolibre.app/?data=https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet)):** Open any mirrored `.parquet` file directly in the browser with `?data=<hf-url>` to inspect the map and run DuckDB-WASM SQL queries locally.
-- **RustGIS ([preview 10km grid](https://web.rustgis.app/?data=https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet)):** Open any mirrored `.parquet` file in the browser with `?data=<hf-url>`, or use the desktop and mobile apps ([rustgis.app](https://rustgis.app)) for GPU-rendered `EPSG:27700` inspection and print layouts.
+- **GeoLibre ([open 10km explorer](https://web.geolibre.app/?url=https://charlesroper.github.io/OSGB_Grids_Plus/osgb_grids_plus_10km.geolibre.json) | [raw 10km grid](https://web.geolibre.app/?data=https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet)):** Open the pre-styled 10km project (with National Parks and Peak District SQL layers) via `?url=<project-json>`, or open any mirrored `.parquet` file directly with `?data=<hf-url>` to run DuckDB-WASM SQL queries locally.
+- **RustGIS ([rustgis.app](https://rustgis.app)):** Use the desktop and mobile apps for GPU-rendered `EPSG:27700` inspection and print layouts (`web.rustgis.app` currently rejects cross-origin `302` redirects from Hugging Face `/resolve/main/...` URLs).
 
 ## What is inside the data
 

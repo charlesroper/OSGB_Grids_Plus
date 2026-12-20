@@ -301,7 +301,7 @@ def assemble_site(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     atomic_write_text(out_dir / "index.html", html_out)
-    for asset_name in ("styles.css", "theme.js"):
+    for asset_name in ("styles.css", "theme.js", "osgb_grids_plus_10km.geolibre.json"):
         shutil.copy2(site_dir / asset_name, out_dir / asset_name)
     # Copy only llms.txt (single source of truth; skip llms-full.txt per ADR-0004).
     shutil.copy2(llms_path, out_dir / "llms.txt")

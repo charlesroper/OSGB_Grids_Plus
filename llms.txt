@@ -7,8 +7,9 @@
 - [Landing site](https://charlesroper.github.io/OSGB_Grids_Plus/): live release summary, schemas and download links.
 - [Hugging Face Datasets mirror (permissive)](https://huggingface.co/datasets/charlesroper/osgb-grids-plus): CORS-enabled Parquet files (`CC-BY-4.0` / `OGL-UK-3.0`), Dataset Viewer and [MLCroissant](https://huggingface.co/api/datasets/charlesroper/osgb-grids-plus/croissant).
 - [Hugging Face Datasets mirror (vice_county)](https://huggingface.co/datasets/charlesroper/osgb-grids-plus-vice-county): CORS-enabled `bng_admin_bridge_vice_county.parquet` (`GPL-3.0-only`), Dataset Viewer and [MLCroissant](https://huggingface.co/api/datasets/charlesroper/osgb-grids-plus-vice-county/croissant).
-- [GeoLibre browser preview (10km grid)](https://web.geolibre.app/?data=https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet): opens the mirrored 10km GeoParquet directly via `?data=`.
-- [RustGIS browser preview (10km grid)](https://web.rustgis.app/?data=https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet): opens the mirrored 10km GeoParquet directly via `?data=`.
+- [GeoLibre browser preview (10km explorer)](https://web.geolibre.app/?url=https://charlesroper.github.io/OSGB_Grids_Plus/osgb_grids_plus_10km.geolibre.json): opens the pre-styled 10km project (with National Parks and Peak District DuckDB SQL layers) via `?url=`.
+- [GeoLibre browser preview (raw 10km grid)](https://web.geolibre.app/?data=https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet): opens the mirrored 10km GeoParquet directly via `?data=`.
+- [RustGIS](https://rustgis.app): desktop and mobile GIS app for `EPSG:27700` inspection (`web.rustgis.app` rejects Hugging Face cross-origin `302` redirects).
 
 `manifest.json` and `datapackage.json` remain anchored to canonical GitHub Releases URLs. Swap `/resolve/main/` for a bare CalVer tag to pin a mirror snapshot.
 

@@ -138,13 +138,14 @@ def test_render_site_html_injects_stats_and_keeps_domain_union():
         in html
     )
     assert (
-        "https://web.geolibre.app/?data=https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet"
+        "https://web.geolibre.app/?url=https://charlesroper.github.io/OSGB_Grids_Plus/osgb_grids_plus_10km.geolibre.json"
         in html
     )
     assert (
-        "https://web.rustgis.app/?data=https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet"
+        "https://web.geolibre.app/?data=https://huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/bng_grid_10km.parquet"
         in html
     )
+    assert "web.rustgis.app/?data=" not in html
     assert "https://shell.duckdb.org/#queries=v0," in html
     assert "INSTALL httpfs; LOAD httpfs;" in html
     assert "INSTALL spatial; LOAD spatial;" in html
@@ -211,6 +212,7 @@ def test_cli_main_exercises_all_flags_and_skips_llms_full(tmp_path: Path):
     site_src.mkdir()
     (site_src / "styles.css").write_text("/* css */\n", encoding="utf-8")
     (site_src / "theme.js").write_text("// js\n", encoding="utf-8")
+    (site_src / "osgb_grids_plus_10km.geolibre.json").write_text("{}", encoding="utf-8")
     template_path = site_src / "custom.html"
     template_path.write_text("<p>{{RELEASE_TAG_LABEL}} {{RELEASE_DATE}}</p>", encoding="utf-8")
     manifest_path = tmp_path / "m.json"
@@ -252,6 +254,7 @@ def test_cli_main_exercises_all_flags_and_skips_llms_full(tmp_path: Path):
     assert (out_dir / "index.html").read_text(encoding="utf-8") == "<p>2026.05.2 2026-05-03</p>"
     assert (out_dir / "styles.css").read_text(encoding="utf-8") == "/* css */\n"
     assert (out_dir / "theme.js").read_text(encoding="utf-8") == "// js\n"
+    assert (out_dir / "osgb_grids_plus_10km.geolibre.json").read_text(encoding="utf-8") == "{}"
     assert (out_dir / "llms.txt").read_text(encoding="utf-8") == "# OSGB Grids Plus\n"
     assert not (out_dir / "llms-full.txt").exists()
     assert (out_dir / ".nojekyll").is_file()
