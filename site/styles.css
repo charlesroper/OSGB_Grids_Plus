@@ -91,6 +91,16 @@
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
   }
 
+  code {
+    font-size: 0.875em;
+    overflow-wrap: anywhere;
+  }
+
+  pre code {
+    font-size: inherit;
+    overflow-wrap: normal;
+  }
+
   .govuk-heading-xl,
   .govuk-heading-l,
   .govuk-heading-s {
@@ -447,7 +457,7 @@
   }
 
   .data-table code {
-    font-size: 0.9375rem;
+    overflow-wrap: normal;
   }
 
   .asset-links {
