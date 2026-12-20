@@ -80,8 +80,14 @@
       </div>
 
       <p class="govuk-body">
-        Download everything – including the QGIS-ready GeoPackage and source boundary files – from GitHub Releases. Hugging Face hosts copies of the GeoParquet files so web maps and browser tools can read them directly. Because Watsonian vice-counties use a different licence ({{VICE_COUNTY_LICENCE}}), their lookup file sits in a separate Hugging Face repository (<a class="govuk-link" href="{{HF_VC_REPO_URL}}"><code>{{HF_VC_REPO_ID}}</code></a>).
+        Download everything – including the QGIS-ready GeoPackage and source boundary files – from GitHub Releases. Because Watsonian vice-counties use a different licence ({{VICE_COUNTY_LICENCE}}), their lookup file sits in a separate Hugging Face repository (<a class="govuk-link" href="{{HF_VC_REPO_URL}}"><code>{{HF_VC_REPO_ID}}</code></a>).
       </p>
+
+      <div class="govuk-inset-text">
+        <p class="govuk-body">
+          <strong>Why are the files also on Hugging Face?</strong> Web browsers use a security rule called CORS (Cross-Origin Resource Sharing) that blocks one website from reading files hosted on another unless that host grants permission. GitHub Releases does not grant that permission for direct browser requests, so browser-based tools such as GeoLibre cannot open those links directly. Hugging Face mirrors the GeoParquet files with CORS turned on so you can view and query them in your browser without downloading them.
+        </p>
+      </div>
 
       <section aria-labelledby="maps-heading">
         <h2 class="govuk-heading-l" id="maps-heading">Coverage previews</h2>
@@ -97,6 +103,12 @@
               <img src="assets/coastal_hectad_inset.svg" alt="Zoomed-in map of coastal 10km square SS48 showing DINTY tetrads (2km squares) and 1km land and sea squares" loading="lazy">
             </div>
             <figcaption class="map-card__caption">Zoomed-in view of coastal 10km square <code>SS48</code>, showing DINTY tetrads (2km squares) and 1km land and sea squares.</figcaption>
+          </figure>
+          <figure class="map-card">
+            <div class="map-card__frame">
+              <img src="assets/national_parks_bridge.svg" alt="Map of Great Britain showing 10km grid squares where at least 50% of the square lies inside a national park, with Peak District highlighted" loading="lazy">
+            </div>
+            <figcaption class="map-card__caption">Lookup example: 10km grid squares with at least 50% inside a national park (Peak District in amber). <a class="govuk-link" href="https://web.geolibre.app/?url={{PAGES_URL}}osgb_grids_plus_10km.geolibre.json">Explore interactively in GeoLibre</a>.</figcaption>
           </figure>
         </div>
       </section>
