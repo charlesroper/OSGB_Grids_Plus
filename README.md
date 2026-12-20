@@ -103,8 +103,8 @@ Modern QGIS (Windows and most Linux installers) opens spatial `.parquet` layers 
 #### Load GeoParquet directly (smallest download)
 
 1. Download a grid layer (for example `bng_grid_10km.parquet`, `68KB`) and `bng_admin_bridge.parquet` (`7.8MB`).
-   For Watsonian vice-counties, download `bng_admin_bridge_vice_county.parquet` (`2.0MB`) instead.
-2. Drag both `.parquet` files on to the QGIS map canvas, or open them via **Layer** -> **Add Layer** -> **Add Vector Layer**.
+   For Watsonian vice-counties, download `bng_admin_bridge_vice_county.parquet` (`2.0MB`) as well.
+2. Drag the `.parquet` files on to the QGIS map canvas, or open them via **Layer** -> **Add Layer** -> **Add Vector Layer**.
 
 To stream a remote file directly over HTTPS, open **Add Vector Layer** and select **Protocol: HTTP(S), cloud, etc.** Alternatively, select **File** with `/vsicurl/https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_10km.parquet`.
 
