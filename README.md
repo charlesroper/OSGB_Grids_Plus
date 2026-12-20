@@ -111,14 +111,16 @@ To stream a remote file directly over HTTPS, open **Add Vector Layer** and selec
 `bng_admin_bridge` has 1.46m rows across seven resolutions and six **Domains**, so a one-to-one QGIS **Layer Join** is slow and drops shared tiles. Filter with a QGIS **Virtual Layer** instead (**Layer** -> **Create Layer** -> **New Virtual Layer**):
 
 ```sql
-SELECT g.*, b.entity_code, b.entity_name, ROUND(b.coverage_pct, 1) AS coverage_pct
+SELECT
+    g.*, b.entity_code, b.entity_name, round(b.coverage_pct, 1) AS coverage_pct
 FROM bng_grid_10km AS g
 JOIN bng_admin_bridge AS b
-  ON g.bng_ref = b.bng_ref
-WHERE b.resolution = '10km'
-  AND b.domain = 'national_park'
-  AND b.entity_name = 'Peak District'
-  AND b.coverage_pct >= 50;
+    ON g.bng_ref = b.bng_ref
+WHERE
+    b.resolution = '10km'
+    AND b.domain = 'national_park'
+    AND b.entity_name = 'Peak District'
+    AND b.coverage_pct >= 50;
 ```
 
 For Watsonian vice-counties, join `bng_admin_bridge_vice_county` (`346,955` rows, `GPL-3.0-only`). Filter on `b.domain = 'vice_county'` (for example `'West Cornwall'`).
@@ -136,14 +138,21 @@ SET geometry_always_xy = true;
 SET geometry_minimum_shredding_size = 0;
 
 -- Preview 10km Hectads at least 50% covered by the Peak District (OGL-UK-3.0)
-SELECT g.bng_ref, b.entity_name, ROUND(b.coverage_pct, 1) AS coverage_pct
-FROM read_parquet('https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_10km.parquet') AS g
-JOIN read_parquet('https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_admin_bridge.parquet') AS b
-  ON g.bng_ref = b.bng_ref
-WHERE b.resolution = '10km'
-  AND b.domain = 'national_park'
-  AND b.entity_name = 'Peak District'
-  AND b.coverage_pct >= 50
+SELECT g.bng_ref, b.entity_name, round(b.coverage_pct, 1) AS coverage_pct
+FROM
+    read_parquet(
+        'https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_10km.parquet'
+    ) AS g
+JOIN
+    read_parquet(
+        'https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_admin_bridge.parquet'
+    ) AS b
+    ON g.bng_ref = b.bng_ref
+WHERE
+    b.resolution = '10km'
+    AND b.domain = 'national_park'
+    AND b.entity_name = 'Peak District'
+    AND b.coverage_pct >= 50
 ORDER BY g.bng_ref;
 ```
 
@@ -151,13 +160,24 @@ With `httpfs` and `spatial` loaded as above, query Watsonian vice-counties from 
 
 ```sql
 -- Preview 10km Hectads in Watsonian vice-county West Cornwall (GPL-3.0-only)
-SELECT g.bng_ref, b.entity_code, b.entity_name, ROUND(b.coverage_pct, 1) AS coverage_pct
-FROM read_parquet('https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_10km.parquet') AS g
-JOIN read_parquet('https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_admin_bridge_vice_county.parquet') AS b
-  ON g.bng_ref = b.bng_ref
-WHERE b.resolution = '10km'
-  AND b.domain = 'vice_county'
-  AND b.entity_name = 'West Cornwall'
+SELECT
+    g.bng_ref,
+    b.entity_code,
+    b.entity_name,
+    round(b.coverage_pct, 1) AS coverage_pct
+FROM
+    read_parquet(
+        'https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_10km.parquet'
+    ) AS g
+JOIN
+    read_parquet(
+        'https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_admin_bridge_vice_county.parquet'
+    ) AS b
+    ON g.bng_ref = b.bng_ref
+WHERE
+    b.resolution = '10km'
+    AND b.domain = 'vice_county'
+    AND b.entity_name = 'West Cornwall'
 ORDER BY g.bng_ref;
 ```
 
@@ -165,7 +185,10 @@ To find **Entity** codes, names, licences and bridge files across all seven **Do
 
 ```sql
 SELECT domain, entity_code, entity_name, licence, target_bridge_file
-FROM read_parquet('https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_entities.parquet')
+FROM
+    read_parquet(
+        'https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_entities.parquet'
+    )
 WHERE entity_name ILIKE '%Cornwall%'
 ORDER BY domain, entity_code;
 ```
@@ -174,14 +197,25 @@ Export a 1km slice to a local GeoParquet (`EPSG:27700`) or GeoPackage file. For 
 
 ```sql
 COPY (
-    SELECT g.*, b.entity_code, b.entity_name, ROUND(b.coverage_pct, 2) AS coverage_pct
-    FROM read_parquet('https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_1km.parquet') AS g
-    JOIN read_parquet('https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_admin_bridge.parquet') AS b
-      ON g.bng_ref = b.bng_ref
-    WHERE b.resolution = '1km'
-      AND b.domain = 'national_park'
-      AND b.entity_name = 'Peak District'
-      AND b.coverage_pct >= 50
+    SELECT
+        g.*,
+        b.entity_code,
+        b.entity_name,
+        round(b.coverage_pct, 2) AS coverage_pct
+    FROM
+        read_parquet(
+            'https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_1km.parquet'
+        ) AS g
+    JOIN
+        read_parquet(
+            'https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_admin_bridge.parquet'
+        ) AS b
+        ON g.bng_ref = b.bng_ref
+    WHERE
+        b.resolution = '1km'
+        AND b.domain = 'national_park'
+        AND b.entity_name = 'Peak District'
+        AND b.coverage_pct >= 50
 ) TO 'peak_district_1km.parquet' (FORMAT PARQUET);
 -- Or replace the target line with: TO 'peak_district_1km.gpkg' (FORMAT GDAL, DRIVER 'GPKG');
 -- DuckDB's GDAL GeoPackage export preserves EPSG:27700 automatically; add SRS 'EPSG:27700' if needed.
@@ -190,7 +224,13 @@ COPY (
 With `httpfs` and `spatial` loaded as above, export Parquet-only `bng_admin_bridge_vice_county.parquet` to GeoPackage. Join to a grid layer if you need polygons:
 
 ```sql
-COPY (SELECT * FROM read_parquet('https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_admin_bridge_vice_county.parquet')) TO 'bng_admin_bridge_vice_county.gpkg' (FORMAT GDAL, DRIVER 'GPKG', LAYER_NAME 'bng_admin_bridge_vice_county');
+COPY (
+    SELECT *
+    FROM
+        read_parquet(
+            'https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_admin_bridge_vice_county.parquet'
+        )
+) TO 'bng_admin_bridge_vice_county.gpkg' (FORMAT GDAL, DRIVER 'GPKG', LAYER_NAME 'bng_admin_bridge_vice_county');
 ```
 
 ### Python (`duckdb`)
@@ -206,13 +246,20 @@ con.execute("SET geometry_always_xy = true;")
 con.execute("SET geometry_minimum_shredding_size = 0;")
 
 rows = con.execute("""
-    SELECT g.bng_ref, b.entity_name, ROUND(b.coverage_pct, 1) AS coverage_pct
-    FROM read_parquet('https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_10km.parquet') AS g
-    JOIN read_parquet('https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_admin_bridge.parquet') AS b
-      ON g.bng_ref = b.bng_ref
-    WHERE b.resolution = '10km'
-      AND b.domain = 'county_unitary'
-      AND b.entity_name = 'Cornwall'
+    SELECT g.bng_ref, b.entity_name, round(b.coverage_pct, 1) AS coverage_pct
+    FROM
+        read_parquet(
+            'https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_10km.parquet'
+        ) AS g
+    JOIN
+        read_parquet(
+            'https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_admin_bridge.parquet'
+        ) AS b
+        ON g.bng_ref = b.bng_ref
+    WHERE
+        b.resolution = '10km'
+        AND b.domain = 'county_unitary'
+        AND b.entity_name = 'Cornwall'
     ORDER BY g.bng_ref
 """).fetchall()
 ```

@@ -192,14 +192,21 @@ INSTALL spatial; LOAD spatial;
 SET geometry_always_xy = true;
 SET geometry_minimum_shredding_size = 0;
 
-SELECT g.bng_ref, b.entity_name, ROUND(b.coverage_pct, 1) AS coverage_pct
-FROM read_parquet('{{HF_RESOLVE_BASE}}/bng_grid_10km.parquet') AS g
-JOIN read_parquet('{{HF_RESOLVE_BASE}}/bng_admin_bridge.parquet') AS b
-  ON g.bng_ref = b.bng_ref
-WHERE b.resolution = '10km'
-  AND b.domain = 'national_park'
-  AND b.entity_name = 'Peak District'
-  AND b.coverage_pct &gt;= 50
+SELECT g.bng_ref, b.entity_name, round(b.coverage_pct, 1) AS coverage_pct
+FROM
+    read_parquet(
+        '{{HF_RESOLVE_BASE}}/bng_grid_10km.parquet'
+    ) AS g
+JOIN
+    read_parquet(
+        '{{HF_RESOLVE_BASE}}/bng_admin_bridge.parquet'
+    ) AS b
+    ON g.bng_ref = b.bng_ref
+WHERE
+    b.resolution = '10km'
+    AND b.domain = 'national_park'
+    AND b.entity_name = 'Peak District'
+    AND b.coverage_pct &gt;= 50
 ORDER BY g.bng_ref;</code></pre>
         <p class="govuk-body">
           Open the 10km grid in your browser via Hugging Face CORS in <a class="govuk-link" href="https://web.geolibre.app/?data={{HF_RESOLVE_BASE}}/bng_grid_10km.parquet">GeoLibre</a> or <a class="govuk-link" href="https://web.rustgis.app/?data={{HF_RESOLVE_BASE}}/bng_grid_10km.parquet">RustGIS</a>, or download canonical assets from <a class="govuk-link" href="{{RELEASE_PAGE_URL}}">GitHub Releases</a> for QGIS and desktop GIS. Swap <code>/resolve/main/</code> for a bare <strong>CalVer</strong> tag to pin a mirror snapshot.
