@@ -348,3 +348,14 @@ def test_shell_duckdb_deep_links_decode_and_parse():
         assert found == 4
     finally:
         con.close()
+
+
+def test_geolibre_project_json_is_valid_and_secret_free():
+    project_path = SITE_DIR / "osgb_grids_plus_10km.geolibre.json"
+    raw = project_path.read_text(encoding="utf-8")
+    data = json.loads(raw)
+
+    assert data.get("layers"), "Expected at least one layer in GeoLibre project"
+    assert "huggingface.co/datasets/charlesroper/osgb-grids-plus/resolve/main/" in raw
+    geocoding = data.get("preferences", {}).get("geocoding", {})
+    assert geocoding.get("apiKeys", {}) == {}, "GeoLibre project must not embed API keys"
