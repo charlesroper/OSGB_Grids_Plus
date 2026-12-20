@@ -20,17 +20,17 @@ Generating a national grid yourself usually leaves thousands of unwanted tiles o
 
 Every release on the [Releases page](https://github.com/charlesroper/OSGB_Grids_Plus/releases) provides **GeoParquet** files (recommended for size and speed) and a single **GeoPackage** fallback.
 
-- **Recommended (GeoParquet):** Download individual resolutions (`bng_grid_100km.parquet` to `bng_grid_1km.parquet`, `6.2KB` to `5.0MB`), optionally `bng_admin_bridge.parquet` (`7.8MB`, six `OGL-UK-3.0` **Domains**), `bng_admin_bridge_vice_county.parquet` (`2.0MB`, `GPL-3.0-only`, Parquet-only) and `bng_entities.parquet` (`13KB`, **Entity** lookup across all seven **Domains**) from the [Latest release](https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest).
+- **Recommended (GeoParquet):** Download individual grid resolutions (`bng_grid_100km.parquet` to `bng_grid_1km.parquet`, `6.2KB` to `5.0MB`) from the [Latest release](https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest). Add `bng_admin_bridge.parquet` (`7.8MB`, six `OGL-UK-3.0` **Domains**), `bng_admin_bridge_vice_county.parquet` (`2.0MB`, `GPL-3.0-only`, Parquet-only) or `bng_entities.parquet` (`13KB`, **Entity** lookup across all seven **Domains**) as needed (see [Licence and attribution](#licence-and-attribution)).
 - **All-in-one fallback (GeoPackage):** Download `osgb_grids.gpkg` (`309MB`) if you want all seven grid layers and the indexed permissive `bng_admin_bridge` table (no `vice_county` rows) in one file for ArcGIS, older GIS tools or QGIS builds without Arrow/Parquet support.
-- **Machine-readable metadata and checksums:** Every release includes `manifest.json`, `enrichment_snapshots.json`, the Frictionless Data Package descriptor `datapackage.json` (also committed at the repository root), and `SHA256SUMS` (verify downloads with `sha256sum -c SHA256SUMS`).
-- **Intact per-Domain Boundary Snapshots (GIS polygons):** Download intact, geometry-repaired `EPSG:27700` **Boundary Snapshot** Parquet files directly for GIS inspection from the [`boundaries-cache` release](https://github.com/charlesroper/OSGB_Grids_Plus/releases/tag/boundaries-cache): `<domain>.parquet` with `(entity_code, entity_name, geometry)` for all seven **Domains**, plus subdivided `<domain>_subdivided.parquet` caches and `gb_12nm_subdivided.parquet`. `enrichment_snapshots.json` records source references, licences, attribution, and SHA-256 hashes, with upstream download URLs in `boundary_sources.json`; each **Domain** retains its upstream licence (see [Licence and attribution](#licence-and-attribution)).
+- **Machine-readable metadata and checksums:** Every release includes `manifest.json`, `enrichment_snapshots.json`, `SHA256SUMS` (verify downloads with `sha256sum -c SHA256SUMS`) and the Frictionless Data Package descriptor `datapackage.json` (also committed at the repository root).
+- **Intact per-Domain Boundary Snapshots (GIS polygons):** Download intact, geometry-repaired `EPSG:27700` **Boundary Snapshot** Parquet files (`<domain>.parquet` for all seven **Domains**) from the [`boundaries-cache` release](https://github.com/charlesroper/OSGB_Grids_Plus/releases/tag/boundaries-cache). `enrichment_snapshots.json` records source references, licences, attribution and SHA-256 hashes (see [DATA_MODEL.md](docs/DATA_MODEL.md) for subdivided caches and [Licence and attribution](#licence-and-attribution) for upstream terms).
 
 ### Ways to explore right away
 
 - **DuckDB CLI, UI or Python (no download needed):** Query the `Latest` release URLs directly over HTTPS with DuckDB `httpfs` and `spatial` (see the SQL recipe below).
 - **QGIS:** Drag downloaded `.parquet` files (or `osgb_grids.gpkg`) straight on to the map canvas, or open remote `.parquet` URLs through **Layer** -> **Add Layer** -> **Add Vector Layer**.
 
-> **Browser preview prerequisite:** GitHub Release asset URLs do not include browser CORS headers, so pure browser apps (`web.geolibre.app`, `web.rustgis.app`) cannot fetch release URLs directly from a `?url=` link. Download a `.parquet` file first before dropping it into either browser app below, or use desktop RustGIS/GeoLibre to stream from the URL directly.
+> **Browser preview prerequisite:** GitHub Releases blocks cross-origin browser requests (CORS), so pure browser apps (`web.geolibre.app`, `web.rustgis.app`) cannot fetch release URLs directly from a `?url=` link. Download a `.parquet` file first before dropping it into either browser app below, or use desktop RustGIS/GeoLibre to stream from the URL directly.
 
 - **GeoLibre ([web.geolibre.app](https://web.geolibre.app)):** Drop a downloaded `.parquet` or `.gpkg` file into the browser workspace to inspect the map and run DuckDB-WASM SQL queries locally.
 - **RustGIS ([rustgis.app](https://rustgis.app)):** Open downloaded `.parquet` files in the desktop, mobile (Android and iOS) or browser app for GPU-rendered `EPSG:27700` inspection and print layouts.
@@ -47,10 +47,10 @@ Counts and file sizes below are representative of the build manifest (`2026.12.3
 | --- | --- | --- | --- | --- | --- |
 | `bng_grid_100km.parquet` | 100km | Two-letter 100km prefix | `TQ` | 60 | 6.2KB |
 | `bng_grid_50km.parquet` | 50km | **Quadrant** (`NW`, `NE`, `SW`, `SE` on 100km) | `TQSW` | 204 | 8.2KB |
-| `bng_grid_20km.parquet` | 20km | SW-corner even-digit **Hectad** | `TQ28` | 1,106 | 21KB |
+| `bng_grid_20km.parquet` | 20km | South-west corner even-digit **Hectad** | `TQ28` | 1,106 | 21KB |
 | `bng_grid_10km.parquet` | 10km | **Hectad** (two-letter prefix + two digits) | `TQ38` | 4,130 | 68KB |
 | `bng_grid_5km.parquet` | 5km | **Quadrant** (`NW`, `NE`, `SW`, `SE` on **Hectad**) | `TQ38SW` | 15,971 | 222KB |
-| `bng_grid_2km.parquet` | 2km | **DINTY Tetrad** (`A`–`Z` omitting `O`, S->N then W->E) | `TQ38A` | 97,680 | 1.4MB |
+| `bng_grid_2km.parquet` | 2km | **DINTY Tetrad** (`A`–`Z` omitting `O`, south to north, then west to east) | `TQ38A` | 97,680 | 1.4MB |
 | `bng_grid_1km.parquet` | 1km | **Monad** (100km prefix + two-digit easting and northing) | `TQ3080` | 387,715 | 5.0MB |
 
 Every **Grid Tile** layer contains seven columns:
@@ -65,10 +65,10 @@ Every **Grid Tile** layer contains seven columns:
 
 The **Administrative Bridge** ships in two separate non-spatial Parquet files so the default outputs stay free of strong-copyleft `GPL-3.0-only` data (see [ADR 0003](docs/adr/0003-vice-county-bridge-split.md)):
 
-- `bng_admin_bridge.parquet` (`1,464,606` rows, `7.8MB`): six `OGL-UK-3.0` **Domains**. Also bundled as the `bng_admin_bridge` attributes table in `osgb_grids.gpkg` with SQLite indexes on `domain`, `resolution`, `bng_ref` and `entity_code`.
+- `bng_admin_bridge.parquet` (`1,464,606` rows, `7.8MB`): Six `OGL-UK-3.0` **Domains**. Also bundled as the `bng_admin_bridge` attributes table in `osgb_grids.gpkg` with SQLite indexes on `domain`, `resolution`, `bng_ref` and `entity_code`.
 - `bng_admin_bridge_vice_county.parquet` (`346,955` rows, `2.0MB`): `GPL-3.0-only` Watsonian vice-counties (`vice_county`), Parquet-only.
 
-Using separate bridge tables avoids duplicating tile geometries when one tile straddles multiple boundaries. **Offshore Tiles** lie inside the **Great Britain 12NM Extent** but seaward of the **Onshore Extent** (Mean Low Water). They carry `england`, `wales` or `scotland` flags on the grid layers while having zero rows in either bridge file, because **Domains** cover onshore boundaries only.
+Using separate bridge tables avoids duplicating tile geometries when one tile straddles multiple boundaries. **Offshore Tiles** lie inside the **Great Britain 12NM Extent** but seaward of the **Onshore Extent** (mean low water). They carry `england`, `wales` or `scotland` flags on the grid layers while having zero rows in either bridge file, because **Domains** cover onshore boundaries only.
 
 Bridge columns (shared by both bridge Parquet files):
 
@@ -80,7 +80,7 @@ Bridge columns (shared by both bridge Parquet files):
 - `intersection_area_m2` (`DOUBLE`): Overlap area between tile and boundary in square metres (`>= 1.0`).
 - `coverage_pct` (`DOUBLE`): **Coverage Percentage** (`intersection_area_m2 / tile_area_m2 * 100`), which can sum to under `100%` on coastal tiles.
 
-For fast **Entity** discovery without downloading either bridge file, `bng_entities.parquet` (`1,057` rows, `13KB`) lists every distinct **Entity** across all seven **Domains** (including factual Watsonian vice-county numbers and names) with five columns: `domain`, `entity_code`, `entity_name`, `licence` (SPDX identifier) and `target_bridge_file` (`bng_admin_bridge.parquet` or `bng_admin_bridge_vice_county.parquet`).
+For fast **Entity** discovery without downloading either bridge file, `bng_entities.parquet` (`1,057` rows, `13KB`) lists every distinct **Entity** across all seven **Domains**, including factual Watsonian vice-county numbers and names. It has five columns: `domain`, `entity_code`, `entity_name`, `licence` (SPDX identifier) and `target_bridge_file` (`bng_admin_bridge.parquet` or `bng_admin_bridge_vice_county.parquet`).
 
 Included **Domains** (representative build counts; exact figures are in `manifest.json`):
 
@@ -88,7 +88,7 @@ Included **Domains** (representative build counts; exact figures are in `manifes
 | --- | --- | --- | --- | --- | --- | --- |
 | `country` | Great Britain countries (**Onshore Extent**) | Ordnance Survey Boundary-Line | 3 | 320,845 | `bng_admin_bridge.parquet` | OGL-UK-3.0 |
 | `county_unitary` | **Upper-Tier Authorities** (counties, unitaries, metro districts, London boroughs) | Ordnance Survey Boundary-Line | 207 | 349,898 | `bng_admin_bridge.parquet` | OGL-UK-3.0 |
-| `itl1` | **ITL1 Regions** (`TLC`–`TLM`, excluding Northern Ireland) | Office for National Statistics (January 2021) | 11 | 322,016 | `bng_admin_bridge.parquet` | OGL-UK-3.0 |
+| `itl1` | **ITL1 Regions** (`TLC`–`TLM`, excluding Northern Ireland) | Office for National Statistics (ONS, January 2021) | 11 | 322,016 | `bng_admin_bridge.parquet` | OGL-UK-3.0 |
 | `westminster_const` | Westminster parliamentary constituencies | Ordnance Survey Boundary-Line | 632 | 380,071 | `bng_admin_bridge.parquet` | OGL-UK-3.0 |
 | `national_park` | National parks across Great Britain | Office for National Statistics (December 2022) | 15 | 34,989 | `bng_admin_bridge.parquet` | OGL-UK-3.0 |
 | `national_landscape` | National Landscapes (England and Wales) and Scottish National Scenic Areas | Natural England, Natural Resources Wales and NatureScot | 78 | 56,787 | `bng_admin_bridge.parquet` | OGL-UK-3.0 |
@@ -98,18 +98,19 @@ Included **Domains** (representative build counts; exact figures are in `manifes
 
 ### QGIS (GeoParquet and GeoPackage)
 
-Modern QGIS (Windows and most Linux installers) opens both spatial `.parquet` layers and the non-spatial `bng_admin_bridge.parquet` table through GDAL's Parquet driver. If your macOS or Linux QGIS build reports an unrecognised format (missing Apache Arrow/Parquet support), download `osgb_grids.gpkg` instead.
+Modern QGIS (Windows and most Linux installers) opens spatial `.parquet` layers and `bng_admin_bridge.parquet` via GDAL's Parquet driver. If your macOS or Linux QGIS build reports an unrecognised format (without Apache Arrow/Parquet support), download `osgb_grids.gpkg` instead.
 
-**Load GeoParquet directly (smallest download):**
+#### Load GeoParquet directly (smallest download)
 
-1. Download the grid resolution you need (for example `bng_grid_10km.parquet`, `68KB`) and `bng_admin_bridge.parquet` (`7.8MB`), or `bng_admin_bridge_vice_county.parquet` (`2.0MB`) for Watsonian vice-counties.
-2. Drag both `.parquet` files into QGIS, or press `Ctrl+Shift+V` (`Cmd+Shift+V` on macOS) and open them via **Layer** -> **Add Layer** -> **Add Vector Layer**.
+1. Download a grid layer (for example `bng_grid_10km.parquet`, `68KB`) and `bng_admin_bridge.parquet` (`7.8MB`).
+   For Watsonian vice-counties, download `bng_admin_bridge_vice_county.parquet` (`2.0MB`) instead.
+2. Drag both `.parquet` files on to the QGIS map canvas, or open them via **Layer** -> **Add Layer** -> **Add Vector Layer**.
 
-To stream a remote file without downloading, open **Add Vector Layer** and select **Protocol: HTTP(S), cloud, etc.** (or use **File** with `/vsicurl/https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_10km.parquet`).
+To stream a remote file directly over HTTPS, open **Add Vector Layer** and select **Protocol: HTTP(S), cloud, etc.** Alternatively, select **File** with `/vsicurl/https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_grid_10km.parquet`.
 
-**Filter tiles by boundary in QGIS without a slow one-to-many join:**
+#### Filter tiles by boundary in QGIS
 
-Because `bng_admin_bridge` has 1.46m rows across seven resolutions and six **Domains**, a standard one-to-one QGIS **Layer Join** can slow down the UI and hide overlapping areas: when a tile straddles two counties (or sits inside both a county and a national park), QGIS keeps only the first matching row and discards the rest. Instead, filter with a QGIS **Virtual Layer** (**Layer** -> **Create Layer** -> **New Virtual Layer**):
+`bng_admin_bridge` has 1.46m rows across seven resolutions and six **Domains**, so a one-to-one QGIS **Layer Join** is slow and drops shared tiles. Filter with a QGIS **Virtual Layer** instead (**Layer** -> **Create Layer** -> **New Virtual Layer**):
 
 ```sql
 SELECT g.*, b.entity_code, b.entity_name, ROUND(b.coverage_pct, 1) AS coverage_pct
@@ -122,11 +123,11 @@ WHERE b.resolution = '10km'
   AND b.coverage_pct >= 50;
 ```
 
-If you need a single local slice ready for QGIS (for example 1km **Monads** in the Peak District), pre-filtering with DuckDB below produces a `43KB` `.parquet` or `463KB` `.gpkg` in seconds.
+If you need one local slice for QGIS (for example 1km **Monads** in the Peak District), filter with DuckDB below to write a `43KB` `.parquet` or `463KB` `.gpkg`.
 
 ### DuckDB SQL (query online and export slices)
 
-Run this in the [DuckDB CLI](https://duckdb.org) or the [DuckDB UI](https://duckdb.org/docs/stable/core_extensions/ui) (`duckdb -ui`) to query the `Latest` release over HTTPS with no manual download, or swap `/releases/latest/download/` for `/releases/download/2026.12.3/` to pin a CalVer release. Requires DuckDB 2.0.0 or newer (`duckdb>=2.0.0`) for the `geometry_minimum_shredding_size` setting below. If you want a standalone desktop app on macOS or Windows, [dux](https://duckdb.org/dux) is also available as an official DuckDB preview (no Linux build yet).
+DuckDB 2.0.0 or newer (`duckdb>=2.0.0`) is required for `geometry_minimum_shredding_size`. Run this query in the [DuckDB CLI](https://duckdb.org) or [DuckDB UI](https://duckdb.org/docs/stable/core_extensions/ui) (`duckdb -ui`) to query the `Latest` release over HTTPS. To pin a **CalVer** release, replace `/releases/latest/download/` with `/releases/download/2026.12.3/`. On macOS or Windows, [dux](https://duckdb.org/dux) is also available as a standalone DuckDB preview (no Linux build yet).
 
 ```sql
 INSTALL httpfs; LOAD httpfs;
@@ -163,7 +164,7 @@ COPY (
 -- DuckDB's GDAL GeoPackage export preserves EPSG:27700 automatically; add SRS 'EPSG:27700' if needed.
 ```
 
-Because `bng_admin_bridge_vice_county.parquet` ships as Parquet-only, export it to GeoPackage with this one-line DuckDB command (requires `httpfs` and `spatial` loaded as above; swap the query for a join to a grid layer if you want polygons):
+With `httpfs` and `spatial` loaded as above, export Parquet-only `bng_admin_bridge_vice_county.parquet` to GeoPackage. Join to a grid layer if you need polygons:
 
 ```sql
 COPY (SELECT * FROM read_parquet('https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/bng_admin_bridge_vice_county.parquet')) TO 'bng_admin_bridge_vice_county.gpkg' (FORMAT GDAL, DRIVER 'GPKG', LAYER_NAME 'bng_admin_bridge_vice_county');
@@ -197,13 +198,16 @@ If you use GeoPandas (`geopandas >= 1.0`), `geopandas.read_parquet("bng_grid_10k
 
 ## How it was made and released
 
-1. **Mathematical grid generation:** Vectorised DuckDB SQL macros build tiles across the 0–700km East by 0–1,300km North **British National Grid (BNG)** domain (`EPSG:27700`) and compute each canonical `bng_ref`.
+1. **Mathematical grid generation:** Vectorised DuckDB SQL macros build tiles across the 0–700km east by 0–1,300km north **British National Grid (BNG)** domain (`EPSG:27700`) and compute each canonical `bng_ref`.
 2. **Maritime pruning and country flags:** Tiles are tested against a subdivided **Great Britain 12NM Extent** boundary. Only tiles with at least `1.0m²` overlap are kept, setting `england`, `wales` and `scotland` flags while discarding geometric **Slivers**.
 3. **Subdivided Administrative Bridge:** Upstream boundaries for all seven **Domains** are repaired, converted to `EPSG:27700` and subdivided (`ST_Subdivide`) into immutable **Boundary Snapshots**. Area-weighted intersections at `>= 1.0m²` populate `bng_admin_bridge.parquet` (six `OGL-UK-3.0` **Domains**) and `bng_admin_bridge_vice_county.parquet` (`vice_county`), while distinct **Entities** across all seven **Domains** populate `bng_entities.parquet`.
 4. **Spatial sorting and self-describing Parquet metadata:** Exported grid layers are Hilbert-sorted (`ST_Hilbert`) for spatial locality and written with `GEOPARQUET_VERSION 'BOTH'` (GeoParquet `1.0` `EPSG:27700` PROJJSON metadata plus native Parquet `GeometryType` and row-group bounding-box stats). Every exported Parquet file also embeds `title`, `licence`, `attribution` and `version` in Parquet `KV_METADATA`.
-5. **Verification and monthly CalVer releases:** Automated workflows check upstream Great Britain boundaries monthly. Releases use bare Calendar Versioning (**CalVer**) in `YYYY.0M.MICRO` format with no `v` prefix, such as `2026.12.0`. Extra releases in the same month increment the final number. Every `Latest` release is rebuilt from cached **Boundary Snapshots** (stored on the non-latest `boundaries-cache` tag), verified by `verify_pipeline.py` and shipped with `manifest.json`, `enrichment_snapshots.json`, `datapackage.json` and `SHA256SUMS`. Each release note reports what changed in the data compared with the previous `Latest` release, while pipeline and schema history lives in [CHANGELOG.md](CHANGELOG.md).
+5. **Verification and monthly CalVer releases:** Automated workflows check upstream boundaries monthly and rebuild `Latest` bare **CalVer** releases (`YYYY.0M.MICRO`, such as `2026.12.0`) from cached **Boundary Snapshots** on `boundaries-cache`. Every release passes `verify_pipeline.py`, ships `manifest.json`, `enrichment_snapshots.json`, `datapackage.json` and `SHA256SUMS`, and reports data diffs compared with the previous `Latest` release while pipeline history stays in [CHANGELOG.md](CHANGELOG.md).
 
-For deeper specifications, project history and discovery metadata, read [GLOSSARY.md](GLOSSARY.md), [DATA_MODEL.md](docs/DATA_MODEL.md), [FIELD_NOTES.md](docs/FIELD_NOTES.md), [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [llms.txt](llms.txt), [CITATION.cff](CITATION.cff) and the architecture decision records in [docs/adr/](docs/adr/).
+Further reading:
+
+- **Specifications and decisions:** [GLOSSARY.md](GLOSSARY.md), [DATA_MODEL.md](docs/DATA_MODEL.md), [FIELD_NOTES.md](docs/FIELD_NOTES.md) and [docs/adr/](docs/adr/).
+- **Project history and discovery:** [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [llms.txt](llms.txt) and [CITATION.cff](CITATION.cff).
 
 ## Licence and attribution
 
@@ -211,7 +215,7 @@ OSGB Grids Plus uses a three-layer licensing model:
 
 - **Pipeline code** (scripts, workflows and tests) is licensed under the [MIT Licence](LICENSE) © 2026 Charles Roper.
 - **Compiled and derived datasets** produced by the project are licensed under [CC-BY-4.0](LICENSES/CC-BY-4.0.txt).
-- **Upstream boundary data** retains its upstream licence: `OGL-UK-3.0` for Crown, ONS and devolved administration sources, and `GPL-3.0-only` for Watsonian vice-county boundaries. Full licence texts (`CC-BY-4.0`, `OGL-UK-3.0` and `GPL-3.0-only`) are in [`LICENSES/`](LICENSES/), and required attribution statements are in [`NOTICE`](NOTICE).
+- **Upstream boundary data** retains its upstream licence: `OGL-UK-3.0` for crown, ONS and devolved administration sources, and `GPL-3.0-only` for Watsonian vice-county boundaries. Full licence texts (`CC-BY-4.0`, `OGL-UK-3.0` and `GPL-3.0-only`) are in [`LICENSES/`](LICENSES/), and required attribution statements are in [`NOTICE`](NOTICE).
 
 The `GPL-3.0-only` `vice_county` rows ship exclusively in the standalone Parquet asset `bng_admin_bridge_vice_county.parquet` (see [ADR 0003](docs/adr/0003-vice-county-bridge-split.md)). Both `bng_admin_bridge.parquet` and `osgb_grids.gpkg` contain only `OGL-UK-3.0` upstream boundary data alongside `CC-BY-4.0` derived attributes. Users who redistribute `bng_admin_bridge_vice_county.parquet` itself must comply with `GPL-3.0-only`.
 
@@ -227,7 +231,7 @@ Contains public sector information licensed under the Open Government Licence v3
 - Contains Natural England data © Crown copyright and database right 2026.
 - Contains Natural Resources Wales (NRW) data © Crown copyright and database right 2026.
 - Contains NatureScot data © Crown copyright and database right 2026.
-- Watsonian vice-county boundaries maintained by the Biological Records Centre (BRC) from NBN shapefiles ([`BiologicalRecordsCentre/vice-counties`](https://github.com/BiologicalRecordsCentre/vice-counties)) under `GPL-3.0-only`.
+- Watsonian vice-county boundaries maintained by the Biological Records Centre (BRC) from National Biodiversity Network (NBN) shapefiles ([`BiologicalRecordsCentre/vice-counties`](https://github.com/BiologicalRecordsCentre/vice-counties)) under `GPL-3.0-only`.
 
 ## Build locally
 
@@ -239,7 +243,7 @@ Install Python 3.14 and [`uv`](https://docs.astral.sh/uv/) before you build loca
    uv sync --dev
    ```
 
-   Add `--group publish` if you also run Hugging Face mirror sync commands.
+   If you also run Hugging Face mirror sync commands, add `--group publish`.
 
 2. Fetch baseline Great Britain boundaries into `data/cache/`:
 
