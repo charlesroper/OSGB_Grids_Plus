@@ -80,7 +80,7 @@
       </div>
 
       <p class="govuk-body">
-        Download everything – including the QGIS-ready GeoPackage and source boundary files – from GitHub Releases. Hugging Face hosts copies of the GeoParquet files so web maps and browser tools can read them directly. Because Watsonian vice-counties have a share-alike licence ({{VICE_COUNTY_LICENCE}}), their lookup file sits in a separate Hugging Face repository (<a class="govuk-link" href="{{HF_VC_REPO_URL}}"><code>{{HF_VC_REPO_ID}}</code></a>).
+        Download everything – including the QGIS-ready GeoPackage and source boundary files – from GitHub Releases. Hugging Face hosts copies of the GeoParquet files so web maps and browser tools can read them directly. Because Watsonian vice-counties use a different licence ({{VICE_COUNTY_LICENCE}}), their lookup file sits in a separate Hugging Face repository (<a class="govuk-link" href="{{HF_VC_REPO_URL}}"><code>{{HF_VC_REPO_ID}}</code></a>).
       </p>
 
       <section aria-labelledby="maps-heading">
@@ -129,7 +129,7 @@
       <section aria-labelledby="bridge-heading">
         <h2 class="govuk-heading-l" id="bridge-heading">Lookup tables and GeoPackage</h2>
         <p class="govuk-body">
-          Sea squares still record their country (<code>england</code>, <code>wales</code> or <code>scotland</code>) on the grid layers, but they do not appear in the lookup tables because all seven boundary sets only cover land. Watsonian vice-counties (<code>vice_county</code>) come in a separate GeoParquet file – and are left out of the GeoPackage – because their share-alike licence ({{VICE_COUNTY_LICENCE}}) requires derivative works to use the same licence. Keeping them separate lets you use the rest of the dataset freely.
+          Sea squares still record their country (<code>england</code>, <code>wales</code> or <code>scotland</code>) on the grid layers, but they do not appear in the lookup tables because all seven boundary sets only cover land. Watsonian vice-counties (<code>vice_county</code>) come in a separate GeoParquet file – and are left out of the GeoPackage – because their {{VICE_COUNTY_LICENCE}} licence requires derivative works to use the same licence. Keeping them separate lets you use the rest of the dataset freely.
         </p>
         <div class="table-wrap">
           <table class="data-table">
@@ -175,9 +175,17 @@
       </section>
 
       <section aria-labelledby="quickstart-heading">
-        <h2 class="govuk-heading-l" id="quickstart-heading">Quick start (DuckDB SQL and web maps)</h2>
+        <h2 class="govuk-heading-l" id="quickstart-heading">Quick start (web maps, desktop GIS and SQL)</h2>
         <p class="govuk-body">
-          For desktop GIS, download the GeoPackage above and open it in QGIS. To query the GeoParquet files straight from the web without downloading them, paste this into DuckDB (2.0.0 or later):
+          To view the data straight away with no install, open it in <strong>GeoLibre</strong> – a free, browser-based GIS viewer that loads map layers directly from the web.
+        </p>
+        <ul class="govuk-list govuk-list--bullet">
+          <li>Open the <a class="govuk-link" href="https://web.geolibre.app/?url={{PAGES_URL}}osgb_grids_plus_10km.geolibre.json">10km grid and national parks in GeoLibre</a>, or just the <a class="govuk-link" href="https://web.geolibre.app/?data={{HF_RESOLVE_BASE}}/bng_grid_10km.parquet">10km grid squares</a>.</li>
+          <li>For offline desktop GIS, download the GeoPackage above or grab individual files from <a class="govuk-link" href="{{RELEASE_PAGE_URL}}">GitHub Releases</a> for QGIS or <a class="govuk-link" href="https://rustgis.app">RustGIS</a> (desktop and mobile apps). The web version of RustGIS cannot currently load these files directly from Hugging Face.</li>
+          <li>To lock a link to a specific release instead of the latest files, replace <code>/resolve/main/</code> with a release date tag such as <code>2026.12.1</code>.</li>
+        </ul>
+        <p class="govuk-body">
+          To query the GeoParquet files with SQL without downloading them, paste this into DuckDB (2.0.0 or later), or <a class="govuk-link" href="https://shell.duckdb.org/#queries=v0,SELECT-g.bng_ref%2C-b.entity_name%2C-round(b.coverage_pct%2C-1)-AS-coverage_pct-FROM-read_parquet('https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcharlesroper%2Fosgb%20grids%20plus%2Fresolve%2Fmain%2Fbng_grid_10km.parquet')-AS-g-JOIN-read_parquet('https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcharlesroper%2Fosgb%20grids%20plus%2Fresolve%2Fmain%2Fbng_admin_bridge.parquet')-AS-b-ON-g.bng_ref-%3D-b.bng_ref-WHERE-b.resolution-%3D-'10km'-AND-b.domain-%3D-'national_park'-AND-b.entity_name-%3D-'Peak-District'-AND-b.coverage_pct-%3E%3D-50-ORDER-BY-g.bng_ref~">run this query in DuckDB Shell</a> in your browser:
         </p>
         <pre class="code-block" tabindex="0"><code>INSTALL httpfs; LOAD httpfs;
 INSTALL spatial; LOAD spatial;
@@ -200,12 +208,6 @@ WHERE
     AND b.entity_name = 'Peak District'
     AND b.coverage_pct &gt;= 50
 ORDER BY g.bng_ref;</code></pre>
-        <ul class="govuk-list govuk-list--bullet">
-          <li><a class="govuk-link" href="https://shell.duckdb.org/#queries=v0,SELECT-g.bng_ref%2C-b.entity_name%2C-round(b.coverage_pct%2C-1)-AS-coverage_pct-FROM-read_parquet('https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcharlesroper%2Fosgb%20grids%20plus%2Fresolve%2Fmain%2Fbng_grid_10km.parquet')-AS-g-JOIN-read_parquet('https%3A%2F%2Fhuggingface.co%2Fdatasets%2Fcharlesroper%2Fosgb%20grids%20plus%2Fresolve%2Fmain%2Fbng_admin_bridge.parquet')-AS-b-ON-g.bng_ref-%3D-b.bng_ref-WHERE-b.resolution-%3D-'10km'-AND-b.domain-%3D-'national_park'-AND-b.entity_name-%3D-'Peak-District'-AND-b.coverage_pct-%3E%3D-50-ORDER-BY-g.bng_ref~">Run this query in DuckDB Shell</a> in your browser.</li>
-          <li>Open the <a class="govuk-link" href="https://web.geolibre.app/?url={{PAGES_URL}}osgb_grids_plus_10km.geolibre.json">10km grid and national parks in GeoLibre</a>, or just the <a class="govuk-link" href="https://web.geolibre.app/?data={{HF_RESOLVE_BASE}}/bng_grid_10km.parquet">10km grid squares</a>.</li>
-          <li>Download files from <a class="govuk-link" href="{{RELEASE_PAGE_URL}}">GitHub Releases</a> for offline use in QGIS or <a class="govuk-link" href="https://rustgis.app">RustGIS</a> (desktop and mobile apps). The web version of RustGIS cannot currently load these files directly from Hugging Face.</li>
-          <li>To lock a link to a specific release instead of the latest files, replace <code>/resolve/main/</code> with a release date tag such as <code>2026.12.1</code>.</li>
-        </ul>
       </section>
 
       <section aria-labelledby="licensing-heading">
