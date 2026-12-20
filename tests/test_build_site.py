@@ -117,10 +117,8 @@ def test_render_site_html_injects_stats_and_keeps_domain_union():
     assert "2026.05.2" in html
     assert "releases/tag/2026.05.2" in html
     assert "2026-05-03" in html
-    assert "120,151" in html  # sum of synthetic grid rows
     assert "12,345" in html
     assert "6,789" in html
-    assert "119" in html  # 3 + 111 + 5 entities
     assert "OGL-UK-3.0" in html
     assert "GPL-3.0-only" in html
     assert "OGL v3.0" not in html

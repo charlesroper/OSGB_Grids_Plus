@@ -170,13 +170,10 @@ def render_site_html(
     resolved_date = _date_only(release_date) if release_date else built_date
 
     grid_rows: list[str] = []
-    total_tiles = 0
     for layer in GRID_LAYER_ORDER:
         tile_size, naming_rule, example_ref = GRID_LAYER_META[layer]
         entry = outputs.get(layer, {})
         rows = _as_int(entry.get("rows"))
-        if rows is not None:
-            total_tiles += rows
         filename = f"{layer}.parquet"
         gh_url = _esc(f"{github_download_base}{filename}")
         hf_url = _esc(f"{hf_resolve_base}/{filename}")
@@ -219,13 +216,10 @@ def render_site_html(
 
     domain_keys = list(dict.fromkeys([*enrich_domains.keys(), *snap_domains.keys()]))
     domain_rows: list[str] = []
-    total_entities = 0
     for domain in domain_keys:
         m_meta = enrich_domains.get(domain, {})
         s_meta = snap_domains.get(domain, {})
         entity_count = _as_int(s_meta.get("entity_count"))
-        if entity_count is not None:
-            total_entities += entity_count
         licence = spdx_licence(str(s_meta.get("licence") or "—"))
         target_file = target_bridge_file(domain)
         domain_rows.append(
@@ -251,9 +245,6 @@ def render_site_html(
         "{{VICE_COUNTY_LICENCE}}": _esc(VICE_COUNTY_LICENCE),
         "{{DUCKDB_VERSION}}": _esc(versions.get("duckdb") or "—"),
         "{{TERRIO_VERSION}}": _esc(versions.get("terrio") or "—"),
-        "{{TOTAL_GRID_TILES}}": _esc(fmt_int(total_tiles)),
-        "{{DOMAIN_COUNT}}": _esc(fmt_int(len(domain_keys))),
-        "{{TOTAL_ENTITIES}}": _esc(fmt_int(total_entities)),
         "{{HF_REPO_URL}}": _esc(hf_repo_url),
         "{{HF_VC_REPO_URL}}": _esc(hf_vc_repo_url),
         "{{HF_VC_REPO_ID}}": _esc(DEFAULT_HF_VICE_COUNTY_REPO),
