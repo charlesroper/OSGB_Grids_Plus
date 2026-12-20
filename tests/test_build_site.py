@@ -312,3 +312,36 @@ def test_pages_workflow_triggers_permissions_and_steps():
     assert deploy_job["needs"] == "build"
     assert deploy_job["environment"]["name"] == "github-pages"
     assert "actions/deploy-pages@" in text
+
+
+def test_shell_duckdb_deep_links_decode_and_parse():
+    from urllib.parse import unquote
+
+    import duckdb
+
+    trans = str.maketrans({" ": "-", "-": " ", ";": "~", "~": ";"})
+    link_re = re.compile(r"https://shell\.duckdb\.org/#queries=v0,[^\s\"<>]+")
+    hf_url_re = re.compile(
+        r"https://huggingface\.co/datasets/charlesroper/osgb-grids-plus(?:-vice-county)?/resolve/main/"
+    )
+
+    con = duckdb.connect()
+    try:
+        found = 0
+        for doc in (REPO_ROOT / "README.md", SITE_DIR / "index.template.html"):
+            text = doc.read_text(encoding="utf-8")
+            for match in link_re.findall(text):
+                # Strip Markdown link closing paren/punctuation (SQL ends with `~`, encoded `;`).
+                match = match.split("~", 1)[0] + "~"
+                found += 1
+                encoded = match.split("queries=v0,", 1)[1]
+                sql = unquote(encoded).translate(trans)
+                assert hf_url_re.search(sql), f"{doc.name}: missing HF CORS URL in {sql}"
+                parsed_json = con.execute("SELECT json_serialize_sql(?)", [sql]).fetchone()
+                assert parsed_json is not None
+                payload = json.loads(parsed_json[0])
+                assert not payload.get("error"), f"{doc.name}: SQL parse error: {payload}"
+                assert len(payload.get("statements", [])) == 1
+        assert found == 4
+    finally:
+        con.close()
