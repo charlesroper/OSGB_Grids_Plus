@@ -1429,7 +1429,12 @@ def test_build_vice_county_gpkg_builds_layers_indexes_and_metadata(con, tmp_path
         ) TO '{bridge_pq}' (FORMAT PARQUET)
     """)
 
-    method, boundary_rows = build_bridge.build_vice_county_gpkg(boundaries_pq, bridge_pq, gpkg_path)
+    method, boundary_rows = build_bridge.build_vice_county_gpkg(
+        boundaries_pq,
+        bridge_pq,
+        gpkg_path,
+        source_url="https://example.test/vice_county.shp",
+    )
     assert method in ("terrio", "sqlite3")
     assert boundary_rows == 2
     assert gpkg_path.exists()
@@ -1495,6 +1500,8 @@ def test_build_vice_county_gpkg_builds_layers_indexes_and_metadata(con, tmp_path
         assert mime_type == "application/json"
         md = json.loads(raw_md)
         assert md["licence"] == "GPL-3.0-only"
+        assert md["licence_url"] == "https://www.gnu.org/licenses/gpl-3.0.html"
+        assert md["source"] == "https://example.test/vice_county.shp"
         assert "Biological Records Centre" in md["attribution"]
         assert md["crs"] == "EPSG:27700"
 
@@ -1553,3 +1560,51 @@ def test_ensure_intact_snapshot_verifies_local_and_hydrates(tmp_path: Path, monk
             snapshot_index=snapshot_index,
             release_base_url="https://example.test/boundaries-cache",
         )
+
+
+def test_update_manifest_preserves_join_seconds_on_cache_reuse(tmp_path: Path, monkeypatch):
+    bridge_pq = tmp_path / "bng_admin_bridge.parquet"
+    bridge_pq.write_bytes(b"bridge")
+    reg_toml = tmp_path / "enrichments.toml"
+    reg_toml.write_text("enrichments = []\n")
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "enrichments": {
+                    "domains": {
+                        "country": {
+                            "cache_sha256": "abc123",
+                            "join_seconds": 32.251,
+                        }
+                    }
+                }
+            }
+        )
+    )
+    monkeypatch.setattr(build_bridge, "BRIDGE_PARQUET", bridge_pq)
+    monkeypatch.setattr(build_bridge, "VICE_COUNTY_BRIDGE_PARQUET", tmp_path / "missing_vc.parquet")
+    monkeypatch.setattr(build_bridge, "ENTITIES_PARQUET", tmp_path / "missing_ent.parquet")
+    monkeypatch.setattr(build_bridge, "GPKG_PATH", tmp_path / "missing.gpkg")
+    monkeypatch.setattr(build_bridge, "VICE_COUNTY_GPKG_PATH", tmp_path / "missing_vc.gpkg")
+    monkeypatch.setattr(build_bridge, "MANIFEST_PATH", manifest_path)
+
+    build_bridge.update_manifest(
+        {
+            "total_rows": 1,
+            "vice_county_rows": 0,
+            "entities_rows": 0,
+            "domains": {
+                "country": {
+                    "cache_sha256": "abc123",
+                    "join_seconds": 0.0,
+                }
+            },
+        },
+        "terrio",
+        0.5,
+        registry_path=reg_toml,
+        snapshots_index_path=tmp_path / "missing_snap.json",
+    )
+    updated = json.loads(manifest_path.read_text())
+    assert updated["enrichments"]["domains"]["country"]["join_seconds"] == 32.251

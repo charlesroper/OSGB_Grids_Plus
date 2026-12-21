@@ -23,6 +23,7 @@ from pipeline_common import (
     DEFAULT_HF_VICE_COUNTY_REPO,
     DEFAULT_REPO,
     GRID_LAYER_ORDER,
+    LICENCE_DEFS,
     RELEASE_TAG,
     VICE_COUNTY_BRIDGE_ASSET_NAME,
     VICE_COUNTY_GPKG_ASSET_NAME,
@@ -44,24 +45,6 @@ HF_PERMISSIVE_PARQUETS = (
 HF_VICE_COUNTY_PARQUETS = ("bng_admin_bridge_vice_county.parquet",)
 HF_PERMISSIVE_LICENCES = (f"{DEFAULT_DATA_LICENCE}.txt", "OGL-UK-3.0.txt")
 HF_VICE_COUNTY_LICENCES = (f"{VICE_COUNTY_LICENCE}.txt",)
-
-LICENCE_DEFS: dict[str, dict[str, str]] = {
-    "CC-BY-4.0": {
-        "name": "CC-BY-4.0",
-        "title": "Creative Commons Attribution 4.0 International",
-        "path": "https://creativecommons.org/licenses/by/4.0/",
-    },
-    "OGL-UK-3.0": {
-        "name": "OGL-UK-3.0",
-        "title": "Open Government Licence v3.0",
-        "path": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
-    },
-    "GPL-3.0-only": {
-        "name": "GPL-3.0-only",
-        "title": "GNU General Public License v3.0 only",
-        "path": "https://www.gnu.org/licenses/gpl-3.0.html",
-    },
-}
 
 GRID_SCHEMA_FIELDS: list[dict[str, Any]] = [
     {
@@ -286,6 +269,7 @@ def render_data_diff_markdown(
         "bng_admin_bridge",
         "bng_admin_bridge_vice_county",
         "bng_entities",
+        "osgb_grids_gpkg",
         "osgb_vice_counties_gpkg",
     ):
         old_output = old_outputs.get(output_name, {})

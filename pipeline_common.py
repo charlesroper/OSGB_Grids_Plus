@@ -19,6 +19,23 @@ LATEST_DOWNLOAD_URL = f"https://github.com/{DEFAULT_REPO}/releases/latest/downlo
 DATASET_CRS = "EPSG:27700"
 DEFAULT_DATA_LICENCE = "CC-BY-4.0"
 VICE_COUNTY_LICENCE = "GPL-3.0-only"
+LICENCE_DEFS: dict[str, dict[str, str]] = {
+    "CC-BY-4.0": {
+        "name": "CC-BY-4.0",
+        "title": "Creative Commons Attribution 4.0 International",
+        "path": "https://creativecommons.org/licenses/by/4.0/",
+    },
+    "OGL-UK-3.0": {
+        "name": "OGL-UK-3.0",
+        "title": "Open Government Licence v3.0",
+        "path": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+    },
+    "GPL-3.0-only": {
+        "name": "GPL-3.0-only",
+        "title": "GNU General Public License v3.0 only",
+        "path": "https://www.gnu.org/licenses/gpl-3.0.html",
+    },
+}
 BRIDGE_ASSET_NAME = "bng_admin_bridge.parquet"
 VICE_COUNTY_BRIDGE_ASSET_NAME = "bng_admin_bridge_vice_county.parquet"
 VICE_COUNTY_GPKG_ASSET_NAME = "osgb_vice_counties.gpkg"

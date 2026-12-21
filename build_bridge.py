@@ -32,6 +32,7 @@ from pipeline_common import (
     DEFAULT_REPO,
     LATEST_DOWNLOAD_URL,
     LATEST_RELEASE_TAG,
+    LICENCE_DEFS,
     RELEASE_TAG,
     VICE_COUNTY_BRIDGE_ASSET_NAME,
     VICE_COUNTY_DOMAIN,
@@ -57,8 +58,6 @@ DEFAULT_RELEASE_BASE_URL = f"https://github.com/{DEFAULT_REPO}/releases/download
 BRIDGE_INDEX_COLUMNS = ("domain", "resolution", "bng_ref", "entity_code")
 VICE_COUNTY_GPKG_BRIDGE_TABLE = "bng_admin_bridge_vice_county"
 VICE_COUNTY_GPKG_INDEX_COLUMNS = ("bng_ref", "resolution", "entity_code")
-VICE_COUNTY_SOURCE_URL = "https://github.com/BiologicalRecordsCentre/vice-counties"
-VICE_COUNTY_LICENCE_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
 PRIMARY_BRIDGE_TITLE = (
     "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) "
     "Administrative Bridge (OGL-UK-3.0 Domains)"
@@ -700,6 +699,8 @@ def build_vice_county_gpkg(
     boundaries_parquet: Path,
     bridge_parquet: Path,
     gpkg_path: Path,
+    *,
+    source_url: str | None = None,
 ) -> tuple[str, int]:
     """Build the standalone GPL-3.0-only osgb_vice_counties.gpkg atomically."""
     if not boundaries_parquet.exists():
@@ -732,18 +733,19 @@ def build_vice_county_gpkg(
             index_columns=VICE_COUNTY_GPKG_INDEX_COLUMNS,
         )
 
-        metadata_doc = json.dumps(
-            {
-                "title": VICE_COUNTY_GPKG_TITLE,
-                "crs": DATASET_CRS,
-                "licence": VICE_COUNTY_LICENCE,
-                "licence_url": VICE_COUNTY_LICENCE_URL,
-                "attribution": VICE_COUNTY_BRIDGE_ATTRIBUTION,
-                "source": VICE_COUNTY_SOURCE_URL,
-                "version": dataset_version(),
-            },
-            indent=2,
-        )
+        licence_url = LICENCE_DEFS[VICE_COUNTY_LICENCE]["path"]
+        source_note = f" ({source_url})" if source_url else ""
+        metadata_payload: dict[str, str] = {
+            "title": VICE_COUNTY_GPKG_TITLE,
+            "crs": DATASET_CRS,
+            "licence": VICE_COUNTY_LICENCE,
+            "licence_url": licence_url,
+            "attribution": VICE_COUNTY_BRIDGE_ATTRIBUTION,
+            "version": dataset_version(),
+        }
+        if source_url:
+            metadata_payload["source"] = source_url
+        metadata_doc = json.dumps(metadata_payload, indent=2)
         with contextlib.closing(sqlite3.connect(tmp_gpkg)) as gcon:
             gcon.execute(
                 "UPDATE gpkg_contents SET identifier = ?, description = ? WHERE table_name = ?",
@@ -751,8 +753,8 @@ def build_vice_county_gpkg(
                     "Watsonian Vice-Counties (EPSG:27700)",
                     (
                         "Watsonian vice-county boundary polygons in British National Grid "
-                        f"(EPSG:27700, OSGB36). Source: Biological Records Centre (BRC) "
-                        f"({VICE_COUNTY_SOURCE_URL}). Licence: {VICE_COUNTY_LICENCE}."
+                        f"(EPSG:27700, OSGB36). Source: Biological Records Centre (BRC)"
+                        f"{source_note}. Licence: {VICE_COUNTY_LICENCE}."
                     ),
                     VICE_COUNTY_DOMAIN,
                 ),
@@ -764,8 +766,8 @@ def build_vice_county_gpkg(
                     (
                         "Non-spatial Administrative Bridge linking British National Grid "
                         "(EPSG:27700, OSGB36) Grid Tiles (100km to 1km) to Watsonian vice-counties; "
-                        "join on bng_ref to osgb_grids.gpkg. Source: Biological Records Centre (BRC) "
-                        f"({VICE_COUNTY_SOURCE_URL}). Licence: {VICE_COUNTY_LICENCE}."
+                        "join on bng_ref to osgb_grids.gpkg. Source: Biological Records Centre (BRC)"
+                        f"{source_note}. Licence: {VICE_COUNTY_LICENCE}."
                     ),
                     VICE_COUNTY_GPKG_BRIDGE_TABLE,
                 ),
@@ -847,10 +849,23 @@ def update_manifest(
     manifest.setdefault("crs", DATASET_CRS)
     manifest.setdefault("licence", DEFAULT_DATA_LICENCE)
     manifest["built_at"] = datetime.now(timezone.utc).isoformat()
+    prev_domains = manifest.get("enrichments", {}).get("domains", {})
+    merged_domains: dict[str, Any] = {}
+    for domain_name, meta in telemetry["domains"].items():
+        entry_meta = dict(meta)
+        prev_meta = prev_domains.get(domain_name, {})
+        if (
+            entry_meta.get("join_seconds") == 0.0
+            and prev_meta.get("cache_sha256") == entry_meta.get("cache_sha256")
+            and isinstance(prev_meta.get("join_seconds"), (int, float))
+            and prev_meta["join_seconds"] > 0.0
+        ):
+            entry_meta["join_seconds"] = prev_meta["join_seconds"]
+        merged_domains[domain_name] = entry_meta
     enrichments_meta: dict[str, Any] = {
         "registry": str(registry_path),
         "registry_sha256": sha256_file(registry_path),
-        "domains": telemetry["domains"],
+        "domains": merged_domains,
     }
     if snapshots_index_path.exists():
         enrichments_meta["snapshot_index"] = str(snapshots_index_path)
@@ -965,8 +980,34 @@ def main() -> None:
         )
 
     t_gpkg = time.perf_counter()
-    method = register_gpkg_attributes(BRIDGE_PARQUET, GPKG_PATH)
-    gpkg_elapsed = time.perf_counter() - t_gpkg
+    prev_manifest = json.loads(MANIFEST_PATH.read_text()) if MANIFEST_PATH.exists() else {}
+    prev_bridge_sha = prev_manifest.get("outputs", {}).get("bng_admin_bridge", {}).get("sha256")
+    current_bridge_sha = sha256_file(BRIDGE_PARQUET)
+    has_gpkg_bridge = False
+    if GPKG_PATH.exists():
+        with contextlib.closing(sqlite3.connect(GPKG_PATH)) as gcon:
+            has_gpkg_bridge = (
+                gcon.execute(
+                    "SELECT 1 FROM gpkg_contents WHERE table_name = 'bng_admin_bridge' "
+                    "AND data_type = 'attributes'"
+                ).fetchone()
+                is not None
+            )
+    if not args.force and has_gpkg_bridge and prev_bridge_sha == current_bridge_sha:
+        method = (
+            prev_manifest.get("outputs", {})
+            .get("bng_admin_bridge", {})
+            .get("gpkg_registration_method", "terrio")
+        )
+        gpkg_elapsed = float(
+            prev_manifest.get("outputs", {})
+            .get("bng_admin_bridge", {})
+            .get("gpkg_registration_seconds", 0.0)
+        )
+        print(f"  Reusing unchanged bng_admin_bridge in {GPKG_PATH}", flush=True)
+    else:
+        method = register_gpkg_attributes(BRIDGE_PARQUET, GPKG_PATH)
+        gpkg_elapsed = time.perf_counter() - t_gpkg
 
     vice_gpkg_method: str | None = None
     vice_gpkg_elapsed: float | None = None
@@ -979,8 +1020,19 @@ def main() -> None:
             snapshot_index=snapshot_index,
             release_base_url=args.release_base_url,
         )
+        vice_sources = (
+            snapshot_index.get("domains", {}).get(VICE_COUNTY_DOMAIN, {}).get("sources", [])
+        )
+        vice_source_url = (
+            str(vice_sources[0]["source"])
+            if vice_sources and isinstance(vice_sources[0], dict) and vice_sources[0].get("source")
+            else None
+        )
         vice_gpkg_method, vice_boundary_rows = build_vice_county_gpkg(
-            vice_intact_pq, VICE_COUNTY_BRIDGE_PARQUET, VICE_COUNTY_GPKG_PATH
+            vice_intact_pq,
+            VICE_COUNTY_BRIDGE_PARQUET,
+            VICE_COUNTY_GPKG_PATH,
+            source_url=vice_source_url,
         )
         vice_gpkg_elapsed = time.perf_counter() - t_vice_gpkg
         vice_gpkg_mb = VICE_COUNTY_GPKG_PATH.stat().st_size / (1024 * 1024)

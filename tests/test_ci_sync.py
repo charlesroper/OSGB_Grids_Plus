@@ -140,6 +140,21 @@ def test_render_data_diff_and_pr_body_ste80_clarity():
     assert "| `bng_entities` | 1,057 -> 1,058 | `cccc -> dddd` |" in diff_md
     assert "| `osgb_vice_counties_gpkg` | — -> — | `eeee -> ffff` |" in diff_md
 
+    # Every non-manifest core release asset must appear in render_data_diff_markdown.
+    from pipeline_common import core_release_assets
+
+    for asset_path in core_release_assets(
+        Path("dist"), Path("manifest.json"), Path("enrichment_snapshots.json")
+    ):
+        if asset_path.suffix == ".json":
+            continue
+        key = (
+            asset_path.stem
+            if asset_path.suffix == ".parquet"
+            else asset_path.name.replace(".", "_")
+        )
+        assert f"| `{key}` |" in diff_md, f"render_data_diff_markdown missing output {key!r}"
+
     body = ci_sync.render_pr_body(
         old_m,
         new_m,
