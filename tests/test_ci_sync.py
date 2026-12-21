@@ -824,6 +824,175 @@ def test_cli_main_dispatches_generate_metadata(tmp_path: Path, monkeypatch):
     assert called == []
 
 
+def _setup_release_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path, Path]:
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    for layer in ci_sync.GRID_LAYER_ORDER:
+        (dist_dir / f"{layer}.parquet").write_bytes(b"g")
+    for extra in (
+        "bng_admin_bridge.parquet",
+        "bng_admin_bridge_vice_county.parquet",
+        "bng_entities.parquet",
+        "osgb_grids.gpkg",
+        "osgb_vice_counties.gpkg",
+    ):
+        (dist_dir / extra).write_bytes(b"x")
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(_manifest(tile_100_rows=61)))
+    snapshots_path = tmp_path / "enrichment_snapshots.json"
+    snapshots_path.write_text(json.dumps(_snapshots(park_entities=16, park_sha="bbbb99998888")))
+    dp_path = tmp_path / "datapackage.json"
+    sums_path = dist_dir / "SHA256SUMS"
+    ci_sync.generate_metadata(
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        datapackage_path=dp_path,
+        sha256sums_path=sums_path,
+        repo="owner/repo",
+    )
+    return dist_dir, manifest_path, snapshots_path, dp_path, sums_path
+
+
+def test_publish_calver_release_dry_run_returns_notes_without_side_effects(
+    tmp_path: Path, monkeypatch
+):
+    dist_dir, manifest_path, snapshots_path, dp_path, sums_path = _setup_release_fixture(tmp_path)
+    prev_m = tmp_path / "prev_manifest.json"
+    prev_s = tmp_path / "prev_snapshots.json"
+    prev_m.write_text(json.dumps(_manifest(tile_100_rows=60)))
+    prev_s.write_text(json.dumps(_snapshots(park_entities=15, park_sha="aaaa00001111")))
+
+    dp_before = dp_path.read_bytes()
+    sums_before = sums_path.read_bytes()
+
+    captured_notes: list[str] = []
+
+    def _capture_run(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+        if "create" in cmd:
+            captured_notes.append(cmd[cmd.index("--notes") + 1])
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout="https://github.com/owner/repo/releases/tag/2026.12.5\n", stderr=""
+        )
+
+    monkeypatch.setattr(ci_sync.subprocess, "run", _capture_run)
+    monkeypatch.setattr(ci_sync, "publish_release_assets", lambda _assets, **_kw: None)
+    real_url = ci_sync.publish_calver_release(
+        tag="2026.12.5",
+        repo="owner/repo",
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        datapackage_path=dp_path,
+        sha256sums_path=sums_path,
+        prev_manifest_path=prev_m,
+        prev_snapshots_path=prev_s,
+    )
+    assert real_url == "https://github.com/owner/repo/releases/tag/2026.12.5"
+    assert len(captured_notes) == 1
+
+    def _forbid(*_a: Any, **_kw: Any) -> Any:
+        raise AssertionError("side effect invoked during dry_run=True")
+
+    monkeypatch.setattr(ci_sync.subprocess, "run", _forbid)
+    monkeypatch.setattr(ci_sync, "publish_release_assets", _forbid)
+    monkeypatch.setattr(ci_sync, "generate_metadata", _forbid)
+
+    preview = ci_sync.publish_calver_release(
+        tag="2026.12.5",
+        repo="owner/repo",
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        datapackage_path=dp_path,
+        sha256sums_path=sums_path,
+        prev_manifest_path=prev_m,
+        prev_snapshots_path=prev_s,
+        dry_run=True,
+    )
+    assert preview == captured_notes[0]
+    assert "### What changed in the data" in preview
+    assert "15 -> 16" in preview
+    assert "60 -> 61" in preview
+    assert dp_path.read_bytes() == dp_before
+    assert sums_path.read_bytes() == sums_before
+
+
+@pytest.mark.parametrize("missing_kind", ["core", "datapackage", "sha256sums"])
+def test_publish_calver_release_dry_run_fails_on_missing_inputs(
+    tmp_path: Path, monkeypatch, missing_kind: str
+):
+    dist_dir, manifest_path, snapshots_path, dp_path, sums_path = _setup_release_fixture(tmp_path)
+    target = {
+        "core": dist_dir / "bng_grid_100km.parquet",
+        "datapackage": dp_path,
+        "sha256sums": sums_path,
+    }[missing_kind]
+    target.unlink()
+
+    def _forbid(*_a: Any, **_kw: Any) -> Any:
+        raise AssertionError("side effect invoked during dry_run=True")
+
+    monkeypatch.setattr(ci_sync.subprocess, "run", _forbid)
+    monkeypatch.setattr(ci_sync, "publish_release_assets", _forbid)
+    monkeypatch.setattr(ci_sync, "generate_metadata", _forbid)
+
+    with pytest.raises(FileNotFoundError):
+        ci_sync.publish_calver_release(
+            tag="2026.12.5",
+            repo="owner/repo",
+            dist_dir=dist_dir,
+            manifest_path=manifest_path,
+            snapshots_path=snapshots_path,
+            datapackage_path=dp_path,
+            sha256sums_path=sums_path,
+            dry_run=True,
+        )
+    assert not target.exists()
+
+
+def test_cli_main_publish_release_dry_run(tmp_path: Path, monkeypatch, capsys):
+    _setup_release_fixture(tmp_path)
+    prev_m = tmp_path / "prev_manifest.json"
+    prev_s = tmp_path / "prev_snapshots.json"
+    prev_m.write_text(json.dumps(_manifest(tile_100_rows=60)))
+    prev_s.write_text(json.dumps(_snapshots(park_entities=15, park_sha="aaaa00001111")))
+    rel_out = tmp_path / "release.json"
+
+    def _forbid(*_a: Any, **_kw: Any) -> Any:
+        raise AssertionError("side effect invoked during --dry-run")
+
+    monkeypatch.setattr(ci_sync.subprocess, "run", _forbid)
+    monkeypatch.setattr(ci_sync, "publish_release_assets", _forbid)
+    monkeypatch.setattr(ci_sync, "generate_metadata", _forbid)
+    monkeypatch.chdir(tmp_path)
+
+    rc = ci_sync.main(
+        [
+            "publish-release",
+            "--tag",
+            "2026.12.5",
+            "--repo",
+            "owner/repo",
+            "--prev-manifest",
+            str(prev_m),
+            "--prev-snapshots",
+            str(prev_s),
+            "--json-out",
+            str(rel_out),
+            "--dry-run",
+        ]
+    )
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert out.startswith("## OSGB Grids Plus 2026.12.5\n")
+    assert out.endswith("\n")
+    assert not out.endswith("\n\n")
+    assert "### What changed in the data" in out
+    assert "15 -> 16" in out
+    assert json.loads(rel_out.read_text()) == {"tag": "2026.12.5", "dry_run": True, "url": None}
+
+
 def _parse_hf_frontmatter(card_text: str) -> tuple[dict[str, Any], str]:
     assert card_text.startswith("---\n")
     _, fm_raw, body = card_text.split("---\n", 2)

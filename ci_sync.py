@@ -1069,8 +1069,9 @@ def publish_calver_release(
     sha256sums_path: Path | None = None,
     prev_manifest_path: Path | None = None,
     prev_snapshots_path: Path | None = None,
+    dry_run: bool = False,
 ) -> str:
-    """Publish a bare CalVer GitHub Release marked Latest with all dist deliverables."""
+    """Publish a bare CalVer GitHub Release marked Latest, or return rendered notes if dry_run."""
     sums_path = sha256sums_path if sha256sums_path is not None else dist_dir / "SHA256SUMS"
     core_assets = core_release_assets(dist_dir, manifest_path, snapshots_path)
     missing = [str(p) for p in core_assets if not p.exists()]
@@ -1079,6 +1080,9 @@ def publish_calver_release(
 
     if datapackage_path.exists() and sums_path.exists():
         assets = [*core_assets, datapackage_path, sums_path]
+    elif dry_run:
+        missing_meta = [str(p) for p in (datapackage_path, sums_path) if not p.exists()]
+        raise FileNotFoundError(f"Missing pre-generated metadata file(s): {missing_meta}")
     else:
         assets, sums_path = generate_metadata(
             dist_dir=dist_dir,
@@ -1113,6 +1117,8 @@ def publish_calver_release(
         prev_manifest=prev_manifest,
         prev_snapshots=prev_snapshots,
     )
+    if dry_run:
+        return notes
 
     create_res = subprocess.run(
         [
@@ -1490,6 +1496,11 @@ def main(argv: list[str] | None = None) -> int:
     rel_p.add_argument("--prev-manifest", type=Path, default=None)
     rel_p.add_argument("--prev-snapshots", type=Path, default=None)
     rel_p.add_argument("--json-out", type=Path, default=None)
+    rel_p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print rendered release notes without creating a release or uploading assets.",
+    )
 
     hf_p = sub.add_parser(
         "sync-huggingface",
@@ -1622,16 +1633,22 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "publish-release":
-        url = publish_calver_release(
+        result = publish_calver_release(
             tag=args.tag,
             repo=args.repo,
             prev_manifest_path=args.prev_manifest,
             prev_snapshots_path=args.prev_snapshots,
+            dry_run=args.dry_run,
         )
         if args.json_out is not None:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
-            args.json_out.write_text(json.dumps({"tag": args.tag, "url": url}, indent=2) + "\n")
-        print(url, flush=True)
+            payload = (
+                {"tag": args.tag, "dry_run": True, "url": None}
+                if args.dry_run
+                else {"tag": args.tag, "url": result}
+            )
+            args.json_out.write_text(json.dumps(payload, indent=2) + "\n")
+        print(result, end="" if args.dry_run else "\n", flush=True)
         return 0
 
     if args.command == "sync-huggingface":
