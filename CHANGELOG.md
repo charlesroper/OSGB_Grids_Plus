@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Dry-run preview for `publish-release` (`#24`)
+
+- **What changed:** Added `--dry-run` to `ci_sync.py publish-release` and `dry_run: bool = False` to `publish_calver_release()`. Dry runs print exact **CalVer** release notes to stdout and include the **What changed in the data** diff when `--prev-manifest` and `--prev-snapshots` are supplied. If `--json-out` is set, the command writes `{"tag": ..., "dry_run": true, "url": null}`. No GitHub commands run, no assets upload and no metadata files change. Missing core assets or missing pre-generated `datapackage.json` or `SHA256SUMS` files raise `FileNotFoundError`.
+- **Why:** Maintainers can preview exact **CalVer** release notes locally before a push to `main` triggers `.github/workflows/release.yml` and publishes a live **Latest** release.
+
 ### Standalone `osgb_vice_counties.gpkg` (`#29`)
 
 - **What changed:** Added `dist/osgb_vice_counties.gpkg` (`GPL-3.0-only`, GitHub Releases only) containing the 111 Watsonian vice-county `MULTIPOLYGON` boundaries (`vice_county`, `EPSG:27700`, R-tree indexed) and the non-spatial `bng_admin_bridge_vice_county` attributes table (indexed on `bng_ref`, `resolution`, and `entity_code`), with `gpkg_contents` and OGC `gpkg_metadata` / `gpkg_metadata_reference` attribution. Kept `osgb_grids.gpkg` and `bng_admin_bridge.parquet` strictly free of `vice_county` data, kept `bng_entities.parquet` pointing to `bng_admin_bridge_vice_county.parquet`, and kept the `charlesroper/osgb-grids-plus-vice-county` Hugging Face mirror Parquet-only. Updated `build_bridge.py`, `verify_pipeline.py`, `ci_sync.py`, `build_site.py`, `docs/adr/0003-vice-county-bridge-split.md`, `docs/DATA_MODEL.md`, `README.md`, and `llms.txt`.
