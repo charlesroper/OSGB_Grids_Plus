@@ -23,6 +23,7 @@ from pipeline_common import (
     LATEST_DOWNLOAD_URL,
     LATEST_RELEASE_TAG,
     VICE_COUNTY_BRIDGE_ASSET_NAME,
+    VICE_COUNTY_GPKG_ASSET_NAME,
     VICE_COUNTY_LICENCE,
     atomic_write_text,
     fmt_bytes,
@@ -63,7 +64,7 @@ SUPPORTING_ASSETS: tuple[tuple[str, str, str, str, str], ...] = (
     (
         "bng_admin_bridge_vice_county",
         VICE_COUNTY_BRIDGE_ASSET_NAME,
-        "Boundary lookup table: Watsonian vice-counties (GeoParquet only)",
+        "Boundary lookup table: Watsonian vice-counties",
         VICE_COUNTY_LICENCE,
         "vice_county",
     ),
@@ -79,6 +80,13 @@ SUPPORTING_ASSETS: tuple[tuple[str, str, str, str, str], ...] = (
         "osgb_grids.gpkg",
         "All-in-one GeoPackage (seven grid layers plus the main lookup table)",
         f"{DEFAULT_DATA_LICENCE} + OGL-UK-3.0",
+        "github_only",
+    ),
+    (
+        "osgb_vice_counties_gpkg",
+        VICE_COUNTY_GPKG_ASSET_NAME,
+        "Standalone GeoPackage (111 Watsonian vice-county boundaries plus lookup table)",
+        VICE_COUNTY_LICENCE,
         "github_only",
     ),
 )

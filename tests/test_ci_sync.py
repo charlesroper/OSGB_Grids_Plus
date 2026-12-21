@@ -530,11 +530,13 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
         "bng_admin_bridge_vice_county.parquet",
         "bng_entities.parquet",
         "osgb_grids.gpkg",
+        "osgb_vice_counties.gpkg",
     ):
         (dist_dir / extra).write_bytes(b"x")
     manifest = _manifest()
     manifest["outputs"]["bng_admin_bridge_vice_county"] = {"rows": 346955}
     manifest["outputs"]["bng_entities"] = {"rows": 1057}
+    manifest["outputs"]["osgb_vice_counties_gpkg"] = {"boundary_rows": 111, "bridge_rows": 346955}
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text(json.dumps(manifest))
     snapshots_path = tmp_path / "enrichment_snapshots.json"
@@ -574,6 +576,7 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
         "bng_admin_bridge_vice_county.parquet",
         "bng_entities.parquet",
         "osgb_grids.gpkg",
+        "osgb_vice_counties.gpkg",
         "manifest.json",
         "enrichment_snapshots.json",
         "datapackage.json",
@@ -589,7 +592,9 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
     assert "bng_admin_bridge_vice_county" in dp_by_name
     assert "bng_entities" in dp_by_name
     assert "osgb_grids_gpkg" in dp_by_name
+    assert "osgb_vice_counties_gpkg" in dp_by_name
     assert dp_by_name["bng_admin_bridge_vice_county"]["licenses"][0]["name"] == "GPL-3.0-only"
+    assert dp_by_name["osgb_vice_counties_gpkg"]["licenses"][0]["name"] == "GPL-3.0-only"
     assert (
         dp_by_name["bng_admin_bridge"]["bytes"]
         == (dist_dir / "bng_admin_bridge.parquet").stat().st_size
@@ -733,6 +738,7 @@ def test_cli_main_dispatches_generate_metadata(tmp_path: Path, monkeypatch):
         "bng_admin_bridge_vice_county.parquet",
         "bng_entities.parquet",
         "osgb_grids.gpkg",
+        "osgb_vice_counties.gpkg",
     ):
         (dist_dir / extra).write_bytes(b"x")
     manifest_path = tmp_path / "manifest.json"
@@ -882,6 +888,7 @@ def _make_hf_fixture_tree(tmp_path: Path) -> dict[str, Any]:
     (dist_dir / "bng_admin_bridge_vice_county.parquet").write_bytes(b"bridge-vice-county")
     (dist_dir / "bng_entities.parquet").write_bytes(b"entities")
     (dist_dir / "osgb_grids.gpkg").write_bytes(b"huge-gpkg")
+    (dist_dir / "osgb_vice_counties.gpkg").write_bytes(b"vc-gpkg")
     sums_path = dist_dir / "SHA256SUMS"
     sums_path.write_text("deadbeef  bng_admin_bridge.parquet\n")
 
@@ -941,6 +948,7 @@ def test_stage_hf_repo_separates_permissive_and_vice_county_strictly(tmp_path: P
     assert p_files == expected_permissive
     assert not any("vice_county" in rel for rel in p_files)
     assert "osgb_grids.gpkg" not in p_files
+    assert "osgb_vice_counties.gpkg" not in p_files
     assert "LICENSES/GPL-3.0-only.txt" not in p_files
     assert (p_dir / "bng_admin_bridge.parquet").read_bytes() == b"bridge-permissive"
 
@@ -957,6 +965,7 @@ def test_stage_hf_repo_separates_permissive_and_vice_county_strictly(tmp_path: P
     }
     assert v_files == expected_vc
     assert "osgb_grids.gpkg" not in v_files
+    assert "osgb_vice_counties.gpkg" not in v_files
     assert "datapackage.json" not in v_files
     assert "bng_admin_bridge.parquet" not in v_files
     assert (v_dir / "bng_admin_bridge_vice_county.parquet").read_bytes() == b"bridge-vice-county"
@@ -1108,6 +1117,11 @@ def test_sync_huggingface_mirror_and_cli_dispatch(tmp_path: Path, capsys, monkey
     )
     assert "osgb_grids.gpkg" not in fake_api.uploaded_files["owner/osgb-grids-plus"]
     assert "osgb_grids.gpkg" not in fake_api.uploaded_files["owner/osgb-grids-plus-vice-county"]
+    assert "osgb_vice_counties.gpkg" not in fake_api.uploaded_files["owner/osgb-grids-plus"]
+    assert (
+        "osgb_vice_counties.gpkg"
+        not in fake_api.uploaded_files["owner/osgb-grids-plus-vice-county"]
+    )
 
     # Staging validates both repos before any API mutation occurs.
     partial_fx = _make_hf_fixture_tree(tmp_path / "partial")

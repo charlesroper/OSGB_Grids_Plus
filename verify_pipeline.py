@@ -20,6 +20,8 @@ import osbng
 import build_cartography
 from pipeline_common import (
     DATASET_CRS,
+    VICE_COUNTY_BRIDGE_ASSET_NAME,
+    VICE_COUNTY_GPKG_ASSET_NAME,
     VICE_COUNTY_LICENCE,
     collect_upstream_sources,
     core_release_assets,
@@ -32,9 +34,10 @@ SNAPSHOTS_INDEX_PATH = Path("enrichment_snapshots.json")
 BOUNDARY_CACHE = Path("data/cache/gb_12nm_subdivided.parquet")
 DIST_DIR = Path("dist")
 BRIDGE_PARQUET = DIST_DIR / "bng_admin_bridge.parquet"
-VICE_COUNTY_BRIDGE_PARQUET = DIST_DIR / "bng_admin_bridge_vice_county.parquet"
+VICE_COUNTY_BRIDGE_PARQUET = DIST_DIR / VICE_COUNTY_BRIDGE_ASSET_NAME
 ENTITIES_PARQUET = DIST_DIR / "bng_entities.parquet"
 GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
+VICE_COUNTY_GPKG_PATH = DIST_DIR / VICE_COUNTY_GPKG_ASSET_NAME
 MANIFEST_PATH = Path("manifest.json")
 DATAPACKAGE_PATH = Path("datapackage.json")
 SHA256SUMS_PATH = DIST_DIR / "SHA256SUMS"
@@ -86,6 +89,7 @@ EXPECTED_ENTITIES_COLUMNS = [
 ]
 REQUIRED_KV_KEYS = ("title", "licence", "attribution", "version")
 REQUIRED_BRIDGE_INDEX_COLUMNS = ("domain", "resolution", "bng_ref", "entity_code")
+REQUIRED_VICE_COUNTY_BRIDGE_INDEX_COLUMNS = ("bng_ref", "resolution", "entity_code")
 
 RESOLUTION_AREAS: dict[str, float] = {
     layer_name.removeprefix("bng_grid_"): float(size * size) for layer_name, size, _ in LAYERS
@@ -229,13 +233,17 @@ def check_manifest_hashes() -> None:
         f"manifest.json extent={extent!r}; rebuild default GB 12NM extent before verify_pipeline.py"
     )
     outputs = manifest.get("outputs", {})
-    for required_out in ("bng_admin_bridge_vice_county", "bng_entities"):
+    for required_out in (
+        "bng_admin_bridge_vice_county",
+        "bng_entities",
+        "osgb_vice_counties_gpkg",
+    ):
         assert required_out in outputs, f"manifest.json outputs missing {required_out!r}"
-    if "licence" in outputs["bng_admin_bridge_vice_county"]:
-        assert outputs["bng_admin_bridge_vice_county"]["licence"] == VICE_COUNTY_LICENCE, (
-            "manifest.json outputs.bng_admin_bridge_vice_county licence must be "
-            f"{VICE_COUNTY_LICENCE!r}"
-        )
+    for gpl_out in ("bng_admin_bridge_vice_county", "osgb_vice_counties_gpkg"):
+        if "licence" in outputs[gpl_out]:
+            assert outputs[gpl_out]["licence"] == VICE_COUNTY_LICENCE, (
+                f"manifest.json outputs.{gpl_out} licence must be {VICE_COUNTY_LICENCE!r}"
+            )
     for name, entry in outputs.items():
         _assert_sha256(Path(entry["path"]), entry["sha256"], f"manifest.json output {name}")
     if "enrichments" in manifest:
@@ -302,9 +310,9 @@ def check_datapackage(con: duckdb.DuckDBPyConnection | None = None) -> None:
         )
         licences = [lic.get("name") for lic in res.get("licenses", [])]
         assert licences, f"{DATAPACKAGE_PATH}: resource {filename!r} missing licenses"
-        if filename == "bng_admin_bridge_vice_county.parquet":
+        if filename in (VICE_COUNTY_BRIDGE_ASSET_NAME, VICE_COUNTY_GPKG_ASSET_NAME):
             assert licences == [VICE_COUNTY_LICENCE], (
-                f"{DATAPACKAGE_PATH}: vice_county bridge must declare {VICE_COUNTY_LICENCE}, got {licences}"
+                f"{DATAPACKAGE_PATH}: {filename} must declare {VICE_COUNTY_LICENCE}, got {licences}"
             )
         else:
             assert VICE_COUNTY_LICENCE not in licences, (
@@ -442,17 +450,146 @@ def check_parquet_kv_metadata(
 
 
 def check_gpkg_bridge_indexes(
-    gcon: sqlite3.Connection, table_name: str = "bng_admin_bridge"
+    gcon: sqlite3.Connection,
+    table_name: str = "bng_admin_bridge",
+    required_columns: tuple[str, ...] = REQUIRED_BRIDGE_INDEX_COLUMNS,
 ) -> None:
     leading_cols = {
         info[2]
         for (_, idx_name, *_rest) in gcon.execute(f'PRAGMA index_list("{table_name}")').fetchall()
         if (info := gcon.execute(f'PRAGMA index_info("{idx_name}")').fetchone()) is not None
     }
-    missing = [col for col in REQUIRED_BRIDGE_INDEX_COLUMNS if col not in leading_cols]
+    missing = [col for col in required_columns if col not in leading_cols]
     assert not missing, (
         f"{table_name}: missing SQLite index(es) led by {missing} (found {sorted(leading_cols)})"
     )
+
+
+def check_vice_county_gpkg(
+    con: duckdb.DuckDBPyConnection,
+    *,
+    gpkg_path: Path = VICE_COUNTY_GPKG_PATH,
+    boundaries_parquet: Path = Path("data/cache/enrichments/vice_county.parquet"),
+    bridge_parquet: Path = VICE_COUNTY_BRIDGE_PARQUET,
+    expected_boundary_rows: int = 111,
+) -> tuple[int, int]:
+    """Verify osgb_vice_counties.gpkg CRS, layers, row parity, indexes, and GPL metadata."""
+    assert gpkg_path.exists(), f"Missing {gpkg_path}"
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        srs_ids = {r[0] for r in gcon.execute("SELECT srs_id FROM gpkg_spatial_ref_sys").fetchall()}
+        assert 27700 in srs_ids, f"{gpkg_path}: gpkg_spatial_ref_sys missing EPSG:27700"
+
+        geom_row = gcon.execute(
+            "SELECT column_name, geometry_type_name, srs_id "
+            "FROM gpkg_geometry_columns WHERE table_name = 'vice_county'"
+        ).fetchone()
+        assert geom_row is not None, f"{gpkg_path}: gpkg_geometry_columns missing vice_county"
+        geom_col, geom_type, geom_srs = geom_row
+        assert geom_srs == 27700, f"{gpkg_path}: vice_county srs_id={geom_srs} != 27700"
+        assert geom_type in ("MULTIPOLYGON", "POLYGON"), (
+            f"{gpkg_path}: unexpected vice_county geometry_type_name={geom_type!r}"
+        )
+
+        contents = {
+            r[0]: r[1:]
+            for r in gcon.execute(
+                "SELECT table_name, data_type, identifier, description, "
+                "min_x, min_y, max_x, max_y, srs_id FROM gpkg_contents"
+            ).fetchall()
+        }
+        assert "vice_county" in contents, f"{gpkg_path}: missing vice_county in gpkg_contents"
+        assert "bng_admin_bridge_vice_county" in contents, (
+            f"{gpkg_path}: missing bng_admin_bridge_vice_county in gpkg_contents"
+        )
+        vc_type, vc_id, vc_desc, min_x, min_y, max_x, max_y, vc_srs = contents["vice_county"]
+        assert vc_type == "features", f"{gpkg_path}: vice_county data_type={vc_type!r}"
+        assert vc_srs == 27700, f"{gpkg_path}: vice_county contents srs_id={vc_srs} != 27700"
+        assert vc_id and vc_desc, f"{gpkg_path}: vice_county missing identifier/description"
+        assert (
+            min_x is not None
+            and max_x is not None
+            and min_y is not None
+            and max_y is not None
+            and min_x < max_x
+            and min_y < max_y
+        ), f"{gpkg_path}: vice_county has invalid bbox ({min_x}, {min_y}, {max_x}, {max_y})"
+
+        br_type, br_id, br_desc, *_ = contents["bng_admin_bridge_vice_county"]
+        assert br_type == "attributes", (
+            f"{gpkg_path}: bng_admin_bridge_vice_county data_type={br_type!r}"
+        )
+        assert br_id and br_desc, (
+            f"{gpkg_path}: bng_admin_bridge_vice_county missing identifier/description"
+        )
+
+        has_rtree_ext = gcon.execute(
+            "SELECT 1 FROM gpkg_extensions "
+            "WHERE table_name = 'vice_county' AND column_name = ? "
+            "AND extension_name = 'gpkg_rtree_index'",
+            [geom_col],
+        ).fetchone()
+        assert has_rtree_ext is not None, (
+            f"{gpkg_path}: missing gpkg_rtree_index extension for vice_county.{geom_col}"
+        )
+        vc_rows = int(gcon.execute('SELECT COUNT(*) FROM "vice_county"').fetchone()[0])
+        rtree_rows = int(
+            gcon.execute(f'SELECT COUNT(*) FROM "rtree_vice_county_{geom_col}"').fetchone()[0]
+        )
+        assert vc_rows == expected_boundary_rows, (
+            f"{gpkg_path}: vice_county has {vc_rows} rows, expected {expected_boundary_rows}"
+        )
+        assert rtree_rows == vc_rows, (
+            f"{gpkg_path}: rtree_vice_county_{geom_col} ({rtree_rows}) != vice_county ({vc_rows})"
+        )
+        if boundaries_parquet.exists():
+            pq_vc_rows = int(
+                _one(con, f"SELECT COUNT(*) FROM read_parquet('{boundaries_parquet}')")[0]
+            )
+            assert vc_rows == pq_vc_rows, (
+                f"{gpkg_path}: vice_county ({vc_rows}) != {boundaries_parquet} ({pq_vc_rows})"
+            )
+
+        br_rows = int(
+            gcon.execute('SELECT COUNT(*) FROM "bng_admin_bridge_vice_county"').fetchone()[0]
+        )
+        pq_br_rows = int(_one(con, f"SELECT COUNT(*) FROM read_parquet('{bridge_parquet}')")[0])
+        assert br_rows == pq_br_rows, (
+            f"{gpkg_path}: bng_admin_bridge_vice_county ({br_rows}) != {bridge_parquet} ({pq_br_rows})"
+        )
+        non_vc = int(
+            gcon.execute(
+                "SELECT COUNT(*) FROM \"bng_admin_bridge_vice_county\" WHERE domain <> 'vice_county'"
+            ).fetchone()[0]
+        )
+        assert non_vc == 0, (
+            f"{gpkg_path}: bng_admin_bridge_vice_county has {non_vc} non-vice_county rows"
+        )
+        check_gpkg_bridge_indexes(
+            gcon,
+            "bng_admin_bridge_vice_county",
+            REQUIRED_VICE_COUNTY_BRIDGE_INDEX_COLUMNS,
+        )
+
+        tables = {
+            r[0]
+            for r in gcon.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        assert {"gpkg_metadata", "gpkg_metadata_reference"} <= tables, (
+            f"{gpkg_path}: missing gpkg_metadata / gpkg_metadata_reference tables"
+        )
+        md_rows = gcon.execute(
+            "SELECT m.metadata FROM gpkg_metadata_reference r "
+            "JOIN gpkg_metadata m ON r.md_file_id = m.id"
+        ).fetchall()
+        assert md_rows, f"{gpkg_path}: no referenced gpkg_metadata rows found"
+        combined_md = "\n".join(str(r[0]) for r in md_rows)
+        assert VICE_COUNTY_LICENCE in combined_md, (
+            f"{gpkg_path}: gpkg_metadata missing {VICE_COUNTY_LICENCE}"
+        )
+        assert "Biological Records Centre" in combined_md, (
+            f"{gpkg_path}: gpkg_metadata missing Biological Records Centre attribution"
+        )
+    return vc_rows, br_rows
 
 
 def check_dinty_and_20km_unit_tests(con: duckdb.DuckDBPyConnection) -> None:
@@ -814,9 +951,10 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
             f"{GPKG_PATH}: bng_admin_bridge has {g_vice_count} leaked vice_county rows"
         )
         assert not gcon.execute(
-            "SELECT 1 FROM gpkg_contents WHERE table_name = 'bng_admin_bridge_vice_county'"
-        ).fetchone(), f"{GPKG_PATH}: vice_county bridge must be Parquet-only"
+            "SELECT 1 FROM gpkg_contents WHERE table_name IN ('bng_admin_bridge_vice_county', 'vice_county')"
+        ).fetchone(), f"{GPKG_PATH}: vice_county layers must not be bundled in osgb_grids.gpkg"
         check_gpkg_bridge_indexes(gcon, "bng_admin_bridge")
+    vc_gpkg_boundaries, vc_gpkg_bridge = check_vice_county_gpkg(con)
     print(
         f"  [PASS] {BRIDGE_PARQUET}: {b_total:,} rows | schema/sliver/coverage/FK OK | "
         f"{offshore_1km:,} offshore 1km tiles | GPKG attributes parity OK"
@@ -824,6 +962,10 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     print(
         f"  [PASS] {VICE_COUNTY_BRIDGE_PARQUET}: {vc_total:,} rows | standalone GPL bridge OK | "
         f"{ENTITIES_PARQUET}: {e_total:,} entities with licence/bridge hints"
+    )
+    print(
+        f"  [PASS] {VICE_COUNTY_GPKG_PATH}: {vc_gpkg_boundaries:,} polygons | "
+        f"{vc_gpkg_bridge:,} bridge rows | EPSG:27700, R-tree, indexes & GPL-3.0-only metadata OK"
     )
     check_manifest_hashes()
     print("  [PASS] manifest.json: schema 1.0, enriched fields, and SHA-256 hashes verified")

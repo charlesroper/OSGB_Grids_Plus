@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Standalone `osgb_vice_counties.gpkg` (`#29`)
+
+- **What changed:** Added `dist/osgb_vice_counties.gpkg` (`GPL-3.0-only`, GitHub Releases only) containing the 111 Watsonian vice-county `MULTIPOLYGON` boundaries (`vice_county`, `EPSG:27700`, R-tree indexed) and the non-spatial `bng_admin_bridge_vice_county` attributes table (indexed on `bng_ref`, `resolution`, and `entity_code`), with `gpkg_contents` and OGC `gpkg_metadata` / `gpkg_metadata_reference` attribution. Kept `osgb_grids.gpkg` and `bng_admin_bridge.parquet` strictly free of `vice_county` data, kept `bng_entities.parquet` pointing to `bng_admin_bridge_vice_county.parquet`, and kept the `charlesroper/osgb-grids-plus-vice-county` Hugging Face mirror Parquet-only. Updated `build_bridge.py`, `verify_pipeline.py`, `ci_sync.py`, `build_site.py`, `docs/adr/0003-vice-county-bridge-split.md`, `docs/DATA_MODEL.md`, `README.md`, and `llms.txt`.
+- **Why:** Desktop GIS users on MapInfo Pro (no native GeoParquet reader) and ArcGIS can open Watsonian vice-county boundaries and their **Administrative Bridge** table directly without DuckDB conversion, while permissive outputs stay free of `GPL-3.0-only` terms.
+
 ### Separate data release notes from code changelog
 
 - **What changed:** Updated `ci_sync.py` and `.github/workflows/release.yml` so **CalVer** GitHub Release notes compare the build against the previous **Latest** release's manifests, prepend a **What changed in the data** block (with a diff table or rebuild/metadata note), and link to `CHANGELOG.md` for pipeline and code changes. Documented this separation in `CONTRIBUTING.md`, `AGENTS.md`, and `docs/RUNBOOK.md`.

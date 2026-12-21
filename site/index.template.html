@@ -141,7 +141,7 @@
       <section aria-labelledby="bridge-heading">
         <h2 class="govuk-heading-l" id="bridge-heading">Lookup tables and GeoPackage</h2>
         <p class="govuk-body">
-          Sea squares still record their country (<code>england</code>, <code>wales</code> or <code>scotland</code>) on the grid layers, but they do not appear in the lookup tables because all seven boundary sets only cover land. Watsonian vice-counties (<code>vice_county</code>) come in a separate GeoParquet file – and are left out of the GeoPackage – because their restrictive copyleft licence ({{VICE_COUNTY_LICENCE}}) requires derivative works to carry the same terms. Keeping them separate lets you use the rest of the dataset freely.
+          Sea squares still record their country (<code>england</code>, <code>wales</code> or <code>scotland</code>) on the grid layers, but they do not appear in the lookup tables because all seven boundary sets only cover land. Watsonian vice-counties (<code>vice_county</code>) come in separate files – a GeoParquet lookup table and a standalone GeoPackage (<code>osgb_vice_counties.gpkg</code>) – and are left out of <code>osgb_grids.gpkg</code> because their restrictive copyleft licence ({{VICE_COUNTY_LICENCE}}) requires derivative works to carry the same terms. Keeping them separate lets you use the rest of the dataset freely.
         </p>
         <div class="table-wrap">
           <table class="data-table">
@@ -226,7 +226,7 @@ ORDER BY g.bng_ref;</code></pre>
         <h2 class="govuk-heading-l" id="licensing-heading">Licensing and metadata</h2>
         <div class="govuk-inset-text">
           <p class="govuk-body">
-            <strong>Licences at a glance:</strong> code is MIT; the generated grids and tables are {{DEFAULT_LICENCE}}; the original boundary shapes keep their source licences (OGL-UK-3.0 for UK government and Office for National Statistics data; {{VICE_COUNTY_LICENCE}} for Watsonian vice-counties in <code>bng_admin_bridge_vice_county.parquet</code>). See <a class="govuk-link" href="{{REPO_URL}}/blob/main/NOTICE">NOTICE</a> and <a class="govuk-link" href="{{REPO_URL}}/tree/main/LICENSES">LICENSES/</a> for full attribution.
+            <strong>Licences at a glance:</strong> code is MIT; the generated grids and tables are {{DEFAULT_LICENCE}}; the original boundary shapes keep their source licences (OGL-UK-3.0 for UK government and Office for National Statistics data; {{VICE_COUNTY_LICENCE}} for Watsonian vice-counties in <code>bng_admin_bridge_vice_county.parquet</code> and <code>osgb_vice_counties.gpkg</code>). See <a class="govuk-link" href="{{REPO_URL}}/blob/main/NOTICE">NOTICE</a> and <a class="govuk-link" href="{{REPO_URL}}/tree/main/LICENSES">LICENSES/</a> for full attribution.
           </p>
         </div>
         <ul class="govuk-list govuk-list--bullet">

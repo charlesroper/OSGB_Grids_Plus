@@ -20,8 +20,8 @@ Generating a national grid yourself usually leaves thousands of unwanted tiles o
 
 Every release on the [Releases page](https://github.com/charlesroper/OSGB_Grids_Plus/releases) provides **GeoParquet** files (recommended for size and speed) and a single **GeoPackage** fallback.
 
-- **Recommended (GeoParquet):** Download individual grid resolutions (`bng_grid_100km.parquet` to `bng_grid_1km.parquet`, `6.2KB` to `5.0MB`) from the [Latest release](https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest). Add `bng_admin_bridge.parquet` (`7.8MB`, six `OGL-UK-3.0` **Domains**), `bng_admin_bridge_vice_county.parquet` (`2.0MB`, `GPL-3.0-only`, Parquet-only) or `bng_entities.parquet` (`13KB`, **Entity** lookup across all seven **Domains**) as needed (see [Licence and attribution](#licence-and-attribution)).
-- **All-in-one fallback (GeoPackage):** Download `osgb_grids.gpkg` (`309MB`) if you want all seven grid layers and the indexed permissive `bng_admin_bridge` table (no `vice_county` rows) in one file for ArcGIS, older GIS tools or QGIS builds without Arrow/Parquet support.
+- **Recommended (GeoParquet):** Download individual grid resolutions (`bng_grid_100km.parquet` to `bng_grid_1km.parquet`, `6.2KB` to `5.0MB`) from the [Latest release](https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest). Add `bng_admin_bridge.parquet` (`7.8MB`, six `OGL-UK-3.0` **Domains**), `bng_admin_bridge_vice_county.parquet` (`2.0MB`, `GPL-3.0-only`) or `bng_entities.parquet` (`13KB`, **Entity** lookup across all seven **Domains**) as needed (see [Licence and attribution](#licence-and-attribution)).
+- **Desktop GIS fallback (GeoPackage):** Download `osgb_grids.gpkg` (`309MB`) for all seven grid layers and the indexed permissive `bng_admin_bridge` table (no `vice_county` rows) for ArcGIS, MapInfo Pro, older GIS tools or QGIS builds without Arrow/Parquet support. For Watsonian vice-counties on desktop GIS, download the standalone `GPL-3.0-only` GeoPackage `osgb_vice_counties.gpkg` (`93MB`, GitHub Releases only) containing the 111 `vice_county` boundary polygons and the indexed `bng_admin_bridge_vice_county` table.
 - **Landing site and Hugging Face CORS mirror:** Browse live release tables and downloads on the [GitHub Pages site](https://charlesroper.github.io/OSGB_Grids_Plus/). Stream browser-ready Parquet files with CORS headers from [charlesroper/osgb-grids-plus](https://huggingface.co/datasets/charlesroper/osgb-grids-plus) (permissive Grid Tile layers, bridge and `bng_entities.parquet`) or [charlesroper/osgb-grids-plus-vice-county](https://huggingface.co/datasets/charlesroper/osgb-grids-plus-vice-county) (`GPL-3.0-only` `vice_county` bridge). Swap `/resolve/main/` in mirrored file URLs below for a bare **CalVer** tag to pin a mirror snapshot; `manifest.json` and `datapackage.json` remain anchored to canonical GitHub Releases.
 - **Machine-readable metadata and checksums:** Every release includes `manifest.json`, `enrichment_snapshots.json`, `SHA256SUMS` (verify downloads with `sha256sum -c SHA256SUMS`) and the Frictionless Data Package descriptor `datapackage.json` (also committed at the repository root).
 - **Intact per-Domain Boundary Snapshots (GIS polygons):** Download intact, geometry-repaired `EPSG:27700` **Boundary Snapshot** Parquet files (`<domain>.parquet` for all seven **Domains**) from the [`boundaries-cache` release](https://github.com/charlesroper/OSGB_Grids_Plus/releases/tag/boundaries-cache). `enrichment_snapshots.json` records source references, licences, attribution and SHA-256 hashes (see [DATA_MODEL.md](docs/DATA_MODEL.md) for subdivided caches and [Licence and attribution](#licence-and-attribution) for upstream terms).
@@ -64,7 +64,7 @@ Every **Grid Tile** layer contains seven columns:
 The **Administrative Bridge** ships in two separate non-spatial Parquet files so the default outputs stay free of strong-copyleft `GPL-3.0-only` data (see [ADR 0003](docs/adr/0003-vice-county-bridge-split.md)):
 
 - `bng_admin_bridge.parquet` (`1,464,606` rows, `7.8MB`): Six `OGL-UK-3.0` **Domains**. Also bundled as the `bng_admin_bridge` attributes table in `osgb_grids.gpkg` with SQLite indexes on `domain`, `resolution`, `bng_ref` and `entity_code`.
-- `bng_admin_bridge_vice_county.parquet` (`346,955` rows, `2.0MB`): `GPL-3.0-only` Watsonian vice-counties (`vice_county`), Parquet-only.
+- `bng_admin_bridge_vice_county.parquet` (`346,955` rows, `2.0MB`): `GPL-3.0-only` Watsonian vice-counties (`vice_county`). For desktop GIS (MapInfo Pro, ArcGIS, QGIS), also packaged with the 111 `vice_county` boundary polygons in the standalone `osgb_vice_counties.gpkg` (`93MB`, `GPL-3.0-only`, GitHub Releases only).
 
 Using separate bridge tables avoids duplicating tile geometries when one tile straddles multiple boundaries. **Offshore Tiles** lie inside the **Great Britain 12NM Extent** but seaward of the **Onshore Extent** (mean low water). They carry `england`, `wales` or `scotland` flags on the grid layers while having zero rows in either bridge file, because **Domains** cover onshore boundaries only.
 
@@ -96,7 +96,7 @@ Included **Domains** (representative build counts; exact figures are in `manifes
 
 ### QGIS (GeoParquet and GeoPackage)
 
-Modern QGIS (Windows and most Linux installers) opens spatial `.parquet` layers and both bridge Parquet files (`bng_admin_bridge.parquet` and `bng_admin_bridge_vice_county.parquet`) via GDAL's Parquet driver. If your macOS or Linux QGIS build lacks Apache Arrow/Parquet support, download `osgb_grids.gpkg` instead. It excludes `vice_county`.
+Modern QGIS (Windows and most Linux installers) opens spatial `.parquet` layers and both bridge Parquet files (`bng_admin_bridge.parquet` and `bng_admin_bridge_vice_county.parquet`) via GDAL's Parquet driver. If you use MapInfo Pro, ArcGIS or a QGIS build without Apache Arrow/Parquet support, download `osgb_grids.gpkg` (permissive, no `vice_county`) and, if needed, the standalone `GPL-3.0-only` `osgb_vice_counties.gpkg` (111 `vice_county` polygons plus the indexed `bng_admin_bridge_vice_county` table).
 
 #### Load GeoParquet directly (smallest download)
 
@@ -227,7 +227,7 @@ COPY (
 -- DuckDB's GDAL GeoPackage export preserves EPSG:27700 automatically; add SRS 'EPSG:27700' if needed.
 ```
 
-With `httpfs` and `spatial` loaded as above, export Parquet-only `bng_admin_bridge_vice_county.parquet` to GeoPackage. Join to a grid layer if you need polygons:
+With `httpfs` and `spatial` loaded as above, you can also export `bng_admin_bridge_vice_county.parquet` to GeoPackage (or download the ready-made `osgb_vice_counties.gpkg` from GitHub Releases):
 
 ```sql
 COPY (
@@ -295,7 +295,7 @@ OSGB Grids Plus uses a three-layer licensing model:
 - **Compiled and derived datasets** produced by the project are licensed under [CC-BY-4.0](LICENSES/CC-BY-4.0.txt).
 - **Upstream boundary data** retains its upstream licence: `OGL-UK-3.0` for crown, ONS and devolved administration sources, and `GPL-3.0-only` for Watsonian vice-county boundaries. Full licence texts (`CC-BY-4.0`, `OGL-UK-3.0` and `GPL-3.0-only`) are in [`LICENSES/`](LICENSES/), and required attribution statements are in [`NOTICE`](NOTICE).
 
-The `GPL-3.0-only` `vice_county` rows ship exclusively in the standalone Parquet asset `bng_admin_bridge_vice_county.parquet` (see [ADR 0003](docs/adr/0003-vice-county-bridge-split.md)). Both `bng_admin_bridge.parquet` and `osgb_grids.gpkg` contain only `OGL-UK-3.0` upstream boundary data alongside `CC-BY-4.0` derived attributes. Users who redistribute `bng_admin_bridge_vice_county.parquet` itself must comply with `GPL-3.0-only`.
+The `GPL-3.0-only` `vice_county` data ships exclusively in the standalone assets `bng_admin_bridge_vice_county.parquet` and `osgb_vice_counties.gpkg` (see [ADR 0003](docs/adr/0003-vice-county-bridge-split.md)). Both `bng_admin_bridge.parquet` and `osgb_grids.gpkg` contain only `OGL-UK-3.0` upstream boundary data alongside `CC-BY-4.0` derived attributes. Users who redistribute `bng_admin_bridge_vice_county.parquet` or `osgb_vice_counties.gpkg` must comply with `GPL-3.0-only`.
 
 Third-party enrichment **Domains** carry their upstream licence and attribution per entry in [enrichments.toml](enrichments.toml) and `enrichment_snapshots.json`.
 
@@ -343,7 +343,7 @@ Install Python 3.14 and [`uv`](https://docs.astral.sh/uv/) before you build loca
    uv run fetch_enrichments.py
    ```
 
-5. Build `dist/bng_admin_bridge.parquet`, `dist/bng_admin_bridge_vice_county.parquet`, `dist/bng_entities.parquet` and `dist/osgb_grids.gpkg`:
+5. Build `dist/bng_admin_bridge.parquet`, `dist/bng_admin_bridge_vice_county.parquet`, `dist/bng_entities.parquet`, `dist/osgb_grids.gpkg` and `dist/osgb_vice_counties.gpkg`:
 
    ```bash
    uv run build_bridge.py

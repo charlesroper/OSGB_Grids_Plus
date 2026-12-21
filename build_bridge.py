@@ -35,6 +35,7 @@ from pipeline_common import (
     RELEASE_TAG,
     VICE_COUNTY_BRIDGE_ASSET_NAME,
     VICE_COUNTY_DOMAIN,
+    VICE_COUNTY_GPKG_ASSET_NAME,
     VICE_COUNTY_LICENCE,
     dataset_version,
     open_duckdb,
@@ -50,9 +51,14 @@ BRIDGE_PARQUET = DIST_DIR / BRIDGE_ASSET_NAME
 VICE_COUNTY_BRIDGE_PARQUET = DIST_DIR / VICE_COUNTY_BRIDGE_ASSET_NAME
 ENTITIES_PARQUET = DIST_DIR / "bng_entities.parquet"
 GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
+VICE_COUNTY_GPKG_PATH = DIST_DIR / VICE_COUNTY_GPKG_ASSET_NAME
 MANIFEST_PATH = Path("manifest.json")
 DEFAULT_RELEASE_BASE_URL = f"https://github.com/{DEFAULT_REPO}/releases/download/{RELEASE_TAG}"
 BRIDGE_INDEX_COLUMNS = ("domain", "resolution", "bng_ref", "entity_code")
+VICE_COUNTY_GPKG_BRIDGE_TABLE = "bng_admin_bridge_vice_county"
+VICE_COUNTY_GPKG_INDEX_COLUMNS = ("bng_ref", "resolution", "entity_code")
+VICE_COUNTY_SOURCE_URL = "https://github.com/BiologicalRecordsCentre/vice-counties"
+VICE_COUNTY_LICENCE_URL = "https://www.gnu.org/licenses/gpl-3.0.html"
 PRIMARY_BRIDGE_TITLE = (
     "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) "
     "Administrative Bridge (OGL-UK-3.0 Domains)"
@@ -100,6 +106,89 @@ def load_snapshot_index(path: Path = SNAPSHOTS_INDEX_PATH) -> dict[str, Any]:
     return data
 
 
+def _ensure_snapshot_file(
+    path: Path,
+    *,
+    expected_sha: str,
+    filename: str,
+    domain: str,
+    release_base_url: str,
+) -> tuple[str, bool, float]:
+    """Verify a local snapshot file against expected_sha or hydrate it from release_base_url."""
+    hydrated = False
+    hydrate_seconds = 0.0
+    if not path.exists():
+        t0 = time.perf_counter()
+        url = f"{release_base_url.rstrip('/')}/{filename}"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_suffix(".tmp.parquet")
+        print(f"  Hydrating {domain} snapshot ({filename}) from {url}...", flush=True)
+        h = hashlib.sha256()
+        try:
+            with (
+                urllib.request.urlopen(url, timeout=300) as resp,
+                tmp_path.open("wb") as dst,
+            ):
+                while chunk := resp.read(1 << 20):
+                    h.update(chunk)
+                    dst.write(chunk)
+            actual_sha = h.hexdigest()
+            if actual_sha != expected_sha:
+                raise ValueError(
+                    f"SHA-256 mismatch for hydrated {domain} ({filename}): "
+                    f"expected {expected_sha}, got {actual_sha}"
+                )
+            tmp_path.replace(path)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
+        hydrated = True
+        hydrate_seconds = round(time.perf_counter() - t0, 3)
+    else:
+        actual_sha = sha256_file(path)
+        if actual_sha != expected_sha:
+            raise ValueError(
+                f"SHA-256 mismatch for local {domain} ({path}): "
+                f"expected {expected_sha}, got {actual_sha}"
+            )
+    return actual_sha, hydrated, hydrate_seconds
+
+
+def ensure_intact_snapshot(
+    enrichment: Enrichment,
+    *,
+    snapshot_index: dict[str, Any] | None = None,
+    release_base_url: str = DEFAULT_RELEASE_BASE_URL,
+) -> Path:
+    """Verify a local intact Boundary Snapshot or hydrate it from boundaries-cache."""
+    default_path = enrichment.cache_parquet.with_name(f"{enrichment.domain}.parquet")
+    if snapshot_index is None:
+        if not default_path.exists():
+            raise FileNotFoundError(
+                f"Missing intact Boundary Snapshot: {default_path} "
+                "(provide snapshot_index to hydrate)"
+            )
+        return default_path
+
+    entry = snapshot_index.get("domains", {}).get(enrichment.domain)
+    if not isinstance(entry, dict) or not isinstance(entry.get("intact"), dict):
+        raise ValueError(f"Domain {enrichment.domain!r} missing intact entry in snapshot index")
+    intact_meta = entry["intact"]
+    expected_sha = intact_meta.get("sha256")
+    if not isinstance(expected_sha, str) or not expected_sha:
+        raise ValueError(f"Domain {enrichment.domain!r} snapshot entry missing intact.sha256")
+    filename = intact_meta.get("filename") or default_path.name
+    intact_path = Path(intact_meta["path"]) if intact_meta.get("path") else default_path
+    _ensure_snapshot_file(
+        intact_path,
+        expected_sha=expected_sha,
+        filename=filename,
+        domain=enrichment.domain,
+        release_base_url=release_base_url,
+    )
+    return intact_path
+
+
 def ensure_subdivided_snapshot(
     con: duckdb.DuckDBPyConnection,
     enrichment: Enrichment,
@@ -124,41 +213,13 @@ def ensure_subdivided_snapshot(
                 f"Domain {enrichment.domain!r} snapshot entry missing subdivided.sha256"
             )
         filename = sub_meta.get("filename") or enrichment.cache_parquet.name
-
-        if not enrichment.cache_parquet.exists():
-            t0 = time.perf_counter()
-            url = f"{release_base_url.rstrip('/')}/{filename}"
-            enrichment.cache_parquet.parent.mkdir(parents=True, exist_ok=True)
-            tmp_path = enrichment.cache_parquet.with_suffix(".tmp.parquet")
-            print(f"  Hydrating {enrichment.domain} snapshot from {url}...", flush=True)
-            h = hashlib.sha256()
-            try:
-                with (
-                    urllib.request.urlopen(url, timeout=300) as resp,
-                    tmp_path.open("wb") as dst,
-                ):
-                    while chunk := resp.read(1 << 20):
-                        h.update(chunk)
-                        dst.write(chunk)
-                actual_sha = h.hexdigest()
-                if actual_sha != expected_sha:
-                    raise ValueError(
-                        f"SHA-256 mismatch for hydrated {enrichment.domain} ({filename}): "
-                        f"expected {expected_sha}, got {actual_sha}"
-                    )
-                tmp_path.replace(enrichment.cache_parquet)
-            except Exception:
-                tmp_path.unlink(missing_ok=True)
-                raise
-            hydrated = True
-            hydrate_seconds = round(time.perf_counter() - t0, 3)
-        else:
-            actual_sha = sha256_file(enrichment.cache_parquet)
-            if actual_sha != expected_sha:
-                raise ValueError(
-                    f"SHA-256 mismatch for local {enrichment.domain} ({enrichment.cache_parquet}): "
-                    f"expected {expected_sha}, got {actual_sha}"
-                )
+        actual_sha, hydrated, hydrate_seconds = _ensure_snapshot_file(
+            enrichment.cache_parquet,
+            expected_sha=expected_sha,
+            filename=filename,
+            domain=enrichment.domain,
+            release_base_url=release_base_url,
+        )
 
         fragments = entry.get("fragments")
         max_vertices = entry.get("max_vertices")
@@ -534,15 +595,23 @@ def build_bridge_parquet(
     }
 
 
-def _create_bridge_indexes(gcon: sqlite3.Connection, table_name: str) -> None:
-    for col in BRIDGE_INDEX_COLUMNS:
+def _create_bridge_indexes(
+    gcon: sqlite3.Connection,
+    table_name: str,
+    index_columns: tuple[str, ...] = BRIDGE_INDEX_COLUMNS,
+) -> None:
+    for col in index_columns:
         gcon.execute(
             f'CREATE INDEX IF NOT EXISTS "idx_{table_name}_{col}" ON "{table_name}" ("{col}")'
         )
 
 
 def register_gpkg_attributes(
-    parquet_path: Path, gpkg_path: Path, table_name: str = "bng_admin_bridge"
+    parquet_path: Path,
+    gpkg_path: Path,
+    table_name: str = "bng_admin_bridge",
+    *,
+    index_columns: tuple[str, ...] = BRIDGE_INDEX_COLUMNS,
 ) -> str:
     """Register a non-spatial Parquet table in a GeoPackage as an OGC attributes table."""
     if not gpkg_path.exists():
@@ -569,7 +638,7 @@ def register_gpkg_attributes(
                 [table_name],
             ).fetchone()
             if row and row[0] == "attributes":
-                _create_bridge_indexes(gcon, table_name)
+                _create_bridge_indexes(gcon, table_name, index_columns)
                 gcon.commit()
                 return "terrio"
     except subprocess.CalledProcessError, FileNotFoundError:
@@ -618,9 +687,143 @@ def register_gpkg_attributes(
             """,
             (table_name, table_name, now_iso),
         )
-        _create_bridge_indexes(gcon, table_name)
+        _create_bridge_indexes(gcon, table_name, index_columns)
         gcon.commit()
     return "sqlite3"
+
+
+def build_vice_county_gpkg(
+    boundaries_parquet: Path,
+    bridge_parquet: Path,
+    gpkg_path: Path,
+) -> tuple[str, int]:
+    """Build the standalone GPL-3.0-only osgb_vice_counties.gpkg atomically."""
+    if not boundaries_parquet.exists():
+        raise FileNotFoundError(f"Missing vice_county boundaries: {boundaries_parquet}")
+    if not bridge_parquet.exists():
+        raise FileNotFoundError(f"Missing vice_county bridge: {bridge_parquet}")
+
+    gpkg_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_gpkg = gpkg_path.with_suffix(".tmp.gpkg")
+    tmp_gpkg.unlink(missing_ok=True)
+    try:
+        # PROMOTE_TO_MULTI gives a uniform MULTIPOLYGON layer type for MapInfo/ArcGIS compatibility.
+        subprocess.run(
+            [
+                "terrio",
+                "convert",
+                str(boundaries_parquet),
+                str(tmp_gpkg),
+                "--nln",
+                VICE_COUNTY_DOMAIN,
+                "--nlt",
+                "PROMOTE_TO_MULTI",
+            ],
+            check=True,
+        )
+        method = register_gpkg_attributes(
+            bridge_parquet,
+            tmp_gpkg,
+            table_name=VICE_COUNTY_GPKG_BRIDGE_TABLE,
+            index_columns=VICE_COUNTY_GPKG_INDEX_COLUMNS,
+        )
+
+        metadata_doc = json.dumps(
+            {
+                "title": VICE_COUNTY_BRIDGE_TITLE.replace(
+                    "Administrative Bridge", "Boundaries & Administrative Bridge"
+                ),
+                "crs": DATASET_CRS,
+                "licence": VICE_COUNTY_LICENCE,
+                "licence_url": VICE_COUNTY_LICENCE_URL,
+                "attribution": VICE_COUNTY_BRIDGE_ATTRIBUTION,
+                "source": VICE_COUNTY_SOURCE_URL,
+                "version": dataset_version(),
+            },
+            indent=2,
+        )
+        with contextlib.closing(sqlite3.connect(tmp_gpkg)) as gcon:
+            gcon.execute(
+                "UPDATE gpkg_contents SET identifier = ?, description = ? WHERE table_name = ?",
+                (
+                    "Watsonian Vice-Counties (EPSG:27700)",
+                    (
+                        "Watsonian vice-county boundary polygons in British National Grid "
+                        f"(EPSG:27700, OSGB36). Source: Biological Records Centre (BRC) "
+                        f"({VICE_COUNTY_SOURCE_URL}). Licence: {VICE_COUNTY_LICENCE}."
+                    ),
+                    VICE_COUNTY_DOMAIN,
+                ),
+            )
+            gcon.execute(
+                "UPDATE gpkg_contents SET identifier = ?, description = ? WHERE table_name = ?",
+                (
+                    "Watsonian Vice-Counties Administrative Bridge",
+                    (
+                        "Non-spatial Administrative Bridge linking British National Grid "
+                        "(EPSG:27700, OSGB36) Grid Tiles (100km to 1km) to Watsonian vice-counties; "
+                        "join on bng_ref to osgb_grids.gpkg. Source: Biological Records Centre (BRC) "
+                        f"({VICE_COUNTY_SOURCE_URL}). Licence: {VICE_COUNTY_LICENCE}."
+                    ),
+                    VICE_COUNTY_GPKG_BRIDGE_TABLE,
+                ),
+            )
+            gcon.execute("""
+                CREATE TABLE IF NOT EXISTS gpkg_metadata (
+                    id INTEGER CONSTRAINT m_pk PRIMARY KEY ASC NOT NULL,
+                    md_scope TEXT NOT NULL DEFAULT 'dataset',
+                    md_standard_uri TEXT NOT NULL,
+                    mime_type TEXT NOT NULL DEFAULT 'text/xml',
+                    metadata TEXT NOT NULL DEFAULT ''
+                )
+            """)
+            gcon.execute("""
+                CREATE TABLE IF NOT EXISTS gpkg_metadata_reference (
+                    reference_scope TEXT NOT NULL,
+                    table_name TEXT,
+                    column_name TEXT,
+                    row_id_value INTEGER,
+                    timestamp DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+                    md_file_id INTEGER NOT NULL,
+                    md_parent_id INTEGER,
+                    CONSTRAINT crmr_mfi_fk FOREIGN KEY (md_file_id) REFERENCES gpkg_metadata(id),
+                    CONSTRAINT crmr_mpi_fk FOREIGN KEY (md_parent_id) REFERENCES gpkg_metadata(id)
+                )
+            """)
+            gcon.execute(
+                """
+                INSERT OR REPLACE INTO gpkg_extensions (
+                    table_name, column_name, extension_name, definition, scope
+                ) VALUES (NULL, NULL, 'gpkg_metadata',
+                          'http://www.geopackage.org/spec120/#extension_metadata', 'read-write')
+                """
+            )
+            gcon.execute("DELETE FROM gpkg_metadata_reference")
+            gcon.execute("DELETE FROM gpkg_metadata")
+            gcon.execute(
+                """
+                INSERT INTO gpkg_metadata (id, md_scope, md_standard_uri, mime_type, metadata)
+                VALUES (1, 'dataset', 'https://datapackage.org/profiles/2.0/datapackage.json',
+                        'application/json', ?)
+                """,
+                (metadata_doc,),
+            )
+            gcon.execute(
+                """
+                INSERT INTO gpkg_metadata_reference (
+                    reference_scope, table_name, column_name, row_id_value, md_file_id, md_parent_id
+                ) VALUES ('geopackage', NULL, NULL, NULL, 1, NULL)
+                """
+            )
+            boundary_rows = int(
+                gcon.execute(f'SELECT COUNT(*) FROM "{VICE_COUNTY_DOMAIN}"').fetchone()[0]
+            )
+            gcon.commit()
+        tmp_gpkg.replace(gpkg_path)
+    except Exception:
+        tmp_gpkg.unlink(missing_ok=True)
+        raise
+    return method, boundary_rows
 
 
 def update_manifest(
@@ -629,6 +832,10 @@ def update_manifest(
     gpkg_seconds: float,
     registry_path: Path = ENRICHMENTS_PATH,
     snapshots_index_path: Path = SNAPSHOTS_INDEX_PATH,
+    *,
+    vice_gpkg_method: str | None = None,
+    vice_gpkg_seconds: float | None = None,
+    vice_boundary_rows: int | None = None,
 ) -> None:
     if not MANIFEST_PATH.exists():
         return
@@ -680,6 +887,21 @@ def update_manifest(
             "sha256": sha256_file(GPKG_PATH),
             "licence": DEFAULT_DATA_LICENCE,
         }
+    if VICE_COUNTY_GPKG_PATH.exists():
+        vc_entry: dict[str, Any] = {
+            "path": str(VICE_COUNTY_GPKG_PATH),
+            "bridge_rows": telemetry["vice_county_rows"],
+            "size_bytes": VICE_COUNTY_GPKG_PATH.stat().st_size,
+            "sha256": sha256_file(VICE_COUNTY_GPKG_PATH),
+            "licence": VICE_COUNTY_LICENCE,
+        }
+        if vice_boundary_rows is not None:
+            vc_entry["boundary_rows"] = vice_boundary_rows
+        if vice_gpkg_method is not None:
+            vc_entry["gpkg_registration_method"] = vice_gpkg_method
+        if vice_gpkg_seconds is not None:
+            vc_entry["gpkg_build_seconds"] = round(vice_gpkg_seconds, 3)
+        manifest["outputs"]["osgb_vice_counties_gpkg"] = vc_entry
     MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n")
 
 
@@ -744,6 +966,30 @@ def main() -> None:
     t_gpkg = time.perf_counter()
     method = register_gpkg_attributes(BRIDGE_PARQUET, GPKG_PATH)
     gpkg_elapsed = time.perf_counter() - t_gpkg
+
+    vice_gpkg_method: str | None = None
+    vice_gpkg_elapsed: float | None = None
+    vice_boundary_rows: int | None = None
+    vice_enrichment = next((e for e in enrichments if e.domain == VICE_COUNTY_DOMAIN), None)
+    if vice_enrichment is not None:
+        t_vice_gpkg = time.perf_counter()
+        vice_intact_pq = ensure_intact_snapshot(
+            vice_enrichment,
+            snapshot_index=snapshot_index,
+            release_base_url=args.release_base_url,
+        )
+        vice_gpkg_method, vice_boundary_rows = build_vice_county_gpkg(
+            vice_intact_pq, VICE_COUNTY_BRIDGE_PARQUET, VICE_COUNTY_GPKG_PATH
+        )
+        vice_gpkg_elapsed = time.perf_counter() - t_vice_gpkg
+        vice_gpkg_mb = VICE_COUNTY_GPKG_PATH.stat().st_size / (1024 * 1024)
+        print(
+            f"Wrote {VICE_COUNTY_GPKG_PATH} ({vice_boundary_rows:,} polygons, "
+            f"{telemetry['vice_county_rows']:,} bridge rows, {vice_gpkg_mb:.2f} MB) "
+            f"via {vice_gpkg_method} ({vice_gpkg_elapsed:.2f}s)",
+            flush=True,
+        )
+
     size_mb = BRIDGE_PARQUET.stat().st_size / (1024 * 1024)
     vice_size_mb = VICE_COUNTY_BRIDGE_PARQUET.stat().st_size / (1024 * 1024)
     entities_size_mb = ENTITIES_PARQUET.stat().st_size / (1024 * 1024)
@@ -762,6 +1008,9 @@ def main() -> None:
         gpkg_elapsed,
         registry_path=args.registry,
         snapshots_index_path=args.snapshots_index,
+        vice_gpkg_method=vice_gpkg_method,
+        vice_gpkg_seconds=vice_gpkg_elapsed,
+        vice_boundary_rows=vice_boundary_rows,
     )
     print(f"Updated {MANIFEST_PATH}")
 

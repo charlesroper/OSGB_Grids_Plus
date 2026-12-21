@@ -21,6 +21,7 @@ DEFAULT_DATA_LICENCE = "CC-BY-4.0"
 VICE_COUNTY_LICENCE = "GPL-3.0-only"
 BRIDGE_ASSET_NAME = "bng_admin_bridge.parquet"
 VICE_COUNTY_BRIDGE_ASSET_NAME = "bng_admin_bridge_vice_county.parquet"
+VICE_COUNTY_GPKG_ASSET_NAME = "osgb_vice_counties.gpkg"
 VICE_COUNTY_DOMAIN = "vice_county"
 OS_BDLINE_API = (
     "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage"
@@ -38,13 +39,14 @@ ATTRIBUTION_PREFIX = f"OSGB Grids Plus by Charles Roper (https://github.com/{DEF
 
 
 def core_release_assets(dist_dir: Path, manifest_path: Path, snapshots_path: Path) -> list[Path]:
-    """Return the canonical list of 13 core release asset paths (excluding datapackage/SHA256SUMS)."""
+    """Return the canonical list of 14 core release asset paths (excluding datapackage/SHA256SUMS)."""
     return [
         *(dist_dir / f"{layer}.parquet" for layer in GRID_LAYER_ORDER),
         dist_dir / "bng_admin_bridge.parquet",
         dist_dir / "bng_admin_bridge_vice_county.parquet",
         dist_dir / "bng_entities.parquet",
         dist_dir / "osgb_grids.gpkg",
+        dist_dir / VICE_COUNTY_GPKG_ASSET_NAME,
         manifest_path,
         snapshots_path,
     ]

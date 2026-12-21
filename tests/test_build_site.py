@@ -58,6 +58,7 @@ def _synthetic_metadata() -> tuple[dict, dict]:
             "bng_grid_2km": {"rows": 97680, "size_bytes": 1372792},
             "bng_grid_1km": {"rows": 1000, "size_bytes": 4977759},
             "osgb_grids_gpkg": {"size_bytes": 308658176},
+            "osgb_vice_counties_gpkg": {"size_bytes": 100000000},
             "bng_admin_bridge": {"rows": 12345, "size_bytes": 7766000},
             "bng_admin_bridge_vice_county": {"rows": 6789, "size_bytes": 1988317},
             "bng_entities": {"rows": 114, "size_bytes": 12977},
@@ -135,6 +136,10 @@ def test_render_site_html_injects_stats_and_keeps_domain_union():
         "charlesroper/osgb-grids-plus-vice-county/resolve/main/bng_admin_bridge_vice_county.parquet"
         in html
     )
+    assert "osgb_vice_counties.gpkg" in html
+    assert "releases/download/2026.05.2/osgb_vice_counties.gpkg" in html
+    assert "osgb-grids-plus-vice-county/resolve/main/osgb_vice_counties.gpkg" not in html
+    assert "Releases only" in html
     assert (
         "https://web.geolibre.app/?url=https://charlesroper.github.io/OSGB_Grids_Plus/osgb_grids_plus_10km.geolibre.json"
         in html

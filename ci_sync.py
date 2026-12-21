@@ -24,6 +24,8 @@ from pipeline_common import (
     DEFAULT_REPO,
     GRID_LAYER_ORDER,
     RELEASE_TAG,
+    VICE_COUNTY_BRIDGE_ASSET_NAME,
+    VICE_COUNTY_GPKG_ASSET_NAME,
     VICE_COUNTY_LICENCE,
     atomic_write_text,
     collect_upstream_sources,
@@ -747,7 +749,7 @@ def promote_staging_assets(
 
 
 def _asset_licence_label(filename: str) -> str:
-    if filename == "bng_admin_bridge_vice_county.parquet":
+    if filename in (VICE_COUNTY_BRIDGE_ASSET_NAME, VICE_COUNTY_GPKG_ASSET_NAME):
         return VICE_COUNTY_LICENCE
     if filename == "bng_entities.parquet" or filename.endswith(".json") or filename == "SHA256SUMS":
         return DEFAULT_DATA_LICENCE
@@ -849,12 +851,12 @@ def generate_datapackage(
             ),
             _resource(
                 name="bng_admin_bridge_vice_county",
-                path=dist_dir / "bng_admin_bridge_vice_county.parquet",
+                path=dist_dir / VICE_COUNTY_BRIDGE_ASSET_NAME,
                 fmt="parquet",
                 mediatype="application/vnd.apache.parquet",
                 description=(
                     "Standalone Administrative Bridge for GPL-3.0-only Watsonian vice-counties "
-                    "(Parquet-only; omitted from osgb_grids.gpkg)."
+                    "(omitted from osgb_grids.gpkg)."
                 ),
                 licence_ids=[VICE_COUNTY_LICENCE],
                 schema={"fields": BRIDGE_SCHEMA_FIELDS},
@@ -883,6 +885,18 @@ def generate_datapackage(
                 licence_ids=[resolved_licence, "OGL-UK-3.0"],
             ),
             _resource(
+                name="osgb_vice_counties_gpkg",
+                path=dist_dir / VICE_COUNTY_GPKG_ASSET_NAME,
+                fmt="gpkg",
+                mediatype="application/geopackage+sqlite3",
+                description=(
+                    f"Standalone GPL-3.0-only GeoPackage ({resolved_crs}) with 111 Watsonian "
+                    "vice-county polygons and the indexed bng_admin_bridge_vice_county attributes "
+                    "table (GitHub Releases only)."
+                ),
+                licence_ids=[VICE_COUNTY_LICENCE],
+            ),
+            _resource(
                 name="manifest",
                 path=manifest_path,
                 fmt="json",
@@ -909,7 +923,8 @@ def generate_datapackage(
             f"Ready-to-use British National Grid ({resolved_crs}, OSGB36) Grid Tiles (100km to 1km) "
             "and pre-computed Administrative Bridge datasets across the Great Britain 12NM extent. "
             "Default outputs are permissive (CC-BY-4.0 / OGL-UK-3.0); GPL-3.0-only vice_county "
-            "rows ship separately in bng_admin_bridge_vice_county.parquet."
+            "data ships separately in bng_admin_bridge_vice_county.parquet and "
+            "osgb_vice_counties.gpkg."
         ),
         "version": resolved_version,
         "homepage": f"https://github.com/{repo}",
@@ -1045,7 +1060,7 @@ def render_release_notes(
             "",
             "- **Pipeline code:** `MIT` (`LICENSE`).",
             "- **Compiled and derived datasets:** `CC-BY-4.0` (`LICENSES/CC-BY-4.0.txt`).",
-            "- **Upstream boundary data:** `OGL-UK-3.0` for Crown, ONS, and devolved sources (`bng_admin_bridge.parquet`, `osgb_grids.gpkg`, grids); `GPL-3.0-only` exclusively for the standalone Parquet-only `bng_admin_bridge_vice_county.parquet`.",
+            "- **Upstream boundary data:** `OGL-UK-3.0` for Crown, ONS, and devolved sources (`bng_admin_bridge.parquet`, `osgb_grids.gpkg`, grids); `GPL-3.0-only` exclusively for the standalone `bng_admin_bridge_vice_county.parquet` and `osgb_vice_counties.gpkg` assets.",
             f"- See [`NOTICE`](https://github.com/{repo}/blob/main/NOTICE) and [`LICENSES/`](https://github.com/{repo}/tree/main/LICENSES) for full texts and attributions.",
             "",
             "Verify downloads with `sha256sum -c SHA256SUMS`.",
@@ -1250,7 +1265,7 @@ def render_hf_dataset_card(
         "",
         summary,
         "",
-        f"- **Canonical release:** [`{tag}`](https://github.com/{repo}/releases/tag/{tag}) (GitHub Releases is the canonical source of truth; desktop `osgb_grids.gpkg` and raw **Boundary Snapshot** caches live on GitHub Releases only).",
+        f"- **Canonical release:** [`{tag}`](https://github.com/{repo}/releases/tag/{tag}) (GitHub Releases is the canonical source of truth; desktop GeoPackages `osgb_grids.gpkg` and `osgb_vice_counties.gpkg` and raw **Boundary Snapshot** caches live on GitHub Releases only).",
         f"- **Pinned mirror tag:** `{tag}` (`.../resolve/{tag}/<file>.parquet`).",
         f"- **Repository:** https://github.com/{repo}",
         "",

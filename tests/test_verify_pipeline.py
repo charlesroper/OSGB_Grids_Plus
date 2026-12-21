@@ -141,6 +141,11 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
             "grid": {"path": str(out_pq), "sha256": _sha256(out_pq)},
             "bng_admin_bridge_vice_county": {"path": str(out_pq), "sha256": _sha256(out_pq)},
             "bng_entities": {"path": str(out_pq), "sha256": _sha256(out_pq)},
+            "osgb_vice_counties_gpkg": {
+                "path": str(out_pq),
+                "sha256": _sha256(out_pq),
+                "licence": "GPL-3.0-only",
+            },
         },
         "enrichments": {
             "registry": str(reg_toml),
@@ -178,6 +183,12 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
     bad_vc_licence = json.loads(json.dumps(manifest_data))
     bad_vc_licence["outputs"]["bng_admin_bridge_vice_county"]["licence"] = "CC-BY-4.0"
     manifest_path.write_text(json.dumps(bad_vc_licence))
+    with pytest.raises(AssertionError, match="GPL-3.0-only"):
+        verify_pipeline.check_manifest_hashes()
+
+    bad_vc_gpkg_licence = json.loads(json.dumps(manifest_data))
+    bad_vc_gpkg_licence["outputs"]["osgb_vice_counties_gpkg"]["licence"] = "CC-BY-4.0"
+    manifest_path.write_text(json.dumps(bad_vc_gpkg_licence))
     with pytest.raises(AssertionError, match="GPL-3.0-only"):
         verify_pipeline.check_manifest_hashes()
 
@@ -323,6 +334,7 @@ def test_check_datapackage_and_sha256sums_consistency(tmp_path: Path, monkeypatc
         "bng_admin_bridge_vice_county.parquet",
         "bng_entities.parquet",
         "osgb_grids.gpkg",
+        "osgb_vice_counties.gpkg",
     ):
         (dist_dir / extra).write_bytes(b"data")
 
@@ -435,8 +447,13 @@ def test_committed_manifests_and_datapackage_stay_aligned():
         assert isinstance(manifest.get(field), str) and manifest[field]
     assert manifest["download_url"].startswith("https://")
     assert manifest["crs"] == DATASET_CRS
-    assert {"bng_admin_bridge_vice_county", "bng_entities"} <= set(manifest["outputs"])
+    assert {
+        "bng_admin_bridge_vice_county",
+        "bng_entities",
+        "osgb_vice_counties_gpkg",
+    } <= set(manifest["outputs"])
     assert manifest["outputs"]["bng_admin_bridge_vice_county"]["licence"] == VICE_COUNTY_LICENCE
+    assert manifest["outputs"]["osgb_vice_counties_gpkg"]["licence"] == VICE_COUNTY_LICENCE
 
     assert snapshots["schema_version"] == "1.0"
     for domain_name, entry in snapshots["domains"].items():
@@ -452,7 +469,91 @@ def test_committed_manifests_and_datapackage_stay_aligned():
     assert expected_urls <= dp_urls, f"datapackage.json missing {sorted(expected_urls - dp_urls)}"
     for res in datapackage["resources"]:
         licences = [lic["name"] for lic in res["licenses"]]
-        if res["name"] == "bng_admin_bridge_vice_county":
+        if res["name"] in ("bng_admin_bridge_vice_county", "osgb_vice_counties_gpkg"):
             assert licences == [VICE_COUNTY_LICENCE]
         else:
             assert VICE_COUNTY_LICENCE not in licences
+
+
+def test_check_vice_county_gpkg_validates_layers_indexes_and_metadata(con, tmp_path: Path):
+    import build_bridge
+
+    boundaries_pq = tmp_path / "vice_county.parquet"
+    bridge_pq = tmp_path / "bng_admin_bridge_vice_county.parquet"
+    gpkg_path = tmp_path / "osgb_vice_counties.gpkg"
+
+    con.execute(f"""
+        COPY (
+            SELECT '1' AS entity_code, 'West Cornwall' AS entity_name,
+                   ST_SetCRS(ST_MakeEnvelope(130000, 20000, 180000, 50000), 'EPSG:27700') AS geometry
+        ) TO '{boundaries_pq}' (FORMAT PARQUET)
+    """)
+    con.execute(f"""
+        COPY (
+            SELECT 'SW43' AS bng_ref, '10km' AS resolution, 'vice_county' AS domain,
+                   '1' AS entity_code, 'West Cornwall' AS entity_name,
+                   50000000.0 AS intersection_area_m2, 50.0 AS coverage_pct
+        ) TO '{bridge_pq}' (FORMAT PARQUET)
+    """)
+
+    build_bridge.build_vice_county_gpkg(boundaries_pq, bridge_pq, gpkg_path)
+
+    b_rows, br_rows = verify_pipeline.check_vice_county_gpkg(
+        con,
+        gpkg_path=gpkg_path,
+        boundaries_parquet=boundaries_pq,
+        bridge_parquet=bridge_pq,
+        expected_boundary_rows=1,
+    )
+    assert (b_rows, br_rows) == (1, 1)
+
+    # Row count mismatch fails
+    with pytest.raises(AssertionError, match="expected 2"):
+        verify_pipeline.check_vice_county_gpkg(
+            con,
+            gpkg_path=gpkg_path,
+            boundaries_parquet=boundaries_pq,
+            bridge_parquet=bridge_pq,
+            expected_boundary_rows=2,
+        )
+
+    # Missing attribute index fails
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        gcon.execute('DROP INDEX "idx_bng_admin_bridge_vice_county_entity_code"')
+        gcon.commit()
+    with pytest.raises(AssertionError, match="missing SQLite index"):
+        verify_pipeline.check_vice_county_gpkg(
+            con,
+            gpkg_path=gpkg_path,
+            boundaries_parquet=boundaries_pq,
+            bridge_parquet=bridge_pq,
+            expected_boundary_rows=1,
+        )
+
+    # Rebuild and drop metadata -> fails
+    build_bridge.build_vice_county_gpkg(boundaries_pq, bridge_pq, gpkg_path)
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        gcon.execute("DELETE FROM gpkg_metadata_reference")
+        gcon.commit()
+    with pytest.raises(AssertionError, match="gpkg_metadata"):
+        verify_pipeline.check_vice_county_gpkg(
+            con,
+            gpkg_path=gpkg_path,
+            boundaries_parquet=boundaries_pq,
+            bridge_parquet=bridge_pq,
+            expected_boundary_rows=1,
+        )
+
+    # Rebuild and drop rtree extension -> fails
+    build_bridge.build_vice_county_gpkg(boundaries_pq, bridge_pq, gpkg_path)
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        gcon.execute("DELETE FROM gpkg_extensions WHERE extension_name = 'gpkg_rtree_index'")
+        gcon.commit()
+    with pytest.raises(AssertionError, match="gpkg_rtree_index"):
+        verify_pipeline.check_vice_county_gpkg(
+            con,
+            gpkg_path=gpkg_path,
+            boundaries_parquet=boundaries_pq,
+            bridge_parquet=bridge_pq,
+            expected_boundary_rows=1,
+        )

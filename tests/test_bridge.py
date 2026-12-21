@@ -720,7 +720,24 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
     )
     monkeypatch.setattr(build_bridge, "ENTITIES_PARQUET", grids_dir / "bng_entities.parquet")
     monkeypatch.setattr(build_bridge, "GPKG_PATH", gpkg_path)
+    monkeypatch.setattr(
+        build_bridge, "VICE_COUNTY_GPKG_PATH", grids_dir / "osgb_vice_counties.gpkg"
+    )
     monkeypatch.setattr(build_bridge, "MANIFEST_PATH", manifest_path)
+    vice_intact_pq = tmp_path / "vice_county.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT 'V01' AS entity_code, 'VC 1' AS entity_name,
+                   ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
+        ) TO '{vice_intact_pq}' (FORMAT PARQUET)
+    """)
+    snap_data = json.loads(snapshots_index_path.read_text())
+    snap_data["domains"]["vice_county"]["intact"] = {
+        "filename": vice_intact_pq.name,
+        "path": str(vice_intact_pq),
+        "sha256": build_bridge.sha256_file(vice_intact_pq),
+    }
+    snapshots_index_path.write_text(json.dumps(snap_data))
     monkeypatch.setattr(
         sys,
         "argv",
@@ -741,10 +758,26 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
         )
         assert gpkg_contents["bng_admin_bridge"] == "attributes"
         assert "bng_admin_bridge_vice_county" not in gpkg_contents
+        assert "vice_county" not in gpkg_contents
         gpkg_rows = gcon.execute(
             "SELECT domain, COUNT(*) FROM bng_admin_bridge GROUP BY domain"
         ).fetchall()
         assert gpkg_rows == [("cli_dom", len(build_bridge.RESOLUTIONS))]
+
+    vc_gpkg = build_bridge.VICE_COUNTY_GPKG_PATH
+    assert vc_gpkg.exists()
+    with contextlib.closing(sqlite3.connect(vc_gpkg)) as vcon:
+        vc_contents = dict(
+            vcon.execute("SELECT table_name, data_type FROM gpkg_contents").fetchall()
+        )
+        assert vc_contents == {
+            "vice_county": "features",
+            "bng_admin_bridge_vice_county": "attributes",
+        }
+        assert vcon.execute('SELECT COUNT(*) FROM "vice_county"').fetchone()[0] == 1
+        assert vcon.execute('SELECT COUNT(*) FROM "bng_admin_bridge_vice_county"').fetchone()[
+            0
+        ] == len(build_bridge.RESOLUTIONS)
 
     primary_rows = con.execute(
         f"SELECT domain, COUNT(*) FROM read_parquet('{build_bridge.BRIDGE_PARQUET}') "
@@ -780,6 +813,14 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
         build_bridge.RESOLUTIONS
     )
     assert manifest["outputs"]["bng_entities"]["rows"] == 2
+    vc_gpkg_meta = manifest["outputs"]["osgb_vice_counties_gpkg"]
+    assert vc_gpkg_meta["licence"] == "GPL-3.0-only"
+    assert vc_gpkg_meta["boundary_rows"] == 1
+    assert vc_gpkg_meta["bridge_rows"] == len(build_bridge.RESOLUTIONS)
+    assert vc_gpkg_meta["size_bytes"] == vc_gpkg.stat().st_size
+    assert vc_gpkg_meta["sha256"] == build_bridge.sha256_file(vc_gpkg)
+    assert vc_gpkg_meta["gpkg_registration_method"] in ("terrio", "sqlite3")
+    assert isinstance(vc_gpkg_meta["gpkg_build_seconds"], float)
 
 
 def _make_sample_gpkg_and_bridge(con, tmp_path: Path) -> tuple[Path, Path]:
@@ -1353,3 +1394,162 @@ name_column = "entity_name"
     assert manifest["outputs"]["bng_admin_bridge_vice_county"]["licence"] == "GPL-3.0-only"
     assert manifest["outputs"]["bng_entities"]["licence"] == "CC-BY-4.0"
     assert manifest["outputs"]["osgb_grids_gpkg"]["licence"] == "CC-BY-4.0"
+
+
+def test_build_vice_county_gpkg_builds_layers_indexes_and_metadata(con, tmp_path: Path):
+    boundaries_pq = tmp_path / "vice_county.parquet"
+    bridge_pq = tmp_path / "bng_admin_bridge_vice_county.parquet"
+    gpkg_path = tmp_path / "osgb_vice_counties.gpkg"
+
+    # Mixed POLYGON and MULTIPOLYGON in EPSG:27700
+    con.execute(f"""
+        COPY (
+            SELECT '1' AS entity_code, 'West Cornwall' AS entity_name,
+                   ST_SetCRS(ST_MakeEnvelope(130000, 20000, 180000, 50000), 'EPSG:27700') AS geometry
+            UNION ALL
+            SELECT '2' AS entity_code, 'East Cornwall' AS entity_name,
+                   ST_SetCRS(
+                       ST_Union(
+                           ST_MakeEnvelope(180000, 20000, 220000, 60000),
+                           ST_MakeEnvelope(225000, 20000, 230000, 25000)
+                       ),
+                       'EPSG:27700'
+                   ) AS geometry
+        ) TO '{boundaries_pq}' (FORMAT PARQUET)
+    """)
+    con.execute(f"""
+        COPY (
+            SELECT 'SW43' AS bng_ref, '10km' AS resolution, 'vice_county' AS domain,
+                   '1' AS entity_code, 'West Cornwall' AS entity_name,
+                   50000000.0 AS intersection_area_m2, 50.0 AS coverage_pct
+            UNION ALL
+            SELECT 'SX15' AS bng_ref, '10km' AS resolution, 'vice_county' AS domain,
+                   '2' AS entity_code, 'East Cornwall' AS entity_name,
+                   100000000.0 AS intersection_area_m2, 100.0 AS coverage_pct
+        ) TO '{bridge_pq}' (FORMAT PARQUET)
+    """)
+
+    method, boundary_rows = build_bridge.build_vice_county_gpkg(boundaries_pq, bridge_pq, gpkg_path)
+    assert method in ("terrio", "sqlite3")
+    assert boundary_rows == 2
+    assert gpkg_path.exists()
+
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        srs_ids = {r[0] for r in gcon.execute("SELECT srs_id FROM gpkg_spatial_ref_sys").fetchall()}
+        assert 27700 in srs_ids
+
+        geom_cols = gcon.execute(
+            "SELECT table_name, column_name, geometry_type_name, srs_id FROM gpkg_geometry_columns"
+        ).fetchall()
+        assert geom_cols == [("vice_county", "geom", "MULTIPOLYGON", 27700)]
+
+        contents = {
+            r[0]: r[1:]
+            for r in gcon.execute(
+                "SELECT table_name, data_type, identifier, description, "
+                "min_x, min_y, max_x, max_y, srs_id FROM gpkg_contents"
+            ).fetchall()
+        }
+        assert set(contents) == {"vice_county", "bng_admin_bridge_vice_county"}
+        vc_type, vc_id, vc_desc, min_x, min_y, max_x, max_y, vc_srs = contents["vice_county"]
+        assert vc_type == "features"
+        assert vc_srs == 27700
+        assert vc_id and vc_desc
+        assert "GPL-3.0-only" in vc_desc
+        assert min_x < max_x and min_y < max_y
+
+        br_type, br_id, br_desc, *_ = contents["bng_admin_bridge_vice_county"]
+        assert br_type == "attributes"
+        assert br_id and br_desc
+        assert "GPL-3.0-only" in br_desc
+
+        exts = {
+            (r[0], r[1], r[2])
+            for r in gcon.execute(
+                "SELECT table_name, column_name, extension_name FROM gpkg_extensions"
+            ).fetchall()
+        }
+        assert ("vice_county", "geom", "gpkg_rtree_index") in exts
+        assert (None, None, "gpkg_metadata") in exts
+        assert gcon.execute("SELECT COUNT(*) FROM rtree_vice_county_geom").fetchone()[0] == 2
+
+        leading_cols = {
+            info[2]
+            for (_, idx_name, *_rest) in gcon.execute(
+                'PRAGMA index_list("bng_admin_bridge_vice_county")'
+            ).fetchall()
+            if (info := gcon.execute(f'PRAGMA index_info("{idx_name}")').fetchone()) is not None
+        }
+        assert {"bng_ref", "resolution", "entity_code"} <= leading_cols
+
+        md_rows = gcon.execute(
+            """
+            SELECT r.reference_scope, m.mime_type, m.metadata
+            FROM gpkg_metadata_reference r
+            JOIN gpkg_metadata m ON r.md_file_id = m.id
+            """
+        ).fetchall()
+        assert len(md_rows) == 1
+        scope, mime_type, raw_md = md_rows[0]
+        assert scope == "geopackage"
+        assert mime_type == "application/json"
+        md = json.loads(raw_md)
+        assert md["licence"] == "GPL-3.0-only"
+        assert "Biological Records Centre" in md["attribution"]
+        assert md["crs"] == "EPSG:27700"
+
+
+def test_ensure_intact_snapshot_verifies_local_and_hydrates(tmp_path: Path, monkeypatch):
+    payload = b"intact-parquet-bytes"
+    expected_sha = build_bridge.hashlib.sha256(payload).hexdigest()
+    local_intact = tmp_path / "vice_county.parquet"
+    sub_pq = tmp_path / "vice_county_subdivided.parquet"
+    enrichment = _make_enrichment("vice_county", sub_pq, "Vice County", licence="GPL-3.0")
+    snapshot_index = {
+        "schema_version": "1.0",
+        "domains": {
+            "vice_county": {
+                "intact": {
+                    "filename": "vice_county.parquet",
+                    "path": str(local_intact),
+                    "sha256": expected_sha,
+                }
+            }
+        },
+    }
+
+    # Remote hydration when missing locally
+    seen_urls: list[str] = []
+
+    def _fake_urlopen(url: str, timeout: int = 300):
+        seen_urls.append(url)
+        return contextlib.closing(io.BytesIO(payload))
+
+    monkeypatch.setattr(build_bridge.urllib.request, "urlopen", _fake_urlopen)
+    resolved = build_bridge.ensure_intact_snapshot(
+        enrichment,
+        snapshot_index=snapshot_index,
+        release_base_url="https://example.test/boundaries-cache",
+    )
+    assert resolved == local_intact
+    assert local_intact.read_bytes() == payload
+    assert seen_urls == ["https://example.test/boundaries-cache/vice_county.parquet"]
+
+    # Local SHA-256 verification succeeds without network call
+    seen_urls.clear()
+    resolved2 = build_bridge.ensure_intact_snapshot(
+        enrichment,
+        snapshot_index=snapshot_index,
+        release_base_url="https://example.test/boundaries-cache",
+    )
+    assert resolved2 == local_intact
+    assert seen_urls == []
+
+    # Corrupted local file raises ValueError
+    local_intact.write_bytes(b"corrupted")
+    with pytest.raises(ValueError, match="SHA-256 mismatch"):
+        build_bridge.ensure_intact_snapshot(
+            enrichment,
+            snapshot_index=snapshot_index,
+            release_base_url="https://example.test/boundaries-cache",
+        )

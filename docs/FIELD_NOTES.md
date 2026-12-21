@@ -562,3 +562,43 @@ Metadata refreshed against the existing Issue #20 `dist/` build (DuckDB `2.0.1`,
 1. **Frictionless Geometry Field Type:** Frictionless Data Package v2's `geopoint` type implies point coordinates rather than polygons, so the grid `geometry` field uses `"type": "any"` with `EPSG:27700` declared at the schema level.
 2. **Release-Asset Flat Layout vs Repo Paths:** `dist/SHA256SUMS` records bare asset filenames (`manifest.json`, `bng_grid_1km.parquet`, `datapackage.json`) because GitHub Releases flatten all 15 uploaded assets into one directory, allowing consumers to verify downloaded releases directly with `sha256sum -c SHA256SUMS`.
 3. **Honest Build Tool Version in `manifest.json`:** `manifest.json` retains `versions.terrio: "0.14.2"` to accurately describe the verified `dist/` binaries on disk while `pyproject.toml`/`uv.lock` track `0.15.0` for subsequent rebuilds.
+
+---
+
+## Issue #29 — Standalone `osgb_vice_counties.gpkg` (Boundaries + Bridge Table)
+
+### 1. The Engineering Problem & Why It Matters
+
+Desktop GIS users on **MapInfo Pro** (no native GeoParquet reader) and **ArcGIS** cannot open `bng_admin_bridge_vice_county.parquet` directly. Shipping Watsonian vice-counties inside `osgb_grids.gpkg` would attach `GPL-3.0-only` terms to the default permissive GeoPackage. Packaging a standalone `GPL-3.0-only` GeoPackage (`dist/osgb_vice_counties.gpkg`, GitHub Releases only) gives desktop GIS users both the 111 Watsonian vice-county polygons and the 346,955-row **Administrative Bridge** table in one indexed file while keeping `osgb_grids.gpkg` and `bng_admin_bridge.parquet` strictly permissive.
+
+### 2. Concept Primer
+
+- **Uniform `MULTIPOLYGON` Layer Promotion:** `data/cache/enrichments/vice_county.parquet` mixes 66 `POLYGON` and 45 `MULTIPOLYGON` geometries. Converting with `terrio convert --nlt PROMOTE_TO_MULTI` produces a uniform `MULTIPOLYGON` layer type in `gpkg_geometry_columns` for reliable ingestion in MapInfo Pro and ArcGIS.
+- **OGC GeoPackage Metadata Extension (`gpkg_metadata`):** Storing licence (`GPL-3.0-only`), CRS (`EPSG:27700`), source URL, and BRC attribution in `gpkg_metadata` + `gpkg_metadata_reference` (alongside `gpkg_contents` descriptions) makes the standalone file self-describing even after download.
+- **Intact Snapshot Hydration:** Because `release.yml` only downloads `gb_12nm_subdivided.parquet` and `boundary_sources.json` before invoking `build_bridge.py`, `ensure_intact_snapshot()` hydrates `vice_county.parquet` from `boundaries-cache` when absent locally and verifies its SHA-256 against `enrichment_snapshots.json`.
+
+### 3. Implementation & Tradeoffs
+
+- `build_bridge.py` extracts `_ensure_snapshot_file()` to share download/SHA-256 verification between `ensure_subdivided_snapshot()` and `ensure_intact_snapshot()`, parameterises `_create_bridge_indexes()` / `register_gpkg_attributes()` for custom index columns (`bng_ref`, `resolution`, `entity_code` on `bng_admin_bridge_vice_county`), and adds atomic `build_vice_county_gpkg()`.
+- `verify_pipeline.py` adds `check_vice_county_gpkg()` checking `EPSG:27700` SRS, `MULTIPOLYGON`/`POLYGON` geometry registration, `gpkg_contents` bbox/descriptions, `gpkg_rtree_index` + row parity, `bng_admin_bridge_vice_county` row/domain parity + attribute indexes, and referenced `gpkg_metadata` containing `GPL-3.0-only` and BRC attribution, and asserts neither `vice_county` nor `bng_admin_bridge_vice_county` appears in `osgb_grids.gpkg`.
+- `ci_sync.py` adds `osgb_vice_counties_gpkg` to `core_release_assets`, `datapackage.json` (`GPL-3.0-only`), `dist/SHA256SUMS`, and release notes, while keeping `charlesroper/osgb-grids-plus-vice-county` Hugging Face mirror strictly Parquet-only.
+- `bng_entities.parquet` keeps `target_bridge_file = 'bng_admin_bridge_vice_county.parquet'` so existing DuckDB and agent consumers are unaffected.
+
+### 4. Empirical Telemetry
+
+Built via `uv run build_bridge.py && uv run ci_sync.py generate-metadata` (reusing all 7 cached per-domain bridges in `data/cache/bridge/`):
+
+| Metric | Value |
+| --- | --- |
+| `dist/osgb_vice_counties.gpkg` size | `92,934,144` bytes (`88.6 MiB` / `93 MB`) |
+| `dist/osgb_vice_counties.gpkg` SHA-256 | `32a4dfb1b3aee83e4431b0df642c819ab699686ef0a6f232d212ddf94955e6a9` |
+| `vice_county` boundary polygons (`MULTIPOLYGON`, `EPSG:27700`, R-tree indexed) | `111` |
+| `bng_admin_bridge_vice_county` rows (`attributes`, 3 SQLite indexes) | `346,955` |
+| `osgb_vice_counties.gpkg` build time (`terrio` + indexes + metadata) | `6.70 s` (`6.697 s`) |
+| Full `build_bridge.py` run (cached joins + both GPKGs) | `71.85 s` |
+| `dist/SHA256SUMS` entries | `15` |
+
+### 5. Gotchas & Edge Cases
+
+1. **Index Overhead on `bng_admin_bridge_vice_county`:** Promoting boundaries alone produces a `56.6 MB` GeoPackage; adding the 346,955-row `attributes` table and three single-column indexes (`bng_ref`, `resolution`, `entity_code`) brings the final file to `88.6 MiB` (`92,934,144` bytes).
+2. **Release Asset Count Shift:** Adding `osgb_vice_counties.gpkg` increases `core_release_assets` from 13 to 14 files, `datapackage.json` resources from 13 to 14, `manifest.json` `dist/` outputs from 11 to 12, and `dist/SHA256SUMS` entries from 14 to 15.

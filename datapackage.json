@@ -2,7 +2,7 @@
   "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
   "name": "osgb-grids-plus",
   "title": "OSGB Grids Plus \u2014 British National Grid (EPSG:27700, OSGB36)",
-  "description": "Ready-to-use British National Grid (EPSG:27700, OSGB36) Grid Tiles (100km to 1km) and pre-computed Administrative Bridge datasets across the Great Britain 12NM extent. Default outputs are permissive (CC-BY-4.0 / OGL-UK-3.0); GPL-3.0-only vice_county rows ship separately in bng_admin_bridge_vice_county.parquet.",
+  "description": "Ready-to-use British National Grid (EPSG:27700, OSGB36) Grid Tiles (100km to 1km) and pre-computed Administrative Bridge datasets across the Great Britain 12NM extent. Default outputs are permissive (CC-BY-4.0 / OGL-UK-3.0); GPL-3.0-only vice_county data ships separately in bng_admin_bridge_vice_county.parquet and osgb_vice_counties.gpkg.",
   "version": "2026.12",
   "homepage": "https://github.com/charlesroper/OSGB_Grids_Plus",
   "licenses": [
@@ -589,7 +589,7 @@
       "mediatype": "application/vnd.apache.parquet",
       "bytes": 1988317,
       "hash": "sha256:4afa14d6e6fa1b45e055d396fbbca203bb7b91f82c08f61f851348aaf7f9a63e",
-      "description": "Standalone Administrative Bridge for GPL-3.0-only Watsonian vice-counties (Parquet-only; omitted from osgb_grids.gpkg).",
+      "description": "Standalone Administrative Bridge for GPL-3.0-only Watsonian vice-counties (omitted from osgb_grids.gpkg).",
       "licenses": [
         {
           "name": "GPL-3.0-only",
@@ -688,7 +688,7 @@
       "format": "gpkg",
       "mediatype": "application/geopackage+sqlite3",
       "bytes": 308658176,
-      "hash": "sha256:248a86101db0122188434ac369cee9b2e9c06bbb899e776bb30099fd096bf9a2",
+      "hash": "sha256:e23500a53bb3f3dc5eae648c6354ef6dd674aee6b036865bff367c7d253cb448",
       "description": "All-in-one GeoPackage (EPSG:27700) with seven Grid Tile layers and the indexed permissive bng_admin_bridge table (zero vice_county rows).",
       "licenses": [
         {
@@ -704,12 +704,28 @@
       ]
     },
     {
+      "name": "osgb_vice_counties_gpkg",
+      "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/osgb_vice_counties.gpkg",
+      "format": "gpkg",
+      "mediatype": "application/geopackage+sqlite3",
+      "bytes": 92934144,
+      "hash": "sha256:32a4dfb1b3aee83e4431b0df642c819ab699686ef0a6f232d212ddf94955e6a9",
+      "description": "Standalone GPL-3.0-only GeoPackage (EPSG:27700) with 111 Watsonian vice-county polygons and the indexed bng_admin_bridge_vice_county attributes table (GitHub Releases only).",
+      "licenses": [
+        {
+          "name": "GPL-3.0-only",
+          "title": "GNU General Public License v3.0 only",
+          "path": "https://www.gnu.org/licenses/gpl-3.0.html"
+        }
+      ]
+    },
+    {
       "name": "manifest",
       "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/manifest.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 10179,
-      "hash": "sha256:20fed63f6d9315d9436fa3046e4c0cb0183766b2ba249bc704856f629cafebe2",
+      "bytes": 10527,
+      "hash": "sha256:18783672f5e50912ae5628112f7eb1f8848acb2090dca289cac574fc9d71b83b",
       "description": "Build manifest with provenance, versions, CRS, licences, and SHA-256 digests.",
       "licenses": [
         {
