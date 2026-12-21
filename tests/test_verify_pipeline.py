@@ -475,6 +475,31 @@ def test_committed_manifests_and_datapackage_stay_aligned():
             assert VICE_COUNTY_LICENCE not in licences
 
 
+def test_datapackage_validates_against_frictionless_v2_schema():
+    import copy
+
+    import jsonschema
+
+    repo_root = Path(__file__).resolve().parent.parent
+    # Vendored from https://datapackage.org/profiles/2.0/datapackage.json (Unlicense / public domain).
+    schema = json.loads(
+        (repo_root / "tests" / "fixtures" / "frictionless_datapackage_v2.json").read_text()
+    )
+    datapackage = json.loads((repo_root / "datapackage.json").read_text())
+    validator = jsonschema.Draft7Validator(schema)
+    validator.validate(datapackage)
+
+    bad_field_type = copy.deepcopy(datapackage)
+    bad_field_type["resources"][0]["schema"]["fields"][0]["type"] = "not-a-valid-type"
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_field_type)
+
+    bad_licence = copy.deepcopy(datapackage)
+    bad_licence["resources"][0]["licenses"] = [{"title": "Missing name and path"}]
+    with pytest.raises(jsonschema.ValidationError):
+        validator.validate(bad_licence)
+
+
 def test_check_vice_county_gpkg_validates_layers_indexes_and_metadata(con, tmp_path: Path):
     import build_bridge
 

@@ -18,6 +18,7 @@ Issues = "https://github.com/charlesroper/OSGB_Grids_Plus/issues"
 
 [dependency-groups]
 dev = [
+    "jsonschema>=4.26.0",
     "osbng",
     "pytest",
     "pyyaml>=6.0.5",
