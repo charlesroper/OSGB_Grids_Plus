@@ -18,7 +18,7 @@ Generating a national grid yourself usually leaves thousands of unwanted tiles o
 
 ## Download and preview the data
 
-Every release on the [Releases page](https://github.com/charlesroper/OSGB_Grids_Plus/releases) provides **GeoParquet** files (recommended for size and speed) and a single **GeoPackage** fallback.
+Every release on the [Releases page](https://github.com/charlesroper/OSGB_Grids_Plus/releases) provides **GeoParquet** files (recommended for size and speed) and **GeoPackage** fallbacks for desktop GIS.
 
 - **Recommended (GeoParquet):** Download individual grid resolutions (`bng_grid_100km.parquet` to `bng_grid_1km.parquet`, `6.2KB` to `5.0MB`) from the [Latest release](https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest). Add `bng_admin_bridge.parquet` (`7.8MB`, six `OGL-UK-3.0` **Domains**), `bng_admin_bridge_vice_county.parquet` (`2.0MB`, `GPL-3.0-only`) or `bng_entities.parquet` (`13KB`, **Entity** lookup across all seven **Domains**) as needed (see [Licence and attribution](#licence-and-attribution)).
 - **Desktop GIS fallback (GeoPackage):** Download `osgb_grids.gpkg` (`309MB`) for all seven grid layers and the indexed permissive `bng_admin_bridge` table (no `vice_county` rows) for ArcGIS, MapInfo Pro, older GIS tools or QGIS builds without Arrow/Parquet support. For Watsonian vice-counties on desktop GIS, download the standalone `GPL-3.0-only` GeoPackage `osgb_vice_counties.gpkg` (`93MB`, GitHub Releases only) containing the 111 `vice_county` boundary polygons and the indexed `bng_admin_bridge_vice_county` table.

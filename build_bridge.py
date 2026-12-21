@@ -72,6 +72,10 @@ VICE_COUNTY_BRIDGE_TITLE = (
     "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) "
     "Watsonian Vice-Counties Administrative Bridge"
 )
+VICE_COUNTY_GPKG_TITLE = (
+    "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) "
+    "Watsonian Vice-Counties Boundaries & Administrative Bridge"
+)
 VICE_COUNTY_BRIDGE_ATTRIBUTION = (
     f"{ATTRIBUTION_PREFIX} Watsonian vice-county boundaries maintained by the "
     "Biological Records Centre (BRC) from NBN shapefiles "
@@ -730,9 +734,7 @@ def build_vice_county_gpkg(
 
         metadata_doc = json.dumps(
             {
-                "title": VICE_COUNTY_BRIDGE_TITLE.replace(
-                    "Administrative Bridge", "Boundaries & Administrative Bridge"
-                ),
+                "title": VICE_COUNTY_GPKG_TITLE,
                 "crs": DATASET_CRS,
                 "licence": VICE_COUNTY_LICENCE,
                 "licence_url": VICE_COUNTY_LICENCE_URL,
@@ -803,10 +805,9 @@ def build_vice_county_gpkg(
             gcon.execute(
                 """
                 INSERT INTO gpkg_metadata (id, md_scope, md_standard_uri, mime_type, metadata)
-                VALUES (1, 'dataset', 'https://datapackage.org/profiles/2.0/datapackage.json',
-                        'application/json', ?)
+                VALUES (1, 'dataset', ?, 'application/json', ?)
                 """,
-                (metadata_doc,),
+                (f"https://github.com/{DEFAULT_REPO}", metadata_doc),
             )
             gcon.execute(
                 """

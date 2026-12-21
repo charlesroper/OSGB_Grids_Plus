@@ -591,10 +591,10 @@ Built via `uv run build_bridge.py && uv run ci_sync.py generate-metadata` (reusi
 | Metric | Value |
 | --- | --- |
 | `dist/osgb_vice_counties.gpkg` size | `92,934,144` bytes (`88.6 MiB` / `93 MB`) |
-| `dist/osgb_vice_counties.gpkg` SHA-256 | `32a4dfb1b3aee83e4431b0df642c819ab699686ef0a6f232d212ddf94955e6a9` |
+| `dist/osgb_vice_counties.gpkg` SHA-256 | `336ff7beae56130e43f817088a0950692f827259c6e9a7d0541977f63811a9e9` |
 | `vice_county` boundary polygons (`MULTIPOLYGON`, `EPSG:27700`, R-tree indexed) | `111` |
 | `bng_admin_bridge_vice_county` rows (`attributes`, 3 SQLite indexes) | `346,955` |
-| `osgb_vice_counties.gpkg` build time (`terrio` + indexes + metadata) | `6.70 s` (`6.697 s`) |
+| `osgb_vice_counties.gpkg` build time (`terrio` + indexes + metadata) | `4.65 s` (initial run `6.70 s`) |
 | Full `build_bridge.py` run (cached joins + both GPKGs) | `71.85 s` |
 | `dist/SHA256SUMS` entries | `15` |
 

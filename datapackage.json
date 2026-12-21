@@ -709,7 +709,7 @@
       "format": "gpkg",
       "mediatype": "application/geopackage+sqlite3",
       "bytes": 92934144,
-      "hash": "sha256:32a4dfb1b3aee83e4431b0df642c819ab699686ef0a6f232d212ddf94955e6a9",
+      "hash": "sha256:336ff7beae56130e43f817088a0950692f827259c6e9a7d0541977f63811a9e9",
       "description": "Standalone GPL-3.0-only GeoPackage (EPSG:27700) with 111 Watsonian vice-county polygons and the indexed bng_admin_bridge_vice_county attributes table (GitHub Releases only).",
       "licenses": [
         {
@@ -724,8 +724,8 @@
       "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/manifest.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 10527,
-      "hash": "sha256:18783672f5e50912ae5628112f7eb1f8848acb2090dca289cac574fc9d71b83b",
+      "bytes": 10526,
+      "hash": "sha256:58b2af389d23712e2cb5b3c57b6bb6baba8ed9d3a299a396b46f0d1b87d25677",
       "description": "Build manifest with provenance, versions, CRS, licences, and SHA-256 digests.",
       "licenses": [
         {

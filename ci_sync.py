@@ -286,6 +286,7 @@ def render_data_diff_markdown(
         "bng_admin_bridge",
         "bng_admin_bridge_vice_county",
         "bng_entities",
+        "osgb_vice_counties_gpkg",
     ):
         old_output = old_outputs.get(output_name, {})
         new_output = new_outputs.get(output_name, {})

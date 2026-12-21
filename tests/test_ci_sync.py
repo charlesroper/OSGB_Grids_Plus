@@ -125,6 +125,8 @@ def test_render_data_diff_and_pr_body_ste80_clarity():
     new_m["outputs"]["bng_admin_bridge_vice_county"] = {"rows": 12, "sha256": "bbbb"}
     old_m["outputs"]["bng_entities"] = {"rows": 1057, "sha256": "cccc"}
     new_m["outputs"]["bng_entities"] = {"rows": 1058, "sha256": "dddd"}
+    old_m["outputs"]["osgb_vice_counties_gpkg"] = {"sha256": "eeee"}
+    new_m["outputs"]["osgb_vice_counties_gpkg"] = {"sha256": "ffff"}
     old_s = _snapshots(park_entities=15, park_sha="aaaa00001111")
     new_s = _snapshots(park_entities=16, park_sha="bbbb99998888")
 
@@ -136,6 +138,7 @@ def test_render_data_diff_and_pr_body_ste80_clarity():
     assert "aaaa0000 -> bbbb9999" in diff_md
     assert "| `bng_admin_bridge_vice_county` | 10 -> 12 | `aaaa -> bbbb` |" in diff_md
     assert "| `bng_entities` | 1,057 -> 1,058 | `cccc -> dddd` |" in diff_md
+    assert "| `osgb_vice_counties_gpkg` | — -> — | `eeee -> ffff` |" in diff_md
 
     body = ci_sync.render_pr_body(
         old_m,

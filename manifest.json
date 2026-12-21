@@ -180,11 +180,11 @@
       "path": "dist/osgb_vice_counties.gpkg",
       "bridge_rows": 346955,
       "size_bytes": 92934144,
-      "sha256": "32a4dfb1b3aee83e4431b0df642c819ab699686ef0a6f232d212ddf94955e6a9",
+      "sha256": "336ff7beae56130e43f817088a0950692f827259c6e9a7d0541977f63811a9e9",
       "licence": "GPL-3.0-only",
       "boundary_rows": 111,
       "gpkg_registration_method": "terrio",
-      "gpkg_build_seconds": 6.697
+      "gpkg_build_seconds": 4.65
     }
   },
   "enrichments": {

@@ -32,6 +32,7 @@ from pipeline_common import (
 ENRICHMENTS_PATH = Path("enrichments.toml")
 SNAPSHOTS_INDEX_PATH = Path("enrichment_snapshots.json")
 BOUNDARY_CACHE = Path("data/cache/gb_12nm_subdivided.parquet")
+VICE_COUNTY_BOUNDARIES_CACHE = Path("data/cache/enrichments/vice_county.parquet")
 DIST_DIR = Path("dist")
 BRIDGE_PARQUET = DIST_DIR / "bng_admin_bridge.parquet"
 VICE_COUNTY_BRIDGE_PARQUET = DIST_DIR / VICE_COUNTY_BRIDGE_ASSET_NAME
@@ -469,7 +470,7 @@ def check_vice_county_gpkg(
     con: duckdb.DuckDBPyConnection,
     *,
     gpkg_path: Path = VICE_COUNTY_GPKG_PATH,
-    boundaries_parquet: Path = Path("data/cache/enrichments/vice_county.parquet"),
+    boundaries_parquet: Path = VICE_COUNTY_BOUNDARIES_CACHE,
     bridge_parquet: Path = VICE_COUNTY_BRIDGE_PARQUET,
     expected_boundary_rows: int = 111,
 ) -> tuple[int, int]:
