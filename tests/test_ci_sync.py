@@ -824,6 +824,15 @@ def test_cli_main_dispatches_generate_metadata(tmp_path: Path, monkeypatch):
     assert called == []
 
 
+def _forbid_side_effects(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _forbid(*_a: Any, **_kw: Any) -> Any:
+        raise AssertionError("side effect invoked during dry-run")
+
+    monkeypatch.setattr(ci_sync.subprocess, "run", _forbid)
+    monkeypatch.setattr(ci_sync, "publish_release_assets", _forbid)
+    monkeypatch.setattr(ci_sync, "generate_metadata", _forbid)
+
+
 def _setup_release_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path, Path]:
     dist_dir = tmp_path / "dist"
     dist_dir.mkdir()
@@ -891,12 +900,7 @@ def test_publish_calver_release_dry_run_returns_notes_without_side_effects(
     assert real_url == "https://github.com/owner/repo/releases/tag/2026.12.5"
     assert len(captured_notes) == 1
 
-    def _forbid(*_a: Any, **_kw: Any) -> Any:
-        raise AssertionError("side effect invoked during dry_run=True")
-
-    monkeypatch.setattr(ci_sync.subprocess, "run", _forbid)
-    monkeypatch.setattr(ci_sync, "publish_release_assets", _forbid)
-    monkeypatch.setattr(ci_sync, "generate_metadata", _forbid)
+    _forbid_side_effects(monkeypatch)
 
     preview = ci_sync.publish_calver_release(
         tag="2026.12.5",
@@ -929,13 +933,7 @@ def test_publish_calver_release_dry_run_fails_on_missing_inputs(
         "sha256sums": sums_path,
     }[missing_kind]
     target.unlink()
-
-    def _forbid(*_a: Any, **_kw: Any) -> Any:
-        raise AssertionError("side effect invoked during dry_run=True")
-
-    monkeypatch.setattr(ci_sync.subprocess, "run", _forbid)
-    monkeypatch.setattr(ci_sync, "publish_release_assets", _forbid)
-    monkeypatch.setattr(ci_sync, "generate_metadata", _forbid)
+    _forbid_side_effects(monkeypatch)
 
     with pytest.raises(FileNotFoundError):
         ci_sync.publish_calver_release(
@@ -958,13 +956,7 @@ def test_cli_main_publish_release_dry_run(tmp_path: Path, monkeypatch, capsys):
     prev_m.write_text(json.dumps(_manifest(tile_100_rows=60)))
     prev_s.write_text(json.dumps(_snapshots(park_entities=15, park_sha="aaaa00001111")))
     rel_out = tmp_path / "release.json"
-
-    def _forbid(*_a: Any, **_kw: Any) -> Any:
-        raise AssertionError("side effect invoked during --dry-run")
-
-    monkeypatch.setattr(ci_sync.subprocess, "run", _forbid)
-    monkeypatch.setattr(ci_sync, "publish_release_assets", _forbid)
-    monkeypatch.setattr(ci_sync, "generate_metadata", _forbid)
+    _forbid_side_effects(monkeypatch)
     monkeypatch.chdir(tmp_path)
 
     rc = ci_sync.main(
