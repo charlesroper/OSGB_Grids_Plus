@@ -14,21 +14,43 @@ jobs:
       - name: Reopen if unchecked tasks remain
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_BODY: ${{ github.event.issue.body }}
         run: |
           python3 - <<'PY'
+          import json
           import os
           import re
           import subprocess
           import sys
 
-          body = os.environ.get("ISSUE_BODY", "")
-          unchecked = re.findall(r"^\s*-\s*\[\s\]\s*(.+)$", body, re.M)
+          def find_unchecked(text: str) -> list[str]:
+              return re.findall(r"^\s*-\s*\[\s\]\s*(.+?)\s*$", text, re.M)
+
+          num = os.environ["ISSUE_NUMBER"]
+          repo = os.environ["GH_REPO"]
+          unchecked = find_unchecked(os.environ.get("ISSUE_BODY", ""))
+
+          raw = subprocess.run(
+              ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/issues/{num}/comments"],
+              check=True,
+              capture_output=True,
+              text=True,
+          ).stdout
+          comments = [c for page in json.loads(raw) for c in page]
+          briefs = [
+              body
+              for c in comments
+              if (body := c.get("body") or "")
+              and re.search(r"^## Agent Brief\s*$", body, re.M)
+          ]
+          if briefs:
+              unchecked.extend(find_unchecked(briefs[-1]))
+
           if not unchecked:
               sys.exit(0)
 
-          num = os.environ["ISSUE_NUMBER"]
           items = "\n".join(f"- [ ] {item}" for item in unchecked)
           comment = (
               f"Reopening #{num}: issues cannot be closed with unchecked tasks:\n\n{items}"
