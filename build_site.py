@@ -13,17 +13,15 @@ from pathlib import Path
 from typing import Any
 
 from pipeline_common import (
-    BRIDGE_ASSET_NAME,
     DATASET_CRS,
     DEFAULT_DATA_LICENCE,
     DEFAULT_HF_REPO,
     DEFAULT_HF_VICE_COUNTY_REPO,
     DEFAULT_REPO,
-    GRID_LAYER_ORDER,
+    GRID_RESOLUTIONS,
     LATEST_DOWNLOAD_URL,
     LATEST_RELEASE_TAG,
-    VICE_COUNTY_BRIDGE_ASSET_NAME,
-    VICE_COUNTY_GPKG_ASSET_NAME,
+    RELEASE_ASSETS,
     VICE_COUNTY_LICENCE,
     atomic_write_text,
     fmt_bytes,
@@ -42,54 +40,6 @@ DEFAULT_OUT_DIR = Path("_site")
 DEFAULT_PAGES_URL = "https://charlesroper.github.io/OSGB_Grids_Plus/"
 
 PLACEHOLDER_RE = re.compile(r"\{\{[A-Z0-9_]+\}\}")
-
-GRID_LAYER_META: dict[str, tuple[str, str, str]] = {
-    "bng_grid_100km": ("100km", "Two-letter 100km prefix", "TQ"),
-    "bng_grid_50km": ("50km", "Quadrant (NW/NE/SW/SE on 100km)", "TQSW"),
-    "bng_grid_20km": ("20km", "SW-corner even-digit Hectad", "TQ28"),
-    "bng_grid_10km": ("10km", "Hectad (100km prefix + 2 digits)", "TQ38"),
-    "bng_grid_5km": ("5km", "Quadrant (NW/NE/SW/SE on Hectad)", "TQ38SW"),
-    "bng_grid_2km": ("2km", "DINTY Tetrad (A–Z omitting O)", "TQ38A"),
-    "bng_grid_1km": ("1km", "Monad (100km prefix + 4 digits)", "TQ3080"),
-}
-
-SUPPORTING_ASSETS: tuple[tuple[str, str, str, str, str], ...] = (
-    (
-        "bng_admin_bridge",
-        BRIDGE_ASSET_NAME,
-        "Boundary lookup table (six OGL-UK-3.0 boundary sets)",
-        f"{DEFAULT_DATA_LICENCE} + OGL-UK-3.0",
-        "permissive",
-    ),
-    (
-        "bng_admin_bridge_vice_county",
-        VICE_COUNTY_BRIDGE_ASSET_NAME,
-        "Boundary lookup table: Watsonian vice-counties",
-        VICE_COUNTY_LICENCE,
-        "vice_county",
-    ),
-    (
-        "bng_entities",
-        "bng_entities.parquet",
-        "List of all boundary areas across all seven sets, with licence notes",
-        DEFAULT_DATA_LICENCE,
-        "permissive",
-    ),
-    (
-        "osgb_grids_gpkg",
-        "osgb_grids.gpkg",
-        "All-in-one GeoPackage (seven grid layers plus the main lookup table)",
-        f"{DEFAULT_DATA_LICENCE} + OGL-UK-3.0",
-        "github_only",
-    ),
-    (
-        "osgb_vice_counties_gpkg",
-        VICE_COUNTY_GPKG_ASSET_NAME,
-        "Standalone GeoPackage (111 Watsonian vice-county boundaries plus lookup table)",
-        VICE_COUNTY_LICENCE,
-        "github_only",
-    ),
-)
 
 
 def _esc(value: object) -> str:
@@ -178,19 +128,17 @@ def render_site_html(
     resolved_date = _date_only(release_date) if release_date else built_date
 
     grid_rows: list[str] = []
-    for layer in GRID_LAYER_ORDER:
-        tile_size, naming_rule, example_ref = GRID_LAYER_META[layer]
-        entry = outputs.get(layer, {})
+    for spec in GRID_RESOLUTIONS:
+        entry = outputs.get(spec.layer_name, {})
         rows = _as_int(entry.get("rows"))
-        filename = f"{layer}.parquet"
-        gh_url = _esc(f"{github_download_base}{filename}")
-        hf_url = _esc(f"{hf_resolve_base}/{filename}")
+        gh_url = _esc(f"{github_download_base}{spec.filename}")
+        hf_url = _esc(f"{hf_resolve_base}/{spec.filename}")
         grid_rows.append(
             "              <tr>"
-            f"<td><code>{_esc(filename)}</code></td>"
-            f"<td>{_esc(tile_size)}</td>"
-            f"<td>{_esc(naming_rule)}</td>"
-            f"<td><code>{_esc(example_ref)}</code></td>"
+            f"<td><code>{_esc(spec.filename)}</code></td>"
+            f"<td>{_esc(spec.label)}</td>"
+            f"<td>{_esc(spec.naming_rule)}</td>"
+            f"<td><code>{_esc(spec.example_ref)}</code></td>"
             f'<td class="num">{_esc(fmt_int(rows))}</td>'
             f'<td class="num">{_esc(_fmt_size(entry))}</td>'
             f'<td><span class="asset-links"><a class="govuk-link" href="{gh_url}">GitHub</a>'
@@ -199,24 +147,24 @@ def render_site_html(
         )
 
     supporting_rows: list[str] = []
-    for key, filename, description, licence, mirror_mode in SUPPORTING_ASSETS:
-        entry = outputs.get(key, {})
-        gh_url = _esc(f"{github_download_base}{filename}")
-        if mirror_mode == "permissive":
-            mirror_html = (
-                f'<a class="govuk-link" href="{_esc(f"{hf_resolve_base}/{filename}")}">HF CORS</a>'
-            )
-        elif mirror_mode == "vice_county":
-            mirror_html = f'<a class="govuk-link" href="{_esc(f"{hf_vc_resolve_base}/{filename}")}">HF CORS</a>'
+    for asset in RELEASE_ASSETS:
+        if asset.site_summary is None:
+            continue
+        entry = outputs.get(asset.key, {})
+        gh_url = _esc(f"{github_download_base}{asset.filename}")
+        if asset.mirror_target == "permissive":
+            mirror_html = f'<a class="govuk-link" href="{_esc(f"{hf_resolve_base}/{asset.filename}")}">HF CORS</a>'
+        elif asset.mirror_target == "vice_county":
+            mirror_html = f'<a class="govuk-link" href="{_esc(f"{hf_vc_resolve_base}/{asset.filename}")}">HF CORS</a>'
         else:
             mirror_html = "<span>Releases only</span>"
         supporting_rows.append(
             "              <tr>"
-            f"<td><code>{_esc(filename)}</code></td>"
-            f"<td>{_esc(description)}</td>"
+            f"<td><code>{_esc(asset.filename)}</code></td>"
+            f"<td>{_esc(asset.site_summary)}</td>"
             f'<td class="num">{_esc(fmt_int(_as_int(entry.get("rows"))))}</td>'
             f'<td class="num">{_esc(_fmt_size(entry))}</td>'
-            f"<td>{_licence_badge(licence)}</td>"
+            f"<td>{_licence_badge(asset.licence_label)}</td>"
             f'<td><span class="asset-links"><a class="govuk-link" href="{gh_url}">GitHub</a>'
             f"{mirror_html}</span></td>"
             "</tr>"

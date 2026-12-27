@@ -129,6 +129,8 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
     reg_toml = tmp_path / "enrichments.toml"
     reg_toml.write_text("enrichments = []\n")
 
+    from pipeline_common import RELEASE_ASSETS
+
     manifest_path = tmp_path / "manifest.json"
     manifest_data = {
         "schema_version": "1.0",
@@ -138,14 +140,9 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
         "crs": "EPSG:27700",
         "licence": "CC-BY-4.0",
         "outputs": {
-            "grid": {"path": str(out_pq), "sha256": _sha256(out_pq)},
-            "bng_admin_bridge_vice_county": {"path": str(out_pq), "sha256": _sha256(out_pq)},
-            "bng_entities": {"path": str(out_pq), "sha256": _sha256(out_pq)},
-            "osgb_vice_counties_gpkg": {
-                "path": str(out_pq),
-                "sha256": _sha256(out_pq),
-                "licence": "GPL-3.0-only",
-            },
+            spec.key: {"path": str(out_pq), "sha256": _sha256(out_pq)}
+            for spec in RELEASE_ASSETS
+            if spec.location == "dist"
         },
         "enrichments": {
             "registry": str(reg_toml),
@@ -154,6 +151,7 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
             "snapshot_index_sha256": _sha256(snap_idx),
         },
     }
+    manifest_data["outputs"]["osgb_vice_counties_gpkg"]["licence"] = "GPL-3.0-only"
     manifest_path.write_text(json.dumps(manifest_data))
     monkeypatch.setattr(verify_pipeline, "MANIFEST_PATH", manifest_path)
 
@@ -172,9 +170,9 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
         with pytest.raises(AssertionError, match=match):
             verify_pipeline.check_manifest_hashes()
 
-    # Missing split outputs in manifest must fail
-    missing_outputs = dict(manifest_data)
-    missing_outputs["outputs"] = {"grid": manifest_data["outputs"]["grid"]}
+    # Missing required outputs in manifest must fail
+    missing_outputs = json.loads(json.dumps(manifest_data))
+    del missing_outputs["outputs"]["bng_admin_bridge_vice_county"]
     manifest_path.write_text(json.dumps(missing_outputs))
     with pytest.raises(AssertionError, match="bng_admin_bridge_vice_county"):
         verify_pipeline.check_manifest_hashes()
@@ -218,10 +216,10 @@ def test_configured_domains_indexed_and_covered_by_verify_invariants():
 
 
 def test_check_bridge_parquet_and_domain_routing(con, tmp_path: Path):
-    assert verify_pipeline._domain_bridge_path("country") == verify_pipeline.BRIDGE_PARQUET
+    assert verify_pipeline.target_bridge_file("country") == verify_pipeline.BRIDGE_PARQUET.name
     assert (
-        verify_pipeline._domain_bridge_path("vice_county")
-        == verify_pipeline.VICE_COUNTY_BRIDGE_PARQUET
+        verify_pipeline.target_bridge_file("vice_county")
+        == verify_pipeline.VICE_COUNTY_BRIDGE_PARQUET.name
     )
 
     clean_pq = tmp_path / "bridge_clean.parquet"

@@ -27,14 +27,17 @@ from fetch_enrichments import (
 from pipeline_common import (
     ATTRIBUTION_PREFIX,
     BRIDGE_ASSET_NAME,
+    BRIDGE_INDEX_COLUMNS,
     DATASET_CRS,
     DEFAULT_DATA_LICENCE,
     DEFAULT_REPO,
+    GRID_RESOLUTIONS,
     LATEST_DOWNLOAD_URL,
     LATEST_RELEASE_TAG,
     LICENCE_DEFS,
     RELEASE_TAG,
     VICE_COUNTY_BRIDGE_ASSET_NAME,
+    VICE_COUNTY_BRIDGE_INDEX_COLUMNS,
     VICE_COUNTY_DOMAIN,
     VICE_COUNTY_GPKG_ASSET_NAME,
     VICE_COUNTY_LICENCE,
@@ -55,9 +58,7 @@ GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
 VICE_COUNTY_GPKG_PATH = DIST_DIR / VICE_COUNTY_GPKG_ASSET_NAME
 MANIFEST_PATH = Path("manifest.json")
 DEFAULT_RELEASE_BASE_URL = f"https://github.com/{DEFAULT_REPO}/releases/download/{RELEASE_TAG}"
-BRIDGE_INDEX_COLUMNS = ("domain", "resolution", "bng_ref", "entity_code")
 VICE_COUNTY_GPKG_BRIDGE_TABLE = "bng_admin_bridge_vice_county"
-VICE_COUNTY_GPKG_INDEX_COLUMNS = ("bng_ref", "resolution", "entity_code")
 PRIMARY_BRIDGE_TITLE = (
     "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) "
     "Administrative Bridge (OGL-UK-3.0 Domains)"
@@ -88,15 +89,7 @@ ENTITIES_ATTRIBUTION = (
     "(https://github.com/BiologicalRecordsCentre/vice-counties)."
 )
 
-RESOLUTIONS: list[tuple[str, int]] = [
-    ("100km", 100_000),
-    ("50km", 50_000),
-    ("20km", 20_000),
-    ("10km", 10_000),
-    ("5km", 5_000),
-    ("2km", 2_000),
-    ("1km", 1_000),
-]
+RESOLUTIONS: list[tuple[str, int]] = [(spec.label, spec.size_m) for spec in GRID_RESOLUTIONS]
 
 
 def load_snapshot_index(path: Path = SNAPSHOTS_INDEX_PATH) -> dict[str, Any]:
@@ -730,7 +723,7 @@ def build_vice_county_gpkg(
             bridge_parquet,
             tmp_gpkg,
             table_name=VICE_COUNTY_GPKG_BRIDGE_TABLE,
-            index_columns=VICE_COUNTY_GPKG_INDEX_COLUMNS,
+            index_columns=VICE_COUNTY_BRIDGE_INDEX_COLUMNS,
         )
 
         licence_url = LICENCE_DEFS[VICE_COUNTY_LICENCE]["path"]

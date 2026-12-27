@@ -24,107 +24,22 @@ from pipeline_common import (
     DEFAULT_REPO,
     GRID_LAYER_ORDER,
     LICENCE_DEFS,
+    RELEASE_ASSETS,
     RELEASE_TAG,
-    VICE_COUNTY_BRIDGE_ASSET_NAME,
-    VICE_COUNTY_GPKG_ASSET_NAME,
     VICE_COUNTY_LICENCE,
+    asset_licence_label,
     atomic_write_text,
     collect_upstream_sources,
     core_release_assets,
     dataset_version,
+    hf_mirror_licences,
+    hf_mirror_parquets,
+    release_asset_path,
+    schema_fields_metadata,
     sha256_file,
 )
 from pipeline_common import fmt_bytes as _fmt_bytes
 from pipeline_common import fmt_int as _fmt_int
-
-HF_PERMISSIVE_PARQUETS = (
-    "bng_admin_bridge.parquet",
-    "bng_entities.parquet",
-    *(f"{layer}.parquet" for layer in GRID_LAYER_ORDER),
-)
-HF_VICE_COUNTY_PARQUETS = ("bng_admin_bridge_vice_county.parquet",)
-HF_PERMISSIVE_LICENCES = (f"{DEFAULT_DATA_LICENCE}.txt", "OGL-UK-3.0.txt")
-HF_VICE_COUNTY_LICENCES = (f"{VICE_COUNTY_LICENCE}.txt",)
-
-GRID_SCHEMA_FIELDS: list[dict[str, Any]] = [
-    {
-        "name": "bng_ref",
-        "type": "string",
-        "description": "Canonical unspaced British National Grid reference.",
-    },
-    {
-        "name": "tile_100km",
-        "type": "string",
-        "description": "Parent 100km Grid Tile prefix.",
-    },
-    {
-        "name": "tile_10km",
-        "type": "string",
-        "description": "Parent 10km hectad (null coarser than 10km).",
-    },
-    {
-        "name": "england",
-        "type": "boolean",
-        "description": "Overlaps England 12NM extent by >= 1.0 m^2.",
-    },
-    {
-        "name": "wales",
-        "type": "boolean",
-        "description": "Overlaps Wales 12NM extent by >= 1.0 m^2.",
-    },
-    {
-        "name": "scotland",
-        "type": "boolean",
-        "description": "Overlaps Scotland 12NM extent by >= 1.0 m^2.",
-    },
-    {
-        "name": "geometry",
-        "type": "any",
-        "description": "Grid Tile geometry in EPSG:27700 (OSGB36 / British National Grid).",
-    },
-]
-
-BRIDGE_SCHEMA_FIELDS: list[dict[str, Any]] = [
-    {
-        "name": "bng_ref",
-        "type": "string",
-        "description": "Grid reference matching a Grid Tile at resolution.",
-    },
-    {
-        "name": "resolution",
-        "type": "string",
-        "description": "Lowercase tile resolution ('100km'..'1km').",
-    },
-    {"name": "domain", "type": "string", "description": "Boundary Domain key."},
-    {"name": "entity_code", "type": "string", "description": "Official identifier for the Entity."},
-    {"name": "entity_name", "type": "string", "description": "Official name of the Entity."},
-    {
-        "name": "intersection_area_m2",
-        "type": "number",
-        "description": "Overlap area in square metres (>= 1.0).",
-    },
-    {
-        "name": "coverage_pct",
-        "type": "number",
-        "description": "Overlap area as percentage of tile area.",
-    },
-]
-
-ENTITIES_SCHEMA_FIELDS: list[dict[str, Any]] = [
-    {"name": "domain", "type": "string", "description": "Boundary Domain key."},
-    {"name": "entity_code", "type": "string", "description": "Official identifier for the Entity."},
-    {"name": "entity_name", "type": "string", "description": "Official name of the Entity."},
-    {
-        "name": "licence",
-        "type": "string",
-        "description": "SPDX licence identifier for this Entity's source data.",
-    },
-    {
-        "name": "target_bridge_file",
-        "type": "string",
-        "description": "Bridge Parquet asset containing rows for this Entity.",
-    },
-]
 
 
 def _utc_now() -> datetime:
@@ -265,13 +180,10 @@ def render_data_diff_markdown(
             f"{_fmt_sha_change(old_sha, new_sha)} |"
         )
 
-    for output_name in (
-        "bng_admin_bridge",
-        "bng_admin_bridge_vice_county",
-        "bng_entities",
-        "osgb_grids_gpkg",
-        "osgb_vice_counties_gpkg",
-    ):
+    for spec in RELEASE_ASSETS:
+        if spec.location != "dist" or spec.key in GRID_LAYER_ORDER:
+            continue
+        output_name = spec.key
         old_output = old_outputs.get(output_name, {})
         new_output = new_outputs.get(output_name, {})
         lines.append(
@@ -733,14 +645,6 @@ def promote_staging_assets(
     return {"status": "ok", "promoted": promoted, "skipped": skipped}
 
 
-def _asset_licence_label(filename: str) -> str:
-    if filename in (VICE_COUNTY_BRIDGE_ASSET_NAME, VICE_COUNTY_GPKG_ASSET_NAME):
-        return VICE_COUNTY_LICENCE
-    if filename == "bng_entities.parquet" or filename.endswith(".json") or filename == "SHA256SUMS":
-        return DEFAULT_DATA_LICENCE
-    return f"{DEFAULT_DATA_LICENCE} + OGL-UK-3.0"
-
-
 def _asset_row_key(filename: str) -> str | None:
     if filename.endswith(".parquet"):
         return filename.removesuffix(".parquet")
@@ -772,133 +676,33 @@ def generate_datapackage(
     resolved_licence = str(manifest.get("licence") or DEFAULT_DATA_LICENCE)
     resolved_version = version if version is not None else dataset_version()
 
-    def _resource(
-        *,
-        name: str,
-        path: Path,
-        fmt: str,
-        mediatype: str,
-        description: str,
-        licence_ids: list[str],
-        schema: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+    resources: list[dict[str, Any]] = []
+    for spec in RELEASE_ASSETS:
+        path = release_asset_path(spec, dist_dir, manifest_path, snapshots_path)
         if not path.exists():
             raise FileNotFoundError(f"Missing asset for datapackage.json: {path}")
+        licence_ids = [
+            resolved_licence if lid == DEFAULT_DATA_LICENCE else lid for lid in spec.licences
+        ]
         entry: dict[str, Any] = {
-            "name": name,
+            "name": spec.key,
             "path": f"{resolved_base}/{path.name}",
-            "format": fmt,
-            "mediatype": mediatype,
+            "format": spec.fmt,
+            "mediatype": spec.mediatype,
             "bytes": path.stat().st_size,
             "hash": f"sha256:{sha256_file(path)}",
-            "description": description,
+            "description": spec.description.format(crs=resolved_crs),
             "licenses": [LICENCE_DEFS[lid] for lid in licence_ids],
         }
-        if schema is not None:
+        if spec.schema is not None:
+            schema: dict[str, Any] = {}
+            if spec.primary_key:
+                schema["primaryKey"] = list(spec.primary_key)
+            schema["fields"] = schema_fields_metadata(spec.schema)
+            if spec.include_crs_in_schema:
+                schema["crs"] = resolved_crs
             entry["schema"] = schema
-        return entry
-
-    resources: list[dict[str, Any]] = []
-    for layer in GRID_LAYER_ORDER:
-        res_label = layer.removeprefix("bng_grid_")
-        resources.append(
-            _resource(
-                name=layer,
-                path=dist_dir / f"{layer}.parquet",
-                fmt="parquet",
-                mediatype="application/vnd.apache.parquet",
-                description=(
-                    f"British National Grid ({resolved_crs}, OSGB36) {res_label} Grid Tiles "
-                    "across the Great Britain 12NM extent."
-                ),
-                licence_ids=[resolved_licence, "OGL-UK-3.0"],
-                schema={
-                    "primaryKey": ["bng_ref"],
-                    "fields": GRID_SCHEMA_FIELDS,
-                    "crs": resolved_crs,
-                },
-            )
-        )
-
-    resources.extend(
-        [
-            _resource(
-                name="bng_admin_bridge",
-                path=dist_dir / "bng_admin_bridge.parquet",
-                fmt="parquet",
-                mediatype="application/vnd.apache.parquet",
-                description=(
-                    "Administrative Bridge linking Grid Tiles to six OGL-UK-3.0 Domains "
-                    "(excludes vice_county)."
-                ),
-                licence_ids=[resolved_licence, "OGL-UK-3.0"],
-                schema={"fields": BRIDGE_SCHEMA_FIELDS},
-            ),
-            _resource(
-                name="bng_admin_bridge_vice_county",
-                path=dist_dir / VICE_COUNTY_BRIDGE_ASSET_NAME,
-                fmt="parquet",
-                mediatype="application/vnd.apache.parquet",
-                description=(
-                    "Standalone Administrative Bridge for GPL-3.0-only Watsonian vice-counties "
-                    "(omitted from osgb_grids.gpkg)."
-                ),
-                licence_ids=[VICE_COUNTY_LICENCE],
-                schema={"fields": BRIDGE_SCHEMA_FIELDS},
-            ),
-            _resource(
-                name="bng_entities",
-                path=dist_dir / "bng_entities.parquet",
-                fmt="parquet",
-                mediatype="application/vnd.apache.parquet",
-                description=(
-                    "Distinct Entity lookup across all seven Domains with SPDX licence "
-                    "and target_bridge_file hints."
-                ),
-                licence_ids=[resolved_licence],
-                schema={"fields": ENTITIES_SCHEMA_FIELDS},
-            ),
-            _resource(
-                name="osgb_grids_gpkg",
-                path=dist_dir / "osgb_grids.gpkg",
-                fmt="gpkg",
-                mediatype="application/geopackage+sqlite3",
-                description=(
-                    f"All-in-one GeoPackage ({resolved_crs}) with seven Grid Tile layers and "
-                    "the indexed permissive bng_admin_bridge table (zero vice_county rows)."
-                ),
-                licence_ids=[resolved_licence, "OGL-UK-3.0"],
-            ),
-            _resource(
-                name="osgb_vice_counties_gpkg",
-                path=dist_dir / VICE_COUNTY_GPKG_ASSET_NAME,
-                fmt="gpkg",
-                mediatype="application/geopackage+sqlite3",
-                description=(
-                    f"Standalone GPL-3.0-only GeoPackage ({resolved_crs}) with 111 Watsonian "
-                    "vice-county polygons and the indexed bng_admin_bridge_vice_county attributes "
-                    "table (GitHub Releases only)."
-                ),
-                licence_ids=[VICE_COUNTY_LICENCE],
-            ),
-            _resource(
-                name="manifest",
-                path=manifest_path,
-                fmt="json",
-                mediatype="application/json",
-                description="Build manifest with provenance, versions, CRS, licences, and SHA-256 digests.",
-                licence_ids=[resolved_licence],
-            ),
-            _resource(
-                name="enrichment_snapshots",
-                path=snapshots_path,
-                fmt="json",
-                mediatype="application/json",
-                description="Boundary Snapshot index with authoritative source URLs, licences, and SHA-256 digests.",
-                licence_ids=[resolved_licence],
-            ),
-        ]
-    )
+        resources.append(entry)
 
     package: dict[str, Any] = {
         "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
@@ -1033,7 +837,7 @@ def render_release_notes(
             if digests is not None and asset.name in digests
             else sha256_file(asset)
         )
-        licence_label = _asset_licence_label(asset.name)
+        licence_label = asset_licence_label(asset.name)
         url = f"{dl_base}/{asset.name}"
         lines.append(
             f"| `{asset.name}` | {rows_label} | {size_label} | `{digest}` | {licence_label} | {url} |"
@@ -1174,7 +978,7 @@ def render_hf_dataset_card(
     if variant == "permissive":
         resolved_hf_repo = hf_repo or DEFAULT_HF_REPO
         resolved_sibling = sibling_hf_repo or DEFAULT_HF_VICE_COUNTY_REPO
-        parquets = HF_PERMISSIVE_PARQUETS
+        parquets = hf_mirror_parquets("permissive")
         pretty_name = f"OSGB Grids Plus — British National Grid ({crs})"
         # HF Hub has no built-in ogl-uk-3.0 tag, so pair cc-by-4.0 with other + license_name/link.
         licence_yaml = [
@@ -1200,7 +1004,7 @@ def render_hf_dataset_card(
     elif variant == "vice_county":
         resolved_hf_repo = hf_repo or DEFAULT_HF_VICE_COUNTY_REPO
         resolved_sibling = sibling_hf_repo or DEFAULT_HF_REPO
-        parquets = HF_VICE_COUNTY_PARQUETS
+        parquets = hf_mirror_parquets("vice_county")
         pretty_name = f"OSGB Grids Plus — Watsonian Vice-Counties ({crs})"
         tags.append("vice-counties")
         licence_yaml = [f"license: {VICE_COUNTY_LICENCE.lower().removesuffix('-only')}"]
@@ -1299,12 +1103,12 @@ def stage_hf_repo(
         (notice_path, "NOTICE"),
     ]
     if variant == "permissive":
-        parquets = HF_PERMISSIVE_PARQUETS
-        licences = HF_PERMISSIVE_LICENCES
+        parquets = hf_mirror_parquets("permissive")
+        licences = hf_mirror_licences("permissive")
         meta_copies.append((datapackage_path, "datapackage.json"))
     elif variant == "vice_county":
-        parquets = HF_VICE_COUNTY_PARQUETS
-        licences = HF_VICE_COUNTY_LICENCES
+        parquets = hf_mirror_parquets("vice_county")
+        licences = hf_mirror_licences("vice_county")
     else:
         raise ValueError(f"Unsupported HF staging variant: {variant!r}")
 

@@ -18,6 +18,7 @@ from pipeline_common import (
     ATTRIBUTION_PREFIX,
     DATASET_CRS,
     DEFAULT_DATA_LICENCE,
+    GRID_RESOLUTIONS,
     LATEST_DOWNLOAD_URL,
     LATEST_RELEASE_TAG,
     dataset_version,
@@ -38,13 +39,7 @@ GRID_ATTRIBUTION = (
 )
 
 LAYERS: list[tuple[str, int, str]] = [
-    ("bng_grid_100km", 100_000, "bng_100km"),
-    ("bng_grid_50km", 50_000, "bng_50km"),
-    ("bng_grid_20km", 20_000, "bng_20km"),
-    ("bng_grid_10km", 10_000, "bng_10km"),
-    ("bng_grid_5km", 5_000, "bng_5km"),
-    ("bng_grid_2km", 2_000, "bng_2km"),
-    ("bng_grid_1km", 1_000, "bng_1km"),
+    (spec.layer_name, spec.size_m, spec.sql_macro) for spec in GRID_RESOLUTIONS
 ]
 
 BNG_MACROS_SQL = """

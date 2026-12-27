@@ -19,14 +19,24 @@ import osbng
 
 import build_cartography
 from pipeline_common import (
+    BRIDGE_INDEX_COLUMNS,
+    BRIDGE_SCHEMA,
     DATASET_CRS,
+    ENTITIES_SCHEMA,
+    GRID_RESOLUTIONS,
+    GRID_SCHEMA,
+    RELEASE_ASSETS,
+    RELEASE_ASSETS_BY_NAME,
     VICE_COUNTY_BRIDGE_ASSET_NAME,
+    VICE_COUNTY_BRIDGE_INDEX_COLUMNS,
     VICE_COUNTY_GPKG_ASSET_NAME,
     VICE_COUNTY_LICENCE,
     collect_upstream_sources,
     core_release_assets,
     open_duckdb,
+    schema_field_names,
     sha256_file,
+    target_bridge_file,
 )
 
 ENRICHMENTS_PATH = Path("enrichments.toml")
@@ -52,49 +62,17 @@ REQUIRED_MANIFEST_FIELDS = (
 )
 
 LAYERS: list[tuple[str, int, str | None]] = [
-    ("bng_grid_100km", 100_000, "100km"),
-    ("bng_grid_50km", 50_000, "50km"),
-    ("bng_grid_20km", 20_000, None),
-    ("bng_grid_10km", 10_000, "10km"),
-    ("bng_grid_5km", 5_000, "5km"),
-    ("bng_grid_2km", 2_000, None),
-    ("bng_grid_1km", 1_000, "1km"),
+    (spec.layer_name, spec.size_m, spec.osbng_resolution) for spec in GRID_RESOLUTIONS
 ]
 
-EXPECTED_COLUMNS = [
-    "bng_ref",
-    "tile_100km",
-    "tile_10km",
-    "england",
-    "wales",
-    "scotland",
-    "geometry",
-]
-
-EXPECTED_BRIDGE_COLUMNS = [
-    "bng_ref",
-    "resolution",
-    "domain",
-    "entity_code",
-    "entity_name",
-    "intersection_area_m2",
-    "coverage_pct",
-]
-
-EXPECTED_ENTITIES_COLUMNS = [
-    "domain",
-    "entity_code",
-    "entity_name",
-    "licence",
-    "target_bridge_file",
-]
+EXPECTED_COLUMNS = schema_field_names(GRID_SCHEMA)
+EXPECTED_BRIDGE_COLUMNS = schema_field_names(BRIDGE_SCHEMA)
+EXPECTED_ENTITIES_COLUMNS = schema_field_names(ENTITIES_SCHEMA)
 REQUIRED_KV_KEYS = ("title", "licence", "attribution", "version")
-REQUIRED_BRIDGE_INDEX_COLUMNS = ("domain", "resolution", "bng_ref", "entity_code")
-REQUIRED_VICE_COUNTY_BRIDGE_INDEX_COLUMNS = ("bng_ref", "resolution", "entity_code")
+REQUIRED_BRIDGE_INDEX_COLUMNS = BRIDGE_INDEX_COLUMNS
+REQUIRED_VICE_COUNTY_BRIDGE_INDEX_COLUMNS = VICE_COUNTY_BRIDGE_INDEX_COLUMNS
 
-RESOLUTION_AREAS: dict[str, float] = {
-    layer_name.removeprefix("bng_grid_"): float(size * size) for layer_name, size, _ in LAYERS
-}
+RESOLUTION_AREAS: dict[str, float] = {spec.label: spec.area_m2 for spec in GRID_RESOLUTIONS}
 
 DOMAIN_INVARIANTS: list[tuple[str, int, str, list[tuple[str, str]]]] = [
     ("itl1", 11, "entity_code = 'TLN'", [("TQ38", "TLI")]),
@@ -161,10 +139,6 @@ def _bridge_quality_stats(con: duckdb.DuckDBPyConnection, parquet_path: Path) ->
         FROM read_parquet('{parquet_path}')
     """,
     )
-
-
-def _domain_bridge_path(domain_name: str) -> Path:
-    return VICE_COUNTY_BRIDGE_PARQUET if domain_name == "vice_county" else BRIDGE_PARQUET
 
 
 def _check_bridge_parquet(
@@ -234,13 +208,10 @@ def check_manifest_hashes() -> None:
         f"manifest.json extent={extent!r}; rebuild default GB 12NM extent before verify_pipeline.py"
     )
     outputs = manifest.get("outputs", {})
-    for required_out in (
-        "bng_admin_bridge_vice_county",
-        "bng_entities",
-        "osgb_vice_counties_gpkg",
-    ):
-        assert required_out in outputs, f"manifest.json outputs missing {required_out!r}"
-    for gpl_out in ("bng_admin_bridge_vice_county", "osgb_vice_counties_gpkg"):
+    for spec in RELEASE_ASSETS:
+        if spec.location == "dist":
+            assert spec.key in outputs, f"manifest.json outputs missing {spec.key!r}"
+    for gpl_out in (a.key for a in RELEASE_ASSETS if a.licences == (VICE_COUNTY_LICENCE,)):
         if "licence" in outputs[gpl_out]:
             assert outputs[gpl_out]["licence"] == VICE_COUNTY_LICENCE, (
                 f"manifest.json outputs.{gpl_out} licence must be {VICE_COUNTY_LICENCE!r}"
@@ -311,7 +282,8 @@ def check_datapackage(con: duckdb.DuckDBPyConnection | None = None) -> None:
         )
         licences = [lic.get("name") for lic in res.get("licenses", [])]
         assert licences, f"{DATAPACKAGE_PATH}: resource {filename!r} missing licenses"
-        if filename in (VICE_COUNTY_BRIDGE_ASSET_NAME, VICE_COUNTY_GPKG_ASSET_NAME):
+        expected_spec = RELEASE_ASSETS_BY_NAME[filename]
+        if expected_spec.licences == (VICE_COUNTY_LICENCE,):
             assert licences == [VICE_COUNTY_LICENCE], (
                 f"{DATAPACKAGE_PATH}: {filename} must declare {VICE_COUNTY_LICENCE}, got {licences}"
             )
@@ -823,7 +795,7 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
 
     # Domain coverage & spot-check invariants
     for domain_name in configured_domains:
-        domain_bridge = _domain_bridge_path(domain_name)
+        domain_bridge = DIST_DIR / target_bridge_file(domain_name)
         res_cnt = _one(
             con,
             f"""
@@ -837,7 +809,7 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
         )
 
     for domain_name, expected_count, excluded_sql, spot_checks in DOMAIN_INVARIANTS:
-        domain_bridge = _domain_bridge_path(domain_name)
+        domain_bridge = DIST_DIR / target_bridge_file(domain_name)
         stats = _one(
             con,
             f"""

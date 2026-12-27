@@ -381,3 +381,161 @@ def test_mechanical_guardrail_agents_md_lists_all_runnable_scripts():
     section = agents_text.split("## Runnable Scripts\n", 1)[1].split("\n## ", 1)[0]
     missing = [script.name for script in CLI_SCRIPTS if f"`{script.name}`" not in section]
     assert not missing, f"AGENTS.md ## Runnable Scripts is missing: {missing}"
+
+
+def test_release_catalogue_invariants():
+    import pipeline_common as pc
+
+    assert len(pc.RELEASE_ASSETS) == 14
+    keys = [a.key for a in pc.RELEASE_ASSETS]
+    names = [a.filename for a in pc.RELEASE_ASSETS]
+    assert len(keys) == len(set(keys))
+    assert len(names) == len(set(names))
+    assert "datapackage.json" not in names
+    assert "SHA256SUMS" not in names
+
+    assert [r.label for r in pc.GRID_RESOLUTIONS] == [
+        "100km",
+        "50km",
+        "20km",
+        "10km",
+        "5km",
+        "2km",
+        "1km",
+    ]
+    assert pc.GRID_LAYER_ORDER == tuple(r.layer_name for r in pc.GRID_RESOLUTIONS)
+    assert all(r.area_m2 == float(r.size_m * r.size_m) for r in pc.GRID_RESOLUTIONS)
+
+    permissive_hf = pc.hf_mirror_parquets("permissive")
+    assert permissive_hf[0] == "bng_admin_bridge.parquet"
+    assert set(permissive_hf) == {
+        *(f"{layer}.parquet" for layer in pc.GRID_LAYER_ORDER),
+        "bng_admin_bridge.parquet",
+        "bng_entities.parquet",
+    }
+    assert "bng_admin_bridge_vice_county.parquet" not in permissive_hf
+    assert pc.hf_mirror_parquets("vice_county") == ("bng_admin_bridge_vice_county.parquet",)
+    assert pc.hf_mirror_licences("permissive") == ("CC-BY-4.0.txt", "OGL-UK-3.0.txt")
+    assert pc.hf_mirror_licences("vice_county") == ("GPL-3.0-only.txt",)
+
+    assert pc.RELEASE_ASSETS_BY_NAME["osgb_grids.gpkg"].mirror_target == "github_only"
+    assert pc.RELEASE_ASSETS_BY_NAME["osgb_vice_counties.gpkg"].mirror_target == "github_only"
+    assert [a.filename for a in pc.RELEASE_ASSETS if a.site_summary is not None] == [
+        "bng_admin_bridge.parquet",
+        "bng_admin_bridge_vice_county.parquet",
+        "bng_entities.parquet",
+        "osgb_grids.gpkg",
+        "osgb_vice_counties.gpkg",
+    ]
+
+    assert pc.asset_licence_label("bng_admin_bridge.parquet") == "CC-BY-4.0 + OGL-UK-3.0"
+    assert pc.asset_licence_label("bng_admin_bridge_vice_county.parquet") == "GPL-3.0-only"
+    assert pc.asset_licence_label("osgb_vice_counties.gpkg") == "GPL-3.0-only"
+    assert pc.asset_licence_label("bng_entities.parquet") == "CC-BY-4.0"
+    assert pc.asset_licence_label("datapackage.json") == "CC-BY-4.0"
+    assert pc.asset_licence_label("SHA256SUMS") == "CC-BY-4.0"
+    with pytest.raises(KeyError):
+        pc.asset_licence_label("does_not_exist.parquet")
+
+    assert pc.schema_field_names(pc.GRID_SCHEMA) == [
+        "bng_ref",
+        "tile_100km",
+        "tile_10km",
+        "england",
+        "wales",
+        "scotland",
+        "geometry",
+    ]
+    assert pc.schema_field_names(pc.BRIDGE_SCHEMA) == [
+        "bng_ref",
+        "resolution",
+        "domain",
+        "entity_code",
+        "entity_name",
+        "intersection_area_m2",
+        "coverage_pct",
+    ]
+    assert pc.schema_field_names(pc.ENTITIES_SCHEMA) == [
+        "domain",
+        "entity_code",
+        "entity_name",
+        "licence",
+        "target_bridge_file",
+    ]
+    assert pc.BRIDGE_INDEX_COLUMNS == ("domain", "resolution", "bng_ref", "entity_code")
+    assert pc.VICE_COUNTY_BRIDGE_INDEX_COLUMNS == ("bng_ref", "resolution", "entity_code")
+
+
+def test_mechanical_guardrail_single_release_catalogue():
+    import pipeline_common as pc
+
+    retired_symbols = {
+        "HF_PERMISSIVE_PARQUETS",
+        "HF_VICE_COUNTY_PARQUETS",
+        "HF_PERMISSIVE_LICENCES",
+        "HF_VICE_COUNTY_LICENCES",
+        "GRID_SCHEMA_FIELDS",
+        "BRIDGE_SCHEMA_FIELDS",
+        "ENTITIES_SCHEMA_FIELDS",
+        "GRID_LAYER_META",
+        "SUPPORTING_ASSETS",
+        "_asset_licence_label",
+        "_domain_bridge_path",
+    }
+    asset_filenames = {a.filename for a in pc.RELEASE_ASSETS}
+    catalogue_consumers = (
+        "build_grids.py",
+        "build_bridge.py",
+        "verify_pipeline.py",
+        "ci_sync.py",
+        "build_site.py",
+    )
+
+    for script in CLI_SCRIPTS:
+        tree = ast.parse(script.read_text(), filename=str(script))
+        defined = (
+            {
+                target.id
+                for node in tree.body
+                if isinstance(node, ast.Assign)
+                for target in node.targets
+                if isinstance(target, ast.Name)
+            }
+            | {
+                node.target.id
+                for node in tree.body
+                if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)
+            }
+            | {
+                node.name
+                for node in tree.body
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            }
+        )
+        redefined = sorted(defined & retired_symbols)
+        assert not redefined, (
+            f"{script.name}: do not re-define retired catalogue symbol(s) {redefined}; "
+            "read from pipeline_common.py"
+        )
+
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+                hits = {
+                    elt.value
+                    for elt in node.elts
+                    if isinstance(elt, ast.Constant)
+                    and isinstance(elt.value, str)
+                    and elt.value in asset_filenames
+                }
+                assert len(hits) < 3, (
+                    f"{script.name}:{getattr(node, 'lineno', '?')}: hardcoded multi-asset "
+                    f"literal {sorted(hits)}; derive from pipeline_common.RELEASE_ASSETS"
+                )
+
+    for name in catalogue_consumers:
+        tree = ast.parse((REPO_ROOT / name).read_text(), filename=name)
+        imports_common = any(
+            isinstance(node, ast.ImportFrom) and node.module == "pipeline_common"
+            for node in ast.walk(tree)
+        )
+        assert imports_common, f"{name}: must import Release Asset catalogue from pipeline_common"

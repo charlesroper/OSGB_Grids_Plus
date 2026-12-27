@@ -87,3 +87,7 @@ _Avoid_: SemVer, semantic versioning, v-prefixed tag
 **Latest**:
 The GitHub Release and `/releases/latest/download/` URL path resolving to the newest stable **CalVer** release, distinct from non-latest tags such as `boundaries-cache`.
 _Avoid_: current release, newest tag, main release
+
+**Release Asset**:
+A published file in a **CalVer** release — a **Grid Tile** layer, an **Administrative Bridge**, the **Entity** lookup, a GeoPackage, or a metadata file — with a declared licence and distribution target (GitHub Releases only, permissive mirror, or `vice_county` mirror).
+_Avoid_: core release asset, supporting asset, output, resource

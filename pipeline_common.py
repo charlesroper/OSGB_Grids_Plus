@@ -1,14 +1,73 @@
-"""Shared helpers and repository constants for OSGB Grids Plus pipeline scripts."""
+"""Shared helpers, constants, and the canonical Release Asset catalogue for OSGB Grids Plus."""
 
 from __future__ import annotations
 
 import hashlib
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     import duckdb
+
+MirrorTarget = Literal["permissive", "vice_county", "github_only"]
+MirrorVariant = Literal["permissive", "vice_county"]
+AssetLocation = Literal["dist", "manifest", "snapshots"]
+
+
+@dataclass(frozen=True, slots=True)
+class SchemaField:
+    """Column descriptor shared by Frictionless datapackage.json and verify_pipeline.py."""
+
+    name: str
+    type: str
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class GridResolutionSpec:
+    """Canonical specification for one British National Grid (EPSG:27700) Grid Tile resolution."""
+
+    label: str
+    layer_name: str
+    size_m: int
+    sql_macro: str
+    osbng_resolution: str | None
+    naming_rule: str
+    example_ref: str
+
+    @property
+    def area_m2(self) -> float:
+        return float(self.size_m * self.size_m)
+
+    @property
+    def filename(self) -> str:
+        return f"{self.layer_name}.parquet"
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseAssetSpec:
+    """Canonical specification for one core Release Asset in a CalVer release."""
+
+    key: str
+    filename: str
+    fmt: str
+    mediatype: str
+    licences: tuple[str, ...]
+    mirror_target: MirrorTarget
+    description: str
+    site_summary: str | None = None
+    schema: tuple[SchemaField, ...] | None = None
+    primary_key: tuple[str, ...] = ()
+    include_crs_in_schema: bool = False
+    location: AssetLocation = "dist"
+    hf_default: bool = False
+
+    @property
+    def licence_label(self) -> str:
+        return " + ".join(self.licences)
+
 
 RELEASE_TAG = "boundaries-cache"
 DEFAULT_REPO = "charlesroper/OSGB_Grids_Plus"
@@ -43,29 +102,266 @@ VICE_COUNTY_DOMAIN = "vice_county"
 OS_BDLINE_API = (
     "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage"
 )
-GRID_LAYER_ORDER = (
-    "bng_grid_100km",
-    "bng_grid_50km",
-    "bng_grid_20km",
-    "bng_grid_10km",
-    "bng_grid_5km",
-    "bng_grid_2km",
-    "bng_grid_1km",
-)
 ATTRIBUTION_PREFIX = f"OSGB Grids Plus by Charles Roper (https://github.com/{DEFAULT_REPO})."
+
+GRID_RESOLUTIONS: tuple[GridResolutionSpec, ...] = (
+    GridResolutionSpec(
+        "100km", "bng_grid_100km", 100_000, "bng_100km", "100km", "Two-letter 100km prefix", "TQ"
+    ),
+    GridResolutionSpec(
+        "50km",
+        "bng_grid_50km",
+        50_000,
+        "bng_50km",
+        "50km",
+        "Quadrant (NW/NE/SW/SE on 100km)",
+        "TQSW",
+    ),
+    GridResolutionSpec(
+        "20km", "bng_grid_20km", 20_000, "bng_20km", None, "SW-corner even-digit Hectad", "TQ28"
+    ),
+    GridResolutionSpec(
+        "10km",
+        "bng_grid_10km",
+        10_000,
+        "bng_10km",
+        "10km",
+        "Hectad (100km prefix + 2 digits)",
+        "TQ38",
+    ),
+    GridResolutionSpec(
+        "5km",
+        "bng_grid_5km",
+        5_000,
+        "bng_5km",
+        "5km",
+        "Quadrant (NW/NE/SW/SE on Hectad)",
+        "TQ38SW",
+    ),
+    GridResolutionSpec(
+        "2km", "bng_grid_2km", 2_000, "bng_2km", None, "DINTY Tetrad (A–Z omitting O)", "TQ38A"
+    ),
+    GridResolutionSpec(
+        "1km",
+        "bng_grid_1km",
+        1_000,
+        "bng_1km",
+        "1km",
+        "Monad (100km prefix + 4 digits)",
+        "TQ3080",
+    ),
+)
+GRID_LAYER_ORDER: tuple[str, ...] = tuple(spec.layer_name for spec in GRID_RESOLUTIONS)
+
+BRIDGE_INDEX_COLUMNS: tuple[str, ...] = ("domain", "resolution", "bng_ref", "entity_code")
+VICE_COUNTY_BRIDGE_INDEX_COLUMNS: tuple[str, ...] = ("bng_ref", "resolution", "entity_code")
+
+GRID_SCHEMA: tuple[SchemaField, ...] = (
+    SchemaField("bng_ref", "string", "Canonical unspaced British National Grid reference."),
+    SchemaField("tile_100km", "string", "Parent 100km Grid Tile prefix."),
+    SchemaField("tile_10km", "string", "Parent 10km hectad (null coarser than 10km)."),
+    SchemaField("england", "boolean", "Overlaps England 12NM extent by >= 1.0 m^2."),
+    SchemaField("wales", "boolean", "Overlaps Wales 12NM extent by >= 1.0 m^2."),
+    SchemaField("scotland", "boolean", "Overlaps Scotland 12NM extent by >= 1.0 m^2."),
+    SchemaField(
+        "geometry", "any", "Grid Tile geometry in EPSG:27700 (OSGB36 / British National Grid)."
+    ),
+)
+BRIDGE_SCHEMA: tuple[SchemaField, ...] = (
+    SchemaField("bng_ref", "string", "Grid reference matching a Grid Tile at resolution."),
+    SchemaField("resolution", "string", "Lowercase tile resolution ('100km'..'1km')."),
+    SchemaField("domain", "string", "Boundary Domain key."),
+    SchemaField("entity_code", "string", "Official identifier for the Entity."),
+    SchemaField("entity_name", "string", "Official name of the Entity."),
+    SchemaField("intersection_area_m2", "number", "Overlap area in square metres (>= 1.0)."),
+    SchemaField("coverage_pct", "number", "Overlap area as percentage of tile area."),
+)
+ENTITIES_SCHEMA: tuple[SchemaField, ...] = (
+    SchemaField("domain", "string", "Boundary Domain key."),
+    SchemaField("entity_code", "string", "Official identifier for the Entity."),
+    SchemaField("entity_name", "string", "Official name of the Entity."),
+    SchemaField("licence", "string", "SPDX licence identifier for this Entity's source data."),
+    SchemaField(
+        "target_bridge_file", "string", "Bridge Parquet asset containing rows for this Entity."
+    ),
+)
+
+# Strictly the 14 core Release Assets; generated descriptors (datapackage.json, SHA256SUMS) sit outside.
+RELEASE_ASSETS: tuple[ReleaseAssetSpec, ...] = (
+    *(
+        ReleaseAssetSpec(
+            key=spec.layer_name,
+            filename=spec.filename,
+            fmt="parquet",
+            mediatype="application/vnd.apache.parquet",
+            licences=(DEFAULT_DATA_LICENCE, "OGL-UK-3.0"),
+            mirror_target="permissive",
+            description=(
+                f"British National Grid ({{crs}}, OSGB36) {spec.label} Grid Tiles "
+                "across the Great Britain 12NM extent."
+            ),
+            schema=GRID_SCHEMA,
+            primary_key=("bng_ref",),
+            include_crs_in_schema=True,
+        )
+        for spec in GRID_RESOLUTIONS
+    ),
+    ReleaseAssetSpec(
+        key="bng_admin_bridge",
+        filename=BRIDGE_ASSET_NAME,
+        fmt="parquet",
+        mediatype="application/vnd.apache.parquet",
+        licences=(DEFAULT_DATA_LICENCE, "OGL-UK-3.0"),
+        mirror_target="permissive",
+        description=(
+            "Administrative Bridge linking Grid Tiles to six OGL-UK-3.0 Domains "
+            "(excludes vice_county)."
+        ),
+        site_summary="Boundary lookup table (six OGL-UK-3.0 boundary sets)",
+        schema=BRIDGE_SCHEMA,
+        hf_default=True,
+    ),
+    ReleaseAssetSpec(
+        key="bng_admin_bridge_vice_county",
+        filename=VICE_COUNTY_BRIDGE_ASSET_NAME,
+        fmt="parquet",
+        mediatype="application/vnd.apache.parquet",
+        licences=(VICE_COUNTY_LICENCE,),
+        mirror_target="vice_county",
+        description=(
+            "Standalone Administrative Bridge for GPL-3.0-only Watsonian vice-counties "
+            "(omitted from osgb_grids.gpkg)."
+        ),
+        site_summary="Boundary lookup table: Watsonian vice-counties",
+        schema=BRIDGE_SCHEMA,
+        hf_default=True,
+    ),
+    ReleaseAssetSpec(
+        key="bng_entities",
+        filename="bng_entities.parquet",
+        fmt="parquet",
+        mediatype="application/vnd.apache.parquet",
+        licences=(DEFAULT_DATA_LICENCE,),
+        mirror_target="permissive",
+        description=(
+            "Distinct Entity lookup across all seven Domains with SPDX licence "
+            "and target_bridge_file hints."
+        ),
+        site_summary="List of all boundary areas across all seven sets, with licence notes",
+        schema=ENTITIES_SCHEMA,
+    ),
+    ReleaseAssetSpec(
+        key="osgb_grids_gpkg",
+        filename="osgb_grids.gpkg",
+        fmt="gpkg",
+        mediatype="application/geopackage+sqlite3",
+        licences=(DEFAULT_DATA_LICENCE, "OGL-UK-3.0"),
+        mirror_target="github_only",
+        description=(
+            "All-in-one GeoPackage ({crs}) with seven Grid Tile layers and "
+            "the indexed permissive bng_admin_bridge table (zero vice_county rows)."
+        ),
+        site_summary="All-in-one GeoPackage (seven grid layers plus the main lookup table)",
+    ),
+    ReleaseAssetSpec(
+        key="osgb_vice_counties_gpkg",
+        filename=VICE_COUNTY_GPKG_ASSET_NAME,
+        fmt="gpkg",
+        mediatype="application/geopackage+sqlite3",
+        licences=(VICE_COUNTY_LICENCE,),
+        mirror_target="github_only",
+        description=(
+            "Standalone GPL-3.0-only GeoPackage ({crs}) with 111 Watsonian "
+            "vice-county polygons and the indexed bng_admin_bridge_vice_county attributes "
+            "table (GitHub Releases only)."
+        ),
+        site_summary=(
+            "Standalone GeoPackage (111 Watsonian vice-county boundaries plus lookup table)"
+        ),
+    ),
+    ReleaseAssetSpec(
+        key="manifest",
+        filename="manifest.json",
+        fmt="json",
+        mediatype="application/json",
+        licences=(DEFAULT_DATA_LICENCE,),
+        mirror_target="github_only",
+        description="Build manifest with provenance, versions, CRS, licences, and SHA-256 digests.",
+        location="manifest",
+    ),
+    ReleaseAssetSpec(
+        key="enrichment_snapshots",
+        filename="enrichment_snapshots.json",
+        fmt="json",
+        mediatype="application/json",
+        licences=(DEFAULT_DATA_LICENCE,),
+        mirror_target="github_only",
+        description="Boundary Snapshot index with authoritative source URLs, licences, and SHA-256 digests.",
+        location="snapshots",
+    ),
+)
+RELEASE_ASSETS_BY_NAME: dict[str, ReleaseAssetSpec] = {a.filename: a for a in RELEASE_ASSETS}
+RELEASE_ASSETS_BY_KEY: dict[str, ReleaseAssetSpec] = {a.key: a for a in RELEASE_ASSETS}
+GENERATED_DESCRIPTOR_LICENCES: dict[str, str] = {
+    "datapackage.json": DEFAULT_DATA_LICENCE,
+    "SHA256SUMS": DEFAULT_DATA_LICENCE,
+}
+
+
+def schema_field_names(fields: tuple[SchemaField, ...]) -> list[str]:
+    """Return ordered column names from a schema specification."""
+    return [f.name for f in fields]
+
+
+def schema_fields_metadata(fields: tuple[SchemaField, ...]) -> list[dict[str, str]]:
+    """Return Frictionless Data Package v2 field dicts from a schema specification."""
+    return [{"name": f.name, "type": f.type, "description": f.description} for f in fields]
+
+
+def hf_mirror_parquets(variant: MirrorVariant) -> tuple[str, ...]:
+    """Return Parquet Release Asset filenames routed to the given Hugging Face mirror variant."""
+    return tuple(
+        a.filename
+        for a in sorted(RELEASE_ASSETS, key=lambda spec: not spec.hf_default)
+        if a.fmt == "parquet" and a.mirror_target == variant
+    )
+
+
+def hf_mirror_licences(variant: MirrorVariant) -> tuple[str, ...]:
+    """Return deduplicated licence text filenames required for a Hugging Face mirror variant."""
+    seen: dict[str, None] = {}
+    for asset in RELEASE_ASSETS:
+        if asset.fmt == "parquet" and asset.mirror_target == variant:
+            for spdx in asset.licences:
+                seen[f"{spdx}.txt"] = None
+    return tuple(seen)
+
+
+def asset_licence_label(filename: str) -> str:
+    """Return the human-readable SPDX licence label for a Release Asset or generated descriptor."""
+    spec = RELEASE_ASSETS_BY_NAME.get(filename)
+    if spec is not None:
+        return spec.licence_label
+    if filename in GENERATED_DESCRIPTOR_LICENCES:
+        return GENERATED_DESCRIPTOR_LICENCES[filename]
+    raise KeyError(f"Unknown release asset filename: {filename!r}")
+
+
+def release_asset_path(
+    spec: ReleaseAssetSpec, dist_dir: Path, manifest_path: Path, snapshots_path: Path
+) -> Path:
+    """Resolve the on-disk path for a core Release Asset."""
+    if spec.location == "manifest":
+        return manifest_path
+    if spec.location == "snapshots":
+        return snapshots_path
+    return dist_dir / spec.filename
 
 
 def core_release_assets(dist_dir: Path, manifest_path: Path, snapshots_path: Path) -> list[Path]:
-    """Return the canonical list of 14 core release asset paths (excluding datapackage/SHA256SUMS)."""
+    """Return the canonical list of 14 core Release Asset paths (excluding datapackage/SHA256SUMS)."""
     return [
-        *(dist_dir / f"{layer}.parquet" for layer in GRID_LAYER_ORDER),
-        dist_dir / "bng_admin_bridge.parquet",
-        dist_dir / "bng_admin_bridge_vice_county.parquet",
-        dist_dir / "bng_entities.parquet",
-        dist_dir / "osgb_grids.gpkg",
-        dist_dir / VICE_COUNTY_GPKG_ASSET_NAME,
-        manifest_path,
-        snapshots_path,
+        release_asset_path(spec, dist_dir, manifest_path, snapshots_path) for spec in RELEASE_ASSETS
     ]
 
 
