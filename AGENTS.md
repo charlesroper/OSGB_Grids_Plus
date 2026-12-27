@@ -23,6 +23,7 @@ British National Grid (`EPSG:27700`) dataset generator and geospatial pipeline b
 
 ## Runnable Scripts
 - `pipeline_common.py` — non-runnable shared helper holding DuckDB pragmas, SHA-256 hashing, SPDX/bridge-target/formatting helpers, and the canonical **Release Asset**, **Grid Tile** resolution, schema, and GeoPackage index catalogue.
+- `github_adapter.py` — non-runnable shared GitHub Releases & Issues adapter used by the pipeline scripts.
 - `fetch_boundaries.py` — fetch GB 12NM boundaries and build the subdivided GeoParquet cache.
 - `build_grids.py` — generate the seven **Grid Tile** layers and `dist/osgb_grids.gpkg`.
 - `fetch_enrichments.py` — fetch, repair, and subdivide **Domain** **Boundary Snapshots**.

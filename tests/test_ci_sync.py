@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +12,7 @@ import pytest
 import yaml
 
 import ci_sync
+from tests.github_fake import FakeGitHubAdapter
 
 
 def _manifest(
@@ -177,72 +177,6 @@ def test_render_data_diff_and_pr_body_ste80_clarity():
     assert "YYYY.0M.MICRO" in body
 
 
-def test_upsert_pipeline_alert_creates_once_and_comments_on_repeat(monkeypatch):
-    cmds: list[list[str]] = []
-    existing_issues: list[dict[str, Any]] = []
-    has_label = False
-
-    def _fake_run(cmd: list[str], **kwargs):
-        nonlocal has_label
-        cmds.append(list(cmd))
-        if cmd[:3] == ["gh", "label", "list"]:
-            payload = [{"name": "pipeline-alert"}] if has_label else []
-            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
-        if cmd[:3] == ["gh", "label", "create"]:
-            has_label = True
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        if cmd[:3] == ["gh", "issue", "list"]:
-            return subprocess.CompletedProcess(
-                cmd, 0, stdout=json.dumps(existing_issues), stderr=""
-            )
-        if cmd[:3] == ["gh", "issue", "create"]:
-            body_idx = cmd.index("--body") + 1
-            existing_issues.append(
-                {
-                    "number": 42,
-                    "url": "https://github.com/owner/repo/issues/42",
-                    "body": cmd[body_idx],
-                }
-            )
-            return subprocess.CompletedProcess(
-                cmd, 0, stdout="https://github.com/owner/repo/issues/42\n", stderr=""
-            )
-        if cmd[:3] == ["gh", "issue", "comment"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-        raise AssertionError(f"Unexpected gh call: {cmd}")
-
-    body = ci_sync.render_alert_body(
-        alert_key="domain:itl1",
-        title="[pipeline-alert] Upstream fetch failed for itl1",
-        domain="itl1",
-        stage="ingest",
-        error="URLError: HTTP 503",
-        run_url="https://github.com/owner/repo/actions/runs/1",
-        repo="owner/repo",
-    )
-    url1 = ci_sync.upsert_pipeline_alert(
-        repo="owner/repo",
-        alert_key="domain:itl1",
-        title="[pipeline-alert] Upstream fetch failed for itl1",
-        body=body,
-        run_cmd=_fake_run,
-    )
-    assert url1 == "https://github.com/owner/repo/issues/42"
-    assert any(c[:3] == ["gh", "label", "create"] for c in cmds)
-    assert sum(1 for c in cmds if c[:3] == ["gh", "issue", "create"]) == 1
-
-    url2 = ci_sync.upsert_pipeline_alert(
-        repo="owner/repo",
-        alert_key="domain:itl1",
-        title="[pipeline-alert] Upstream fetch failed for itl1",
-        body=body,
-        run_cmd=_fake_run,
-    )
-    assert url2 == "https://github.com/owner/repo/issues/42"
-    assert sum(1 for c in cmds if c[:3] == ["gh", "issue", "create"]) == 1
-    assert sum(1 for c in cmds if c[:3] == ["gh", "issue", "comment"]) == 1
-
-
 def test_compute_next_calver_increments_same_month_micro():
     dec_16 = datetime(2026, 12, 16, 10, 0, tzinfo=timezone.utc)
     assert ci_sync.compute_next_calver([], now=dec_16) == "2026.12.0"
@@ -295,19 +229,14 @@ def test_render_step_summary_handles_no_change_and_release_modes():
 
 
 def test_cli_main_dispatches_next_calver_and_diff_summary(tmp_path: Path, capsys, monkeypatch):
-    def _fake_run(cmd: list[str], **kwargs):
-        if cmd[:3] == ["gh", "release", "list"]:
-            payload = [{"tagName": "boundaries-cache"}, {"tagName": "2026.12.0"}]
-            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
-        raise AssertionError(f"Unexpected cmd: {cmd}")
-
-    monkeypatch.setattr(ci_sync.subprocess, "run", _fake_run)
+    fake = FakeGitHubAdapter(release_tags=["boundaries-cache", "2026.12.0"])
     monkeypatch.setattr(
         ci_sync, "_utc_now", lambda: datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc)
     )
-    rc = ci_sync.main(["next-calver", "--repo", "owner/repo"])
+    rc = ci_sync.main(["next-calver", "--repo", "owner/repo"], adapter=fake)
     assert rc == 0
     assert capsys.readouterr().out.strip() == "2026.12.1"
+    assert fake.calls == [("list_release_tags", {})]
 
     old_m = tmp_path / "old_manifest.json"
     new_m = tmp_path / "new_manifest.json"
@@ -456,13 +385,10 @@ def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
     err_file.write_text("assert 15 == 16")
     diff_file = tmp_path / "diff.md"
     diff_file.write_text("| national_park | 15 -> 16 |")
-    seen_alert: dict[str, Any] = {}
-
-    def _fake_upsert(**kwargs):
-        seen_alert.update(kwargs)
-        return "https://github.com/owner/repo/issues/99"
-
-    monkeypatch.setattr(ci_sync, "upsert_pipeline_alert", _fake_upsert)
+    fake = FakeGitHubAdapter(
+        alert_url="https://github.com/owner/repo/issues/99",
+        promote_result={"status": "ok", "promoted": ["a.parquet"], "skipped": []},
+    )
     assert (
         ci_sync.main(
             [
@@ -481,20 +407,18 @@ def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
                 str(diff_file),
                 "--run-url",
                 "https://github.com/owner/repo/actions/runs/5",
-            ]
+            ],
+            adapter=fake,
         )
         == 0
     )
-    assert "assert 15 == 16" in seen_alert["body"]
-    assert "| national_park | 15 -> 16 |" in seen_alert["body"]
+    alert_calls = [kwargs for name, kwargs in fake.calls if name == "upsert_pipeline_alert"]
+    assert len(alert_calls) == 1
+    assert "assert 15 == 16" in alert_calls[0]["body"]
+    assert "| national_park | 15 -> 16 |" in alert_calls[0]["body"]
     assert "https://github.com/owner/repo/issues/99" in capsys.readouterr().out
 
     promote_out = tmp_path / "promote.json"
-    monkeypatch.setattr(
-        ci_sync,
-        "promote_staging_assets",
-        lambda **kw: {"status": "ok", "promoted": ["a.parquet"], "skipped": []},
-    )
     assert (
         ci_sync.main(
             [
@@ -507,10 +431,15 @@ def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
                 "boundaries-cache",
                 "--json-out",
                 str(promote_out),
-            ]
+            ],
+            adapter=fake,
         )
         == 0
     )
+    promote_calls = [kwargs for name, kwargs in fake.calls if name == "promote_staging_assets"]
+    assert promote_calls == [
+        {"staging_tag": "boundaries-cache-staging", "target_tag": "boundaries-cache"}
+    ]
     assert json.loads(promote_out.read_text())["promoted"] == ["a.parquet"]
 
     rel_out = tmp_path / "release.json"
@@ -562,21 +491,7 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
     datapackage_path = tmp_path / "datapackage.json"
     sha256sums_path = dist_dir / "SHA256SUMS"
 
-    captured_cmds: list[list[str]] = []
-    uploaded_assets: list[str] = []
-
-    def fake_run(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
-        captured_cmds.append(cmd)
-        return subprocess.CompletedProcess(
-            cmd, 0, stdout="https://github.com/owner/repo/releases/tag/2026.12.2\n", stderr=""
-        )
-
-    monkeypatch.setattr(ci_sync.subprocess, "run", fake_run)
-    monkeypatch.setattr(
-        ci_sync,
-        "publish_release_assets",
-        lambda assets, **_kw: uploaded_assets.extend(p.name for p in assets),
-    )
+    fake = FakeGitHubAdapter(release_url="https://github.com/owner/repo/releases/tag/2026.12.2")
 
     url = ci_sync.publish_calver_release(
         tag="2026.12.2",
@@ -586,8 +501,12 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
         snapshots_path=snapshots_path,
         datapackage_path=datapackage_path,
         sha256sums_path=sha256sums_path,
+        adapter=fake,
     )
     assert url == "https://github.com/owner/repo/releases/tag/2026.12.2"
+    publish_calls = [kwargs for name, kwargs in fake.calls if name == "publish_latest_release"]
+    assert len(publish_calls) == 1
+    assert publish_calls[0]["tag"] == "2026.12.2"
     expected_assets = {
         *(f"{layer}.parquet" for layer in ci_sync.GRID_LAYER_ORDER),
         "bng_admin_bridge.parquet",
@@ -600,7 +519,7 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
         "datapackage.json",
         "SHA256SUMS",
     }
-    assert set(uploaded_assets) == expected_assets
+    assert {path.name for path in publish_calls[0]["assets"]} == expected_assets
 
     assert datapackage_path.exists()
     dp = json.loads(datapackage_path.read_text())
@@ -654,7 +573,7 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
         )
         assert digest == ci_sync.sha256_file(path)
 
-    notes = captured_cmds[0][captured_cmds[0].index("--notes") + 1]
+    notes = publish_calls[0]["notes"]
     assert "Eryri" in notes
     assert "Snowdonia" not in notes
     for asset_name in expected_assets:
@@ -800,18 +719,7 @@ def test_cli_main_dispatches_generate_metadata(tmp_path: Path, monkeypatch):
         "generate_metadata",
         lambda **_kw: called.append("regen"),
     )
-    monkeypatch.setattr(
-        ci_sync,
-        "publish_release_assets",
-        lambda _assets, **_kw: None,
-    )
-    monkeypatch.setattr(
-        ci_sync.subprocess,
-        "run",
-        lambda cmd, **_kw: subprocess.CompletedProcess(
-            cmd, 0, stdout="https://github.com/owner/repo/releases/tag/2026.12.3\n", stderr=""
-        ),
-    )
+    fake = FakeGitHubAdapter(release_url="https://github.com/owner/repo/releases/tag/2026.12.3")
     ci_sync.publish_calver_release(
         tag="2026.12.3",
         repo="owner/repo",
@@ -820,6 +728,7 @@ def test_cli_main_dispatches_generate_metadata(tmp_path: Path, monkeypatch):
         snapshots_path=snapshots_path,
         datapackage_path=dp_out,
         sha256sums_path=sums_out,
+        adapter=fake,
     )
     assert called == []
 
@@ -828,8 +737,7 @@ def _forbid_side_effects(monkeypatch: pytest.MonkeyPatch) -> None:
     def _forbid(*_a: Any, **_kw: Any) -> Any:
         raise AssertionError("side effect invoked during dry-run")
 
-    monkeypatch.setattr(ci_sync.subprocess, "run", _forbid)
-    monkeypatch.setattr(ci_sync, "publish_release_assets", _forbid)
+    monkeypatch.setattr(ci_sync, "GitHubCLIAdapter", _forbid)
     monkeypatch.setattr(ci_sync, "generate_metadata", _forbid)
 
 
@@ -875,17 +783,7 @@ def test_publish_calver_release_dry_run_returns_notes_without_side_effects(
     dp_before = dp_path.read_bytes()
     sums_before = sums_path.read_bytes()
 
-    captured_notes: list[str] = []
-
-    def _capture_run(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
-        if "create" in cmd:
-            captured_notes.append(cmd[cmd.index("--notes") + 1])
-        return subprocess.CompletedProcess(
-            cmd, 0, stdout="https://github.com/owner/repo/releases/tag/2026.12.5\n", stderr=""
-        )
-
-    monkeypatch.setattr(ci_sync.subprocess, "run", _capture_run)
-    monkeypatch.setattr(ci_sync, "publish_release_assets", lambda _assets, **_kw: None)
+    fake = FakeGitHubAdapter(release_url="https://github.com/owner/repo/releases/tag/2026.12.5")
     real_url = ci_sync.publish_calver_release(
         tag="2026.12.5",
         repo="owner/repo",
@@ -896,9 +794,12 @@ def test_publish_calver_release_dry_run_returns_notes_without_side_effects(
         sha256sums_path=sums_path,
         prev_manifest_path=prev_m,
         prev_snapshots_path=prev_s,
+        adapter=fake,
     )
     assert real_url == "https://github.com/owner/repo/releases/tag/2026.12.5"
-    assert len(captured_notes) == 1
+    publish_calls = [kwargs for name, kwargs in fake.calls if name == "publish_latest_release"]
+    assert len(publish_calls) == 1
+    captured_notes = [publish_calls[0]["notes"]]
 
     _forbid_side_effects(monkeypatch)
 

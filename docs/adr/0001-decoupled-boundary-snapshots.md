@@ -13,4 +13,4 @@ Upstream UK geospatial agencies (ArcGIS REST services, OS Boundary-Line) routine
 
 - `fetch_enrichments.py` isolates failures per **Domain**: if one upstream endpoint breaks, its last-known-good **Boundary Snapshot** remains intact on `boundaries-cache` and the core build still succeeds while alerting via `pipeline-alert`.
 - All **Domains** stored on `boundaries-cache` must carry open/redistributable licences compatible with attribution tracking (Crown/ONS sources under `OGL v3.0`, BRC/NBN Vice-Counties under `GPL-3.0`), with per-**Domain** `licence` and `attribution` recorded in `enrichments.toml` and `enrichment_snapshots.json`.
-- Assets exceeding `LARGE_ASSET_THRESHOLD_BYTES` (defined in `fetch_enrichments.py`) must be uploaded over HTTP/1.1 (`curl --http1.1`) as documented in `docs/RUNBOOK.md`.
+- Assets exceeding `LARGE_ASSET_THRESHOLD_BYTES` (defined in `github_adapter.py`) must be uploaded over HTTP/1.1 (`curl --http1.1`) as documented in `docs/RUNBOOK.md`.

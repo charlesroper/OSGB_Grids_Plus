@@ -8,14 +8,13 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
-from fetch_enrichments import publish_release_assets
+from github_adapter import GitHubAdapter, GitHubCLIAdapter
 from pipeline_common import (
     DATASET_CRS,
     DEFAULT_DATA_LICENCE,
@@ -26,6 +25,7 @@ from pipeline_common import (
     LICENCE_DEFS,
     RELEASE_ASSETS,
     RELEASE_TAG,
+    STAGING_RELEASE_TAG,
     VICE_COUNTY_LICENCE,
     asset_licence_label,
     atomic_write_text,
@@ -204,7 +204,7 @@ def render_pr_body(
     failures: list[dict[str, str]] | None = None,
     repo: str = DEFAULT_REPO,
     branch: str = "sync/monthly-boundaries",
-    staging_tag: str = "boundaries-cache-staging",
+    staging_tag: str = STAGING_RELEASE_TAG,
 ) -> str:
     """Render the STE-80 pull request body with data diff and copy-paste reviewer actions."""
     staging_base = f"https://github.com/{repo}/releases/download/{staging_tag}"
@@ -376,106 +376,6 @@ def render_alert_body(
     return "\n".join(lines) + "\n"
 
 
-def upsert_pipeline_alert(
-    *,
-    repo: str,
-    alert_key: str,
-    title: str,
-    body: str,
-    run_cmd: Callable[..., subprocess.CompletedProcess[str]] | None = None,
-) -> str:
-    """Create or comment on a matching open pipeline-alert issue by alert_key."""
-    runner = subprocess.run if run_cmd is None else run_cmd
-    label_res = runner(
-        ["gh", "label", "list", "--repo", repo, "--search", "pipeline-alert", "--json", "name"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    labels = json.loads(label_res.stdout or "[]")
-    if not any(item.get("name") == "pipeline-alert" for item in labels):
-        runner(
-            [
-                "gh",
-                "label",
-                "create",
-                "pipeline-alert",
-                "--repo",
-                repo,
-                "--color",
-                "D93F0B",
-                "--description",
-                "Automated pipeline or upstream boundary alert",
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-
-    # shortcut: caps open pipeline-alert lookup at 100 issues; paginate via gh api if >100 open alerts ever accumulate
-    list_res = runner(
-        [
-            "gh",
-            "issue",
-            "list",
-            "--repo",
-            repo,
-            "--label",
-            "pipeline-alert",
-            "--state",
-            "open",
-            "--limit",
-            "100",
-            "--json",
-            "number,url,body",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    marker = f"<!-- pipeline-alert-key: {alert_key} -->"
-    for issue in json.loads(list_res.stdout or "[]"):
-        if marker in (issue.get("body") or ""):
-            stamp = _utc_now().strftime("%Y-%m-%d %H:%M UTC")
-            comment_body = f"### Update ({stamp})\n\nThis failure occurred again.\n\n{body}"
-            runner(
-                [
-                    "gh",
-                    "issue",
-                    "comment",
-                    str(issue["number"]),
-                    "--repo",
-                    repo,
-                    "--body",
-                    comment_body,
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-            return str(issue["url"])
-
-    create_res = runner(
-        [
-            "gh",
-            "issue",
-            "create",
-            "--repo",
-            repo,
-            "--label",
-            "pipeline-alert",
-            "--title",
-            title,
-            "--body",
-            body,
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return create_res.stdout.strip()
-
-
 def render_step_summary(
     *,
     mode: str,
@@ -571,78 +471,6 @@ def compute_next_calver(existing_tags: list[str], now: datetime | None = None) -
     micros = [int(m.group(1)) for tag in existing_tags if (m := pattern.match(tag))]
     next_micro = max(micros) + 1 if micros else 0
     return f"{prefix}{next_micro}"
-
-
-def list_release_tags(repo: str = DEFAULT_REPO) -> list[str]:
-    """List existing GitHub Release tag names via gh CLI."""
-    # shortcut: caps release tag lookup at 100 most recent releases; paginate via gh api if >100 releases exist in history
-    res = subprocess.run(
-        ["gh", "release", "list", "--repo", repo, "--limit", "100", "--json", "tagName"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    items = json.loads(res.stdout or "[]")
-    return [str(item["tagName"]) for item in items if "tagName" in item]
-
-
-def promote_staging_assets(
-    *,
-    repo: str = DEFAULT_REPO,
-    staging_tag: str = "boundaries-cache-staging",
-    target_tag: str = RELEASE_TAG,
-) -> dict[str, Any]:
-    """Promote changed assets from boundaries-cache-staging to boundaries-cache."""
-    staging_res = subprocess.run(
-        ["gh", "api", f"repos/{repo}/releases/tags/{staging_tag}"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if staging_res.returncode != 0:
-        return {"status": "no_staging_release", "promoted": [], "skipped": []}
-
-    staging_assets = json.loads(staging_res.stdout).get("assets", [])
-    if not staging_assets:
-        return {"status": "empty_staging_release", "promoted": [], "skipped": []}
-
-    target_res = subprocess.run(
-        ["gh", "api", f"repos/{repo}/releases/tags/{target_tag}"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    target_digests = {
-        asset["name"]: asset.get("digest")
-        for asset in json.loads(target_res.stdout).get("assets", [])
-    }
-
-    skipped: list[str] = []
-    to_promote: list[dict[str, Any]] = []
-    for asset in staging_assets:
-        name = str(asset["name"])
-        digest = asset.get("digest")
-        if digest and target_digests.get(name) == digest:
-            skipped.append(name)
-        else:
-            to_promote.append(asset)
-
-    promoted: list[str] = []
-    if to_promote:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_root = Path(tmpdir)
-            paths_to_upload: list[Path] = []
-            for asset in to_promote:
-                name = str(asset["name"])
-                url = str(asset["browser_download_url"])
-                dst = tmp_root / name
-                print(f"Downloading staged {name} from {staging_tag}...", flush=True)
-                subprocess.run(["curl", "-fsSL", "-o", str(dst), url], check=True)
-                paths_to_upload.append(dst)
-                promoted.append(name)
-            publish_release_assets(paths_to_upload, release_tag=target_tag, repo=repo)
-
-    return {"status": "ok", "promoted": promoted, "skipped": skipped}
 
 
 def _asset_row_key(filename: str) -> str | None:
@@ -874,6 +702,7 @@ def publish_calver_release(
     prev_manifest_path: Path | None = None,
     prev_snapshots_path: Path | None = None,
     dry_run: bool = False,
+    adapter: GitHubAdapter | None = None,
 ) -> str:
     """Publish a bare CalVer GitHub Release marked Latest, or return rendered notes if dry_run."""
     sums_path = sha256sums_path if sha256sums_path is not None else dist_dir / "SHA256SUMS"
@@ -924,33 +753,8 @@ def publish_calver_release(
     if dry_run:
         return notes
 
-    create_res = subprocess.run(
-        [
-            "gh",
-            "release",
-            "create",
-            tag,
-            "--repo",
-            repo,
-            "--latest",
-            "--title",
-            tag,
-            "--notes",
-            notes,
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    release_url = create_res.stdout.strip()
-    publish_release_assets(assets, release_tag=tag, repo=repo)
-    subprocess.run(
-        ["gh", "release", "edit", RELEASE_TAG, "--repo", repo, "--latest=false"],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    return release_url
+    github = adapter if adapter is not None else GitHubCLIAdapter(repo=repo)
+    return github.publish_latest_release(tag=tag, notes=notes, assets=assets)
 
 
 def render_hf_dataset_card(
@@ -1224,7 +1028,7 @@ def sync_huggingface_mirror(
     return {"status": "synced", "tag": tag, "repos": repos_report}
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None) -> int:
     parser = argparse.ArgumentParser(description="CI helper commands for OSGB Grids Plus.")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -1237,7 +1041,7 @@ def main(argv: list[str] | None = None) -> int:
     diff_p.add_argument("--failures-json", type=Path, default=None)
     diff_p.add_argument("--repo", default=DEFAULT_REPO)
     diff_p.add_argument("--branch", default="sync/monthly-boundaries")
-    diff_p.add_argument("--staging-tag", default="boundaries-cache-staging")
+    diff_p.add_argument("--staging-tag", default=STAGING_RELEASE_TAG)
     diff_p.add_argument("--out", type=Path, required=True)
 
     sum_p = sub.add_parser("step-summary", help="Generate STE-80 $GITHUB_STEP_SUMMARY markdown.")
@@ -1279,7 +1083,7 @@ def main(argv: list[str] | None = None) -> int:
 
     prom_p = sub.add_parser("promote-staging", help="Promote staged snapshots to boundaries-cache.")
     prom_p.add_argument("--repo", default=DEFAULT_REPO)
-    prom_p.add_argument("--staging-tag", default="boundaries-cache-staging")
+    prom_p.add_argument("--staging-tag", default=STAGING_RELEASE_TAG)
     prom_p.add_argument("--target-tag", default=RELEASE_TAG)
     prom_p.add_argument("--json-out", type=Path, default=None)
 
@@ -1391,8 +1195,8 @@ def main(argv: list[str] | None = None) -> int:
             run_url=args.run_url,
             repo=args.repo,
         )
-        url = upsert_pipeline_alert(
-            repo=args.repo,
+        github = adapter if adapter is not None else GitHubCLIAdapter(repo=args.repo)
+        url = github.upsert_pipeline_alert(
             alert_key=args.alert_key,
             title=args.title,
             body=body,
@@ -1410,13 +1214,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if changed else 1
 
     if args.command == "next-calver":
-        tag = compute_next_calver(list_release_tags(args.repo))
+        github = adapter if adapter is not None else GitHubCLIAdapter(repo=args.repo)
+        tag = compute_next_calver(github.list_release_tags())
         print(tag, flush=True)
         return 0
 
     if args.command == "promote-staging":
-        result = promote_staging_assets(
-            repo=args.repo, staging_tag=args.staging_tag, target_tag=args.target_tag
+        github = adapter if adapter is not None else GitHubCLIAdapter(repo=args.repo)
+        result = github.promote_staging_assets(
+            staging_tag=args.staging_tag, target_tag=args.target_tag
         )
         if args.json_out is not None:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
@@ -1443,6 +1249,7 @@ def main(argv: list[str] | None = None) -> int:
             prev_manifest_path=args.prev_manifest,
             prev_snapshots_path=args.prev_snapshots,
             dry_run=args.dry_run,
+            adapter=adapter,
         )
         if args.json_out is not None:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)

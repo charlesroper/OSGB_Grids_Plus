@@ -70,6 +70,7 @@ class ReleaseAssetSpec:
 
 
 RELEASE_TAG = "boundaries-cache"
+STAGING_RELEASE_TAG = "boundaries-cache-staging"
 DEFAULT_REPO = "charlesroper/OSGB_Grids_Plus"
 DEFAULT_HF_REPO = "charlesroper/osgb-grids-plus"
 DEFAULT_HF_VICE_COUNTY_REPO = "charlesroper/osgb-grids-plus-vice-county"

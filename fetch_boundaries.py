@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypedDict
 
-from fetch_enrichments import publish_release_assets
+from github_adapter import GitHubAdapter, GitHubCLIAdapter
 from pipeline_common import DEFAULT_REPO, OS_BDLINE_API, RELEASE_TAG, open_duckdb, sha256_file
 
 RAW_DIR = Path("data/raw")
@@ -271,7 +271,7 @@ def build_subdivided_cache(marine_parquets: list[tuple[str, Path]]) -> dict:
     }
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None) -> None:
     parser = argparse.ArgumentParser(
         description="Fetch GB 12NM boundaries and build subdivided GeoParquet cache."
     )
@@ -314,10 +314,10 @@ def main(argv: list[str] | None = None) -> None:
     )
     print(f"Wrote {META_JSON}")
     if args.publish:
-        publish_release_assets(
+        github = adapter if adapter is not None else GitHubCLIAdapter(repo=args.repo)
+        github.upload_release_assets(
             [CACHE_PARQUET, META_JSON],
             release_tag=args.release_tag,
-            repo=args.repo,
             create_if_missing=(args.release_tag != RELEASE_TAG),
         )
 

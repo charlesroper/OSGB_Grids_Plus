@@ -6,7 +6,6 @@ import hashlib
 import io
 import json
 import math
-import subprocess
 import urllib.error
 import urllib.parse
 from pathlib import Path
@@ -15,6 +14,7 @@ import pytest
 import terrio
 
 import fetch_enrichments
+from tests.github_fake import FakeGitHubAdapter
 
 
 @pytest.fixture(scope="module")
@@ -1108,117 +1108,6 @@ name_column = "NAME"
     assert "FAILURE_SUMMARY_JSON=" in captured.err
 
 
-def test_publish_release_assets_uses_gh_and_http11_curl_for_large_assets(
-    tmp_path: Path, monkeypatch
-):
-    small_json = tmp_path / "enrichment_snapshots.json"
-    small_json.write_text('{"schema_version": 1}\n')
-    large_pq = tmp_path / "westminster_const.parquet"
-    large_pq.write_bytes(b"PAR1" + b"\x00" * 4096)
-
-    # Set threshold between small_json and large_pq so both <= and > threshold paths run
-    threshold = small_json.stat().st_size + 100
-    assert small_json.stat().st_size <= threshold < large_pq.stat().st_size
-    monkeypatch.setattr(fetch_enrichments, "LARGE_ASSET_THRESHOLD_BYTES", threshold)
-
-    recorded_cmds: list[list[str]] = []
-
-    def _fake_run(cmd: list[str], **kwargs):
-        recorded_cmds.append(list(cmd))
-        if cmd[:3] == [
-            "gh",
-            "api",
-            "repos/charlesroper/OSGB_Grids_Plus/releases/tags/boundaries-cache",
-        ]:
-            payload = {
-                "id": 12345,
-                "assets": [
-                    {"id": 999, "name": "westminster_const.parquet"},
-                    {"id": 888, "name": "unrelated.parquet"},
-                ],
-            }
-            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
-        if cmd[:3] == ["gh", "auth", "token"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="secret-test-token\n", stderr="")
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-
-    monkeypatch.setattr(fetch_enrichments.subprocess, "run", _fake_run)
-
-    fetch_enrichments.publish_release_assets([small_json, large_pq])
-
-    assert [
-        "gh",
-        "release",
-        "upload",
-        "boundaries-cache",
-        str(small_json),
-        "--repo",
-        "charlesroper/OSGB_Grids_Plus",
-        "--clobber",
-    ] in recorded_cmds
-    assert [
-        "gh",
-        "api",
-        "-X",
-        "DELETE",
-        "repos/charlesroper/OSGB_Grids_Plus/releases/assets/999",
-    ] in recorded_cmds
-    assert [
-        "curl",
-        "--http1.1",
-        "-fsSL",
-        "--retry",
-        "3",
-        "--retry-delay",
-        "5",
-        "--speed-time",
-        "60",
-        "--speed-limit",
-        "1024",
-        "-X",
-        "POST",
-        "-H",
-        "Authorization: Bearer secret-test-token",
-        "-H",
-        "Content-Type: application/octet-stream",
-        "--data-binary",
-        f"@{large_pq}",
-        "https://uploads.github.com/repos/charlesroper/OSGB_Grids_Plus/releases/12345/assets?name=westminster_const.parquet",
-    ] in recorded_cmds
-
-
-def test_publish_release_assets_skips_upload_when_remote_digest_matches(
-    tmp_path: Path, monkeypatch
-):
-    large_pq = tmp_path / "vice_county.parquet"
-    large_pq.write_bytes(b"PAR1" + b"\x00" * 512)
-    monkeypatch.setattr(fetch_enrichments, "LARGE_ASSET_THRESHOLD_BYTES", 10)
-    expected_digest = f"sha256:{_sha256(large_pq)}"
-
-    recorded_cmds: list[list[str]] = []
-
-    def _fake_run(cmd: list[str], **kwargs):
-        recorded_cmds.append(list(cmd))
-        if cmd[:3] == [
-            "gh",
-            "api",
-            "repos/charlesroper/OSGB_Grids_Plus/releases/tags/boundaries-cache",
-        ]:
-            payload = {
-                "id": 12345,
-                "assets": [{"id": 777, "name": "vice_county.parquet", "digest": expected_digest}],
-            }
-            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
-        if cmd[:3] == ["gh", "auth", "token"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout="secret-test-token\n", stderr="")
-        raise AssertionError(f"Unexpected upload/delete command: {cmd}")
-
-    monkeypatch.setattr(fetch_enrichments.subprocess, "run", _fake_run)
-
-    fetch_enrichments.publish_release_assets([large_pq])
-    assert all(cmd[0] != "curl" and "-X" not in cmd for cmd in recorded_cmds)
-
-
 def test_build_domain_snapshots_prunes_stale_stage_dirs(con, tmp_path: Path):
     raw_pq = tmp_path / "src.parquet"
     snapshots_dir = tmp_path / "snapshots"
@@ -1268,15 +1157,8 @@ def test_publish_skips_failed_domains_and_publishes_succeeded_plus_index(
         raise urllib.error.URLError("HTTP 500 Internal Server Error")
 
     monkeypatch.setattr(fetch_enrichments.urllib.request, "urlopen", _always_fail)
-
-    uploaded_files: list[str] = []
-
-    def _fake_run(cmd: list[str], **kwargs):
-        if cmd[:3] == ["gh", "release", "upload"]:
-            uploaded_files.append(Path(cmd[4]).name)
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-
-    monkeypatch.setattr(fetch_enrichments.subprocess, "run", _fake_run)
+    fake = FakeGitHubAdapter()
+    monkeypatch.setattr(fetch_enrichments, "GitHubCLIAdapter", lambda **_kw: fake)
 
     toml_path.write_text(
         f"""
@@ -1306,77 +1188,13 @@ name_column = "NAME"
         ["--registry", str(toml_path), "--snapshots-index", str(index_path), "--publish"]
     )
     assert rc == 1
+    upload_calls = [kwargs for name, kwargs in fake.calls if name == "upload_release_assets"]
+    uploaded_files = [Path(path).name for kwargs in upload_calls for path in kwargs["paths"]]
     assert uploaded_files == [
         "dom_ok.parquet",
         "dom_ok_subdivided.parquet",
         "enrichment_snapshots.json",
     ]
-
-
-def test_publish_release_assets_never_leaks_auth_token_on_curl_failure(tmp_path: Path, monkeypatch):
-    large_pq = tmp_path / "big.parquet"
-    large_pq.write_bytes(b"PAR1" + b"\x00" * 512)
-    monkeypatch.setattr(fetch_enrichments, "LARGE_ASSET_THRESHOLD_BYTES", 10)
-    secret_token = "gho_super_secret_token_value_12345"
-
-    def _fake_run(cmd: list[str], **kwargs):
-        if cmd[:2] == ["gh", "api"]:
-            return subprocess.CompletedProcess(
-                cmd, 0, stdout=json.dumps({"id": 77, "assets": []}), stderr=""
-            )
-        if cmd[:3] == ["gh", "auth", "token"]:
-            return subprocess.CompletedProcess(cmd, 0, stdout=f"{secret_token}\n", stderr="")
-        if cmd[0] == "curl":
-            raise subprocess.CalledProcessError(
-                returncode=22,
-                cmd=cmd,
-                output="",
-                stderr="curl: (22) The requested URL returned error: 502",
-            )
-        raise AssertionError(f"Unexpected command: {cmd}")
-
-    monkeypatch.setattr(fetch_enrichments.subprocess, "run", _fake_run)
-
-    with pytest.raises(RuntimeError, match="HTTP/1.1 upload failed for big.parquet") as exc_info:
-        fetch_enrichments.publish_release_assets([large_pq])
-
-    assert secret_token not in str(exc_info.value)
-
-
-def test_ensure_release_exists_creates_prerelease_only_when_missing(monkeypatch):
-    recorded_cmds: list[list[str]] = []
-    missing_state = True
-
-    def _fake_run(cmd: list[str], **kwargs):
-        recorded_cmds.append(list(cmd))
-        if cmd[:3] == ["gh", "release", "view"]:
-            return subprocess.CompletedProcess(
-                cmd,
-                1 if missing_state else 0,
-                stdout="",
-                stderr="release not found" if missing_state else "",
-            )
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
-
-    monkeypatch.setattr(fetch_enrichments.subprocess, "run", _fake_run)
-
-    fetch_enrichments.ensure_release_exists(
-        "boundaries-cache-staging", repo="owner/repo", prerelease=True
-    )
-    assert any(
-        cmd[:4] == ["gh", "release", "create", "boundaries-cache-staging"]
-        and "--prerelease" in cmd
-        and "--latest=false" in cmd
-        for cmd in recorded_cmds
-    )
-
-    recorded_cmds.clear()
-    missing_state = False
-    fetch_enrichments.ensure_release_exists(
-        "boundaries-cache-staging", repo="owner/repo", prerelease=True
-    )
-    assert len(recorded_cmds) == 1
-    assert recorded_cmds[0][:4] == ["gh", "release", "view", "boundaries-cache-staging"]
 
 
 def test_snapshot_index_uses_string_schema_version_and_authoritative_os_url(tmp_path: Path):

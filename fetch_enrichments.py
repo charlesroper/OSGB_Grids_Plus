@@ -7,10 +7,8 @@ import argparse
 import contextlib
 import json
 import shutil
-import subprocess
 import sys
 import tempfile
-import time
 import tomllib
 import urllib.parse
 import urllib.request
@@ -19,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from github_adapter import GitHubAdapter, GitHubCLIAdapter
 from pipeline_common import (
     DEFAULT_REPO,
     OS_BDLINE_API,
@@ -37,7 +36,6 @@ BNG_BOUNDS_SQL = "ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000))"
 DEFAULT_OGL_ATTRIBUTION = (
     "Contains public sector information licensed under the Open Government Licence v3.0."
 )
-LARGE_ASSET_THRESHOLD_BYTES = 25 * 1024 * 1024
 SHAPEFILE_SIDECAR_EXTS = (".shp", ".shx", ".dbf", ".prj")
 
 VALID_SOURCE_TYPES = frozenset({"gpkg", "parquet", "featureserver", "composite", "shapefile"})
@@ -702,161 +700,6 @@ class IngestionReport:
     failed: list[DomainFailure]
 
 
-def ensure_release_exists(
-    release_tag: str,
-    *,
-    repo: str = DEFAULT_REPO,
-    prerelease: bool = False,
-) -> None:
-    """Create the target GitHub Release if it does not already exist."""
-    view_res = subprocess.run(
-        ["gh", "release", "view", release_tag, "--repo", repo],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if view_res.returncode == 0:
-        return
-    cmd = [
-        "gh",
-        "release",
-        "create",
-        release_tag,
-        "--repo",
-        repo,
-        "--latest=false",
-        "--title",
-        release_tag,
-        "--notes",
-        "Automated staging cache for open monthly boundary sync PRs.",
-    ]
-    if prerelease:
-        cmd.append("--prerelease")
-    subprocess.run(cmd, check=True)
-
-
-def publish_release_assets(
-    paths: list[Path],
-    *,
-    release_tag: str = RELEASE_TAG,
-    repo: str = DEFAULT_REPO,
-    large_asset_threshold: int | None = None,
-    create_if_missing: bool = False,
-) -> None:
-    if not paths:
-        return
-    if create_if_missing:
-        ensure_release_exists(
-            release_tag,
-            repo=repo,
-            prerelease=(release_tag != RELEASE_TAG),
-        )
-    threshold = (
-        LARGE_ASSET_THRESHOLD_BYTES if large_asset_threshold is None else large_asset_threshold
-    )
-    has_large = any(p.stat().st_size > threshold for p in paths)
-
-    release_id: int | None = None
-    existing_assets: dict[str, tuple[int, str | None]] = {}
-    token: str | None = None
-    if has_large:
-        rel_res = subprocess.run(
-            ["gh", "api", f"repos/{repo}/releases/tags/{release_tag}"],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        release_data = json.loads(rel_res.stdout)
-        release_id = int(release_data["id"])
-        existing_assets = {
-            asset["name"]: (int(asset["id"]), asset.get("digest"))
-            for asset in release_data.get("assets", [])
-        }
-        tok_res = subprocess.run(
-            ["gh", "auth", "token"],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        token = tok_res.stdout.strip()
-
-    for path in paths:
-        if path.stat().st_size <= threshold:
-            print(f"  Uploading {path.name} to {release_tag} via gh release upload...", flush=True)
-            subprocess.run(
-                ["gh", "release", "upload", release_tag, str(path), "--repo", repo, "--clobber"],
-                check=True,
-            )
-            continue
-
-        assert release_id is not None and token is not None
-        if path.name in existing_assets:
-            asset_id, remote_digest = existing_assets[path.name]
-            if remote_digest == f"sha256:{sha256_file(path)}":
-                print(
-                    f"  {path.name} already up-to-date on {release_tag} (SHA-256 match); skipping upload.",
-                    flush=True,
-                )
-                continue
-            subprocess.run(
-                [
-                    "gh",
-                    "api",
-                    "-X",
-                    "DELETE",
-                    f"repos/{repo}/releases/assets/{asset_id}",
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-        content_type = "application/json" if path.suffix == ".json" else "application/octet-stream"
-        upload_url = (
-            f"https://uploads.github.com/repos/{repo}/releases/{release_id}/assets"
-            f"?name={urllib.parse.quote(path.name)}"
-        )
-        size_mb = path.stat().st_size / (1024 * 1024)
-        print(
-            f"  Uploading {path.name} ({size_mb:.1f} MB) to {release_tag} via HTTP/1.1...",
-            flush=True,
-        )
-        t0 = time.perf_counter()
-        try:
-            subprocess.run(
-                [
-                    "curl",
-                    "--http1.1",
-                    "-fsSL",
-                    "--retry",
-                    "3",
-                    "--retry-delay",
-                    "5",
-                    "--speed-time",
-                    "60",
-                    "--speed-limit",
-                    "1024",
-                    "-X",
-                    "POST",
-                    "-H",
-                    f"Authorization: Bearer {token}",
-                    "-H",
-                    f"Content-Type: {content_type}",
-                    "--data-binary",
-                    f"@{path}",
-                    upload_url,
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-            )
-        except subprocess.CalledProcessError as exc:
-            stderr = (exc.stderr or "").strip()
-            raise RuntimeError(
-                f"HTTP/1.1 upload failed for {path.name} (exit {exc.returncode}): {stderr}"
-            ) from None
-        print(f"  Uploaded {path.name} in {time.perf_counter() - t0:.1f}s", flush=True)
-
-
 def run_ingestion(
     enrichments: list[Enrichment],
     *,
@@ -867,10 +710,12 @@ def run_ingestion(
     release_tag: str = RELEASE_TAG,
     repo: str = DEFAULT_REPO,
     large_asset_threshold: int | None = None,
+    adapter: GitHubAdapter | None = None,
 ) -> IngestionReport:
     selected = select_enrichments(enrichments, domains)
     index = load_snapshot_index(snapshots_index_path)
     domains_map = index.setdefault("domains", {})
+    github = adapter if adapter is not None else GitHubCLIAdapter(repo=repo)
     succeeded: list[str] = []
     failed: list[DomainFailure] = []
 
@@ -884,10 +729,9 @@ def run_ingestion(
                 )
                 if publish:
                     stage = "publish"
-                    publish_release_assets(
+                    github.upload_release_assets(
                         [enrichment.intact_parquet, enrichment.cache_parquet],
                         release_tag=release_tag,
-                        repo=repo,
                         large_asset_threshold=large_asset_threshold,
                         create_if_missing=(release_tag != RELEASE_TAG),
                     )
@@ -908,10 +752,9 @@ def run_ingestion(
         save_snapshot_index(snapshots_index_path, index)
         if publish:
             try:
-                publish_release_assets(
+                github.upload_release_assets(
                     [snapshots_index_path],
                     release_tag=release_tag,
-                    repo=repo,
                     large_asset_threshold=large_asset_threshold,
                     create_if_missing=(release_tag != RELEASE_TAG),
                 )

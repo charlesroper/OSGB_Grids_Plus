@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import fetch_boundaries
+from tests.github_fake import FakeGitHubAdapter
 
 
 def _stub_fetch_pipeline(monkeypatch, tmp_path: Path) -> tuple[Path, Path]:
@@ -29,33 +30,36 @@ def _stub_fetch_pipeline(monkeypatch, tmp_path: Path) -> tuple[Path, Path]:
 
 def test_main_without_publish_skips_release_upload(tmp_path: Path, monkeypatch):
     _stub_fetch_pipeline(monkeypatch, tmp_path)
-    publish_calls: list[dict] = []
-
-    def _fake_publish(paths: list[Path], **kwargs):
-        publish_calls.append({"paths": paths, **kwargs})
-
-    monkeypatch.setattr(fetch_boundaries, "publish_release_assets", _fake_publish)
+    fake = FakeGitHubAdapter()
+    monkeypatch.setattr(fetch_boundaries, "GitHubCLIAdapter", lambda **_kw: fake)
 
     fetch_boundaries.main([])
-    assert publish_calls == []
+    assert fake.calls == []
 
 
 def test_main_with_publish_stages_cache_and_metadata(tmp_path: Path, monkeypatch):
     cache_pq, meta_json = _stub_fetch_pipeline(monkeypatch, tmp_path)
-    publish_calls: list[dict] = []
+    fake = FakeGitHubAdapter()
+    seen_repo: dict[str, str] = {}
 
-    def _fake_publish(paths: list[Path], **kwargs):
-        publish_calls.append({"paths": paths, **kwargs})
+    def _factory(*, repo: str):
+        seen_repo["repo"] = repo
+        return fake
 
-    monkeypatch.setattr(fetch_boundaries, "publish_release_assets", _fake_publish)
+    monkeypatch.setattr(fetch_boundaries, "GitHubCLIAdapter", _factory)
 
     fetch_boundaries.main(
         ["--publish", "--release-tag", "boundaries-cache-staging", "--repo", "owner/repo"]
     )
-    assert len(publish_calls) == 1
-    assert publish_calls[0] == {
-        "paths": [cache_pq, meta_json],
-        "release_tag": "boundaries-cache-staging",
-        "repo": "owner/repo",
-        "create_if_missing": True,
-    }
+    assert seen_repo == {"repo": "owner/repo"}
+    assert fake.calls == [
+        (
+            "upload_release_assets",
+            {
+                "paths": [cache_pq, meta_json],
+                "release_tag": "boundaries-cache-staging",
+                "large_asset_threshold": None,
+                "create_if_missing": True,
+            },
+        )
+    ]

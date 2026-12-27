@@ -13,8 +13,11 @@ import yaml
 import build_grids
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SHARED_HELPER = REPO_ROOT / "pipeline_common.py"
-CLI_SCRIPTS = sorted(p for p in REPO_ROOT.glob("*.py") if p != SHARED_HELPER)
+SHARED_HELPERS = (
+    REPO_ROOT / "pipeline_common.py",
+    REPO_ROOT / "github_adapter.py",
+)
+CLI_SCRIPTS = sorted(p for p in REPO_ROOT.glob("*.py") if p not in SHARED_HELPERS)
 
 
 @pytest.fixture(scope="module")
@@ -93,8 +96,9 @@ def test_bng_2km_dinty_full_25_cell_layout(con):
 
 def test_mechanical_guardrails_no_gdal_and_required_pragmas():
     assert CLI_SCRIPTS, "Expected standalone CLI scripts at repo root"
-    assert SHARED_HELPER.is_file(), f"Missing shared helper module: {SHARED_HELPER.name}"
-    for script in (*CLI_SCRIPTS, SHARED_HELPER):
+    for helper in SHARED_HELPERS:
+        assert helper.is_file(), f"Missing shared helper module: {helper.name}"
+    for script in (*CLI_SCRIPTS, *SHARED_HELPERS):
         text = script.read_text()
         assert "ST_Read" not in text, f"{script.name}: GDAL ST_Read is banned"
         assert "FORMAT GDAL" not in text, f"{script.name}: GDAL FORMAT GDAL is banned"
@@ -240,7 +244,7 @@ def test_mechanical_guardrail_publish_group_imports_stay_lazy():
     assert "huggingface_hub" not in _top_level_imports(
         "def sync():\n    from huggingface_hub import HfApi\n"
     )
-    for script in (*CLI_SCRIPTS, SHARED_HELPER):
+    for script in (*CLI_SCRIPTS, *SHARED_HELPERS):
         assert "huggingface_hub" not in _top_level_imports(script.read_text()), (
             f"{script.name}: import huggingface_hub lazily inside functions so core `uv sync` jobs stay lean"
         )
@@ -368,7 +372,7 @@ def test_mechanical_guardrail_no_private_cross_script_imports():
     ]
     assert _private_cross_script_imports("from pipeline_common import fmt_int\n", cli_modules) == []
 
-    for script in (*CLI_SCRIPTS, SHARED_HELPER):
+    for script in (*CLI_SCRIPTS, *SHARED_HELPERS):
         bad = _private_cross_script_imports(script.read_text(), cli_modules - {script.stem})
         assert not bad, (
             f"{script.name}: do not import private helpers from sibling CLI scripts ({bad}); "
@@ -481,6 +485,11 @@ def test_mechanical_guardrail_single_release_catalogue():
         "SUPPORTING_ASSETS",
         "_asset_licence_label",
         "_domain_bridge_path",
+        "publish_release_assets",
+        "ensure_release_exists",
+        "list_release_tags",
+        "promote_staging_assets",
+        "upsert_pipeline_alert",
     }
     asset_filenames = {a.filename for a in pc.RELEASE_ASSETS}
     catalogue_consumers = (
