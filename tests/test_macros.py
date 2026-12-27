@@ -126,12 +126,15 @@ def test_mechanical_guardrails_no_gdal_and_required_pragmas():
 
 
 def _is_subprocess_run(node: ast.Call) -> bool:
-    return (
-        isinstance(node.func, ast.Attribute)
-        and node.func.attr == "run"
-        and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "subprocess"
-    )
+    if isinstance(node.func, ast.Attribute):
+        if node.func.attr == "runner":
+            return True
+        return (
+            node.func.attr == "run"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "subprocess"
+        )
+    return False
 
 
 def _has_auth_header_literal(node: ast.AST) -> bool:
@@ -186,8 +189,14 @@ def _unguarded_auth_subprocess_lines(source: str) -> list[int]:
 def test_mechanical_guardrail_auth_subprocess_calls_catch_called_process_error():
     bad_sample = 'import subprocess\nsubprocess.run(["curl", "-H", f"Authorization: Bearer {t}"], check=True)\n'
     assert _unguarded_auth_subprocess_lines(bad_sample) == [2]
+    bad_runner_sample = (
+        "class Adapter:\n"
+        "    def upload(self):\n"
+        '        self.runner(["curl", "-H", f"Authorization: Bearer {t}"], check=True)\n'
+    )
+    assert _unguarded_auth_subprocess_lines(bad_runner_sample) == [3]
 
-    for script in CLI_SCRIPTS:
+    for script in (*CLI_SCRIPTS, *SHARED_HELPERS):
         unguarded = _unguarded_auth_subprocess_lines(script.read_text())
         assert not unguarded, (
             f"{script.name}:{unguarded}: subprocess.run with Authorization header must catch CalledProcessError to avoid leaking credentials"
