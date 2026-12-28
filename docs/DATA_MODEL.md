@@ -32,3 +32,12 @@ Reference for SQL predicates, DuckDB runtime settings, and Parquet/GeoPackage sc
 
 ## Upstream Ingestion & Cache
 - Use static CDN-hosted OS Boundary-Line, direct FeatureServer ObjectID chunking, or static mirrors (see `docs/RUNBOOK.md`), and cache subdivided boundaries on the `boundaries-cache` GitHub Release tag.
+
+## Boundary Snapshot Store Contract
+- **Store ownership:** `BoundarySnapshotStore` owns `enrichments.toml` parsing, `enrichment_snapshots.json` read/write/validation, **Boundary Snapshot** hydration, and GeoParquet `EPSG:27700` plus 256-vertex checks.
+- **Workspace root:** `WorkspacePaths(base_dir)` derives canonical paths from one base directory (default `.`). It keeps the path as given and does not call `Path.resolve()`.
+- **Relative paths:** Store methods resolve relative explicit paths (`load_enrichments`, `load_index`, `save_index`) against `workspace.base_dir`. Relative `raw_parquet`, `cache_parquet`, `intact.path`, and `subdivided.path` values also resolve against `workspace.base_dir`.
+- **Index validation:** `load_index(create=False)` requires an existing JSON object with a `domains` object and string `schema_version` equal to `"1.0"`. With `create=True`, a missing file returns a new `"1.0"` index. Domain entries validate on access.
+- **Errors:** The store raises `ValueError` or `FileNotFoundError`. `verify_pipeline.py` converts these store failures to `AssertionError`.
+- **Local-only mode:** If callers omit `snapshot_index`, the store reads local snapshot files without SHA-256 verification. Validation methods still check CRS and the 256-vertex cap.
+- **Download seam:** The store accepts `download(url, dest)`. It owns the temporary file, SHA-256 verification, and atomic rename.
