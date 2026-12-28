@@ -27,7 +27,7 @@ SHARED_HELPERS = (
     *CI_HELPER_MODULES,
 )
 CLI_SCRIPTS = sorted(p for p in REPO_ROOT.glob("*.py") if p not in SHARED_HELPERS)
-AUDITED_TERRIO_VERSION = "0.15.0"
+AUDITED_TERRIO_VERSION = "0.16.0"
 
 
 @pytest.fixture(scope="module")
