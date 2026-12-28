@@ -37,7 +37,7 @@ Operational gotchas, verified commands, and authoritative UK geospatial endpoint
    - Can Terrio write the JSON `gpkg_metadata` row that `docs/DATA_MODEL.md` requires?
    - Can Terrio assemble multi-layer packages with atomic replacement?
 4. Remove the `sqlite3` or copy-and-replace workarounds in `geopackage.py` if Terrio now supports them.
-5. Run `uv run pytest tests/test_geopackage.py`.
+5. Run `uv run pytest tests/test_geopackage.py tests/test_bridge.py tests/test_macros.py`.
 6. Update the audited version in `tests/test_macros.py`.
 7. Update the GeoPackage Packaging Contract in `docs/DATA_MODEL.md` if behaviour changes.
 

@@ -162,6 +162,41 @@ def test_add_attributes_sqlite3_fallback(con, tmp_path: Path, monkeypatch):
     _assert_gpkg_bridge_registered(gpkg_path)
 
 
+def test_add_attributes_sqlite3_fallback_when_terrio_marks_features(
+    con, tmp_path: Path, monkeypatch
+):
+    grid_pq = tmp_path / "grid.parquet"
+    bridge_pq = tmp_path / "bridge.parquet"
+    _write_grid_layer(con, grid_pq)
+    _write_bridge_parquet(con, bridge_pq)
+    gpkg_path = tmp_path / "test.gpkg"
+
+    with GeoPackageBuilder(gpkg_path) as pkg:
+        pkg.add_layer(grid_pq, "bng_grid_10km")
+
+    real_convert = terrio.convert
+
+    def _wrong_data_type(src, dst, **kwargs):
+        real_convert(src, dst, **kwargs)
+        with contextlib.closing(sqlite3.connect(dst)) as gcon:
+            gcon.execute(
+                "UPDATE gpkg_contents SET data_type = 'features' WHERE table_name = ?",
+                [kwargs["nln"]],
+            )
+            gcon.commit()
+
+    monkeypatch.setattr(geopackage.terrio, "convert", _wrong_data_type)
+
+    with GeoPackageBuilder(gpkg_path, preserve_existing=True) as pkg:
+        method = pkg.add_attributes(
+            bridge_pq,
+            "bng_admin_bridge",
+            index_columns=BRIDGE_INDEX_COLUMNS,
+        )
+    assert method == "sqlite3"
+    _assert_gpkg_bridge_registered(gpkg_path)
+
+
 def test_set_contents_metadata_and_read_helpers(con, tmp_path: Path):
     boundaries_pq = tmp_path / "vice_county.parquet"
     bridge_pq = tmp_path / "bridge.parquet"
@@ -176,6 +211,8 @@ def test_set_contents_metadata_and_read_helpers(con, tmp_path: Path):
             "bng_admin_bridge_vice_county",
             index_columns=("bng_ref", "resolution", "entity_code"),
         )
+        assert pkg.row_count("vice_county") == 1
+        assert pkg.row_count("bng_admin_bridge_vice_county") == 2
         pkg.set_contents("vice_county", identifier="VC id", description="VC desc")
         pkg.set_contents(
             "bng_admin_bridge_vice_county",

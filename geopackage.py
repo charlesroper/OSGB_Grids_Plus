@@ -126,7 +126,7 @@ class GeoPackageBuilder:
         parquet_path: Path,
         table_name: str,
         *,
-        index_columns: Sequence[str] = (),
+        index_columns: Sequence[str],
     ) -> str:
         """Register a non-spatial Parquet table as an OGC attributes table."""
         if not self._tmp_path.exists():
@@ -181,6 +181,10 @@ class GeoPackageBuilder:
             _create_indexes(gcon, table_name, index_columns)
             gcon.commit()
         return "sqlite3"
+
+    def row_count(self, table_name: str) -> int:
+        """Return the row count for a table in the temporary package."""
+        return table_row_count(self._tmp_path, table_name)
 
     def set_contents(self, table_name: str, *, identifier: str, description: str) -> None:
         with contextlib.closing(sqlite3.connect(self._tmp_path)) as gcon:

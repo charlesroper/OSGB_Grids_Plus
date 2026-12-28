@@ -20,7 +20,7 @@ from boundary_snapshots import (
     BoundarySnapshotStore,
     Enrichment,
 )
-from geopackage import GeoPackageBuilder, has_attributes_table, table_row_count
+from geopackage import GeoPackageBuilder, has_attributes_table
 from pipeline_common import (
     ATTRIBUTION_PREFIX,
     BRIDGE_INDEX_COLUMNS,
@@ -485,8 +485,9 @@ def build_vice_county_gpkg(
             ),
         )
         pkg.set_metadata(metadata_payload)
+        boundary_rows = pkg.row_count(VICE_COUNTY_DOMAIN)
 
-    return method, table_row_count(gpkg_path, VICE_COUNTY_DOMAIN)
+    return method, boundary_rows
 
 
 def update_manifest(
