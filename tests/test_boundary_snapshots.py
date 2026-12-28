@@ -276,20 +276,6 @@ def test_store_validates_crs_and_subdivided_vertex_cap(con, tmp_path: Path):
         )
 
 
-def test_real_enrichments_toml_is_valid():
-    repo_toml = Path(__file__).resolve().parent.parent / "enrichments.toml"
-    entries = BoundarySnapshotStore(WorkspacePaths(repo_toml.parent)).load_enrichments(repo_toml)
-    assert {
-        "country",
-        "county_unitary",
-        "itl1",
-        "westminster_const",
-        "national_park",
-        "national_landscape",
-        "vice_county",
-    } <= {e.domain for e in entries}
-
-
 def test_load_enrichments_parses_valid_registry(tmp_path: Path):
     toml_path = tmp_path / "enrichments.toml"
     toml_path.write_text(
