@@ -6,13 +6,13 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
-import subprocess
 import time
 from datetime import datetime, timezone
 
 import duckdb
 import terrio
 
+from geopackage import GeoPackageBuilder
 from pipeline_common import (
     ATTRIBUTION_PREFIX,
     DATASET_CRS,
@@ -113,8 +113,6 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
         )
 
     workspace.dist_dir.mkdir(parents=True, exist_ok=True)
-    if workspace.gpkg_path.exists():
-        workspace.gpkg_path.unlink()
 
     t_total = time.perf_counter()
     with contextlib.closing(open_duckdb()) as con:
@@ -184,121 +182,115 @@ def _run_build(
     bng_bounds = "ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000))"
     version = dataset_version()
 
-    for idx, (layer_name, size, macro_name) in enumerate(LAYERS):
-        t_layer = time.perf_counter()
-        parquet_path = workspace.dist_dir / f"{layer_name}.parquet"
+    with GeoPackageBuilder(workspace.gpkg_path) as gpkg:
+        for layer_name, size, macro_name in LAYERS:
+            t_layer = time.perf_counter()
+            parquet_path = workspace.dist_dir / f"{layer_name}.parquet"
 
-        if size == 100_000:
-            select_sql = f"""
-                SELECT
-                    bng_ref,
-                    tile_100km,
-                    tile_10km,
-                    england,
-                    wales,
-                    scotland,
-                    ST_SetCRS(geometry, 'EPSG:27700') AS geometry
-                FROM active_100km
-                ORDER BY ST_Hilbert(geometry, {bng_bounds})
-            """
-        else:
-            tile_10km_expr = "CAST(NULL AS VARCHAR)" if size > 10_000 else "bng_10km(c.x, c.y)"
-            select_sql = f"""
-                WITH candidates AS (
+            if size == 100_000:
+                select_sql = f"""
                     SELECT
-                        a.x + dx AS x,
-                        a.y + dy AS y,
-                        {macro_name}(a.x + dx, a.y + dy) AS bng_ref,
-                        a.bng_ref AS tile_100km,
-                        ST_MakeEnvelope(a.x + dx, a.y + dy, a.x + dx + {size}, a.y + dy + {size}) AS geometry
-                    FROM active_100km a
-                    CROSS JOIN generate_series(0, {100_000 - size}, {size}) AS gdx(dx)
-                    CROSS JOIN generate_series(0, {100_000 - size}, {size}) AS gdy(dy)
-                ),
-                hits AS (
+                        bng_ref,
+                        tile_100km,
+                        tile_10km,
+                        england,
+                        wales,
+                        scotland,
+                        ST_SetCRS(geometry, 'EPSG:27700') AS geometry
+                    FROM active_100km
+                    ORDER BY ST_Hilbert(geometry, {bng_bounds})
+                """
+            else:
+                tile_10km_expr = "CAST(NULL AS VARCHAR)" if size > 10_000 else "bng_10km(c.x, c.y)"
+                select_sql = f"""
+                    WITH candidates AS (
+                        SELECT
+                            a.x + dx AS x,
+                            a.y + dy AS y,
+                            {macro_name}(a.x + dx, a.y + dy) AS bng_ref,
+                            a.bng_ref AS tile_100km,
+                            ST_MakeEnvelope(a.x + dx, a.y + dy, a.x + dx + {size}, a.y + dy + {size}) AS geometry
+                        FROM active_100km a
+                        CROSS JOIN generate_series(0, {100_000 - size}, {size}) AS gdx(dx)
+                        CROSS JOIN generate_series(0, {100_000 - size}, {size}) AS gdy(dy)
+                    ),
+                    hits AS (
+                        SELECT
+                            c.bng_ref,
+                            b.country
+                        FROM candidates c
+                        JOIN boundaries b ON ST_Intersects(c.geometry, b.geom)
+                        GROUP BY c.bng_ref, b.country
+                        -- shortcut: onshore + 12nm fragments are not dissolved before subdivision; could double-count 0.5-1.0 m^2 intertidal slivers, upgrade with per-country ST_Union if sub-metre intertidal precision is ever required
+                        HAVING SUM(
+                            CASE
+                                WHEN ST_Contains(b.geom, c.geometry) THEN {size * size}::DOUBLE
+                                ELSE ST_Area(ST_Intersection(c.geometry, b.geom))
+                            END
+                        ) >= 1.0
+                    ),
+                    flagged AS (
+                        SELECT
+                            c.x, c.y, c.bng_ref, c.tile_100km,
+                            {tile_10km_expr} AS tile_10km,
+                            COALESCE(bool_or(h.country = 'england'), FALSE) AS england,
+                            COALESCE(bool_or(h.country = 'wales'), FALSE) AS wales,
+                            COALESCE(bool_or(h.country = 'scotland'), FALSE) AS scotland,
+                            c.geometry
+                        FROM candidates c
+                        {join_kind} hits h ON c.bng_ref = h.bng_ref
+                        GROUP BY c.x, c.y, c.bng_ref, c.tile_100km, c.geometry
+                    )
                     SELECT
-                        c.bng_ref,
-                        b.country
-                    FROM candidates c
-                    JOIN boundaries b ON ST_Intersects(c.geometry, b.geom)
-                    GROUP BY c.bng_ref, b.country
-                    -- shortcut: onshore + 12nm fragments are not dissolved before subdivision; could double-count 0.5-1.0 m^2 intertidal slivers, upgrade with per-country ST_Union if sub-metre intertidal precision is ever required
-                    HAVING SUM(
-                        CASE
-                            WHEN ST_Contains(b.geom, c.geometry) THEN {size * size}::DOUBLE
-                            ELSE ST_Area(ST_Intersection(c.geometry, b.geom))
-                        END
-                    ) >= 1.0
-                ),
-                flagged AS (
-                    SELECT
-                        c.x, c.y, c.bng_ref, c.tile_100km,
-                        {tile_10km_expr} AS tile_10km,
-                        COALESCE(bool_or(h.country = 'england'), FALSE) AS england,
-                        COALESCE(bool_or(h.country = 'wales'), FALSE) AS wales,
-                        COALESCE(bool_or(h.country = 'scotland'), FALSE) AS scotland,
-                        c.geometry
-                    FROM candidates c
-                    {join_kind} hits h ON c.bng_ref = h.bng_ref
-                    GROUP BY c.x, c.y, c.bng_ref, c.tile_100km, c.geometry
-                )
-                SELECT
-                    bng_ref,
-                    tile_100km,
-                    tile_10km,
-                    england,
-                    wales,
-                    scotland,
-                    ST_SetCRS(geometry, 'EPSG:27700') AS geometry
-                FROM flagged
-                ORDER BY ST_Hilbert(geometry, {bng_bounds})
-            """
+                        bng_ref,
+                        tile_100km,
+                        tile_10km,
+                        england,
+                        wales,
+                        scotland,
+                        ST_SetCRS(geometry, 'EPSG:27700') AS geometry
+                    FROM flagged
+                    ORDER BY ST_Hilbert(geometry, {bng_bounds})
+                """
 
-        res_label = layer_name.removeprefix("bng_grid_")
-        kv_sql = parquet_kv_metadata_sql(
-            title=f"OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) {res_label} Grid Tiles",
-            licence="CC-BY-4.0",
-            attribution=GRID_ATTRIBUTION,
-            version=version,
-        )
-        # GEOPARQUET_VERSION 'BOTH' preserves GeoParquet 1.0 'geo' metadata and adds native Parquet GeometryType/geo_bbox stats.
-        con.execute(f"""
-            COPY ({select_sql})
-            TO '{parquet_path}'
-            (FORMAT PARQUET, COMPRESSION ZSTD, GEOPARQUET_VERSION 'BOTH', {kv_sql})
-        """)
+            res_label = layer_name.removeprefix("bng_grid_")
+            kv_sql = parquet_kv_metadata_sql(
+                title=f"OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) {res_label} Grid Tiles",
+                licence="CC-BY-4.0",
+                attribution=GRID_ATTRIBUTION,
+                version=version,
+            )
+            # GEOPARQUET_VERSION 'BOTH' preserves GeoParquet 1.0 'geo' metadata and adds native Parquet GeometryType/geo_bbox stats.
+            con.execute(f"""
+                COPY ({select_sql})
+                TO '{parquet_path}'
+                (FORMAT PARQUET, COMPRESSION ZSTD, GEOPARQUET_VERSION 'BOTH', {kv_sql})
+            """)
 
-        count_row = con.execute(f"SELECT COUNT(*) FROM read_parquet('{parquet_path}')").fetchone()
-        assert count_row is not None
-        row_count = count_row[0]
-        elapsed = time.perf_counter() - t_layer
-        size_mb = parquet_path.stat().st_size / (1024 * 1024)
-        print(f"  {layer_name:<16} {row_count:>8,} tiles | {size_mb:>6.2f} MB | {elapsed:>5.2f}s")
+            count_row = con.execute(
+                f"SELECT COUNT(*) FROM read_parquet('{parquet_path}')"
+            ).fetchone()
+            assert count_row is not None
+            row_count = count_row[0]
+            elapsed = time.perf_counter() - t_layer
+            size_mb = parquet_path.stat().st_size / (1024 * 1024)
+            print(
+                f"  {layer_name:<16} {row_count:>8,} tiles | {size_mb:>6.2f} MB | {elapsed:>5.2f}s"
+            )
 
-        # Package into multi-layer GeoPackage via Terrio
-        t_gpkg = time.perf_counter()
-        cmd = [
-            "terrio",
-            "convert",
-            str(parquet_path),
-            str(workspace.gpkg_path),
-            "--nln",
-            layer_name,
-        ]
-        if idx > 0:
-            cmd.append("--append")
-        subprocess.run(cmd, check=True)
-        gpkg_elapsed = time.perf_counter() - t_gpkg
+            t_gpkg = time.perf_counter()
+            gpkg.add_layer(parquet_path, layer_name)
+            gpkg_elapsed = time.perf_counter() - t_gpkg
 
-        outputs_meta[layer_name] = {
-            "path": str(parquet_path),
-            "rows": row_count,
-            "size_bytes": parquet_path.stat().st_size,
-            "sha256": sha256_file(parquet_path),
-            "licence": DEFAULT_DATA_LICENCE,
-            "build_seconds": round(elapsed, 3),
-            "gpkg_append_seconds": round(gpkg_elapsed, 3),
-        }
+            outputs_meta[layer_name] = {
+                "path": str(parquet_path),
+                "rows": row_count,
+                "size_bytes": parquet_path.stat().st_size,
+                "sha256": sha256_file(parquet_path),
+                "licence": DEFAULT_DATA_LICENCE,
+                "build_seconds": round(elapsed, 3),
+                "gpkg_append_seconds": round(gpkg_elapsed, 3),
+            }
 
     gpkg_size_mb = workspace.gpkg_path.stat().st_size / (1024 * 1024)
     total_elapsed = time.perf_counter() - t_total

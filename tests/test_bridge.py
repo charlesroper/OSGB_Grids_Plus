@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -509,72 +508,6 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
     assert vc_gpkg_meta["sha256"] == build_bridge.sha256_file(vc_gpkg)
     assert vc_gpkg_meta["gpkg_registration_method"] in ("terrio", "sqlite3")
     assert isinstance(vc_gpkg_meta["gpkg_build_seconds"], float)
-
-
-def _make_sample_gpkg_and_bridge(con, tmp_path: Path) -> tuple[Path, Path]:
-    grid_pq = tmp_path / "grid.parquet"
-    bridge_pq = tmp_path / "bridge.parquet"
-    gpkg_path = tmp_path / "test.gpkg"
-
-    con.execute(f"""
-        COPY (
-            SELECT 'TQ38' AS bng_ref,
-                   ST_SetCRS(ST_MakeEnvelope(530000, 180000, 540000, 190000), 'EPSG:27700') AS geometry
-        ) TO '{grid_pq}' (FORMAT PARQUET)
-    """)
-    terrio.convert(str(grid_pq), str(gpkg_path), nln="bng_grid_10km")
-    con.execute(f"""
-        COPY (
-            SELECT 'TQ38' AS bng_ref, '10km' AS resolution, 'country' AS domain,
-                   'E92000001' AS entity_code, 'England' AS entity_name,
-                   100000000.0 AS intersection_area_m2, 100.0 AS coverage_pct
-            UNION ALL
-            SELECT 'SO08' AS bng_ref, '10km' AS resolution, 'country' AS domain,
-                   'W92000004' AS entity_code, 'Wales' AS entity_name,
-                   45000000.0 AS intersection_area_m2, 45.0 AS coverage_pct
-        ) TO '{bridge_pq}' (FORMAT PARQUET)
-    """)
-    return gpkg_path, bridge_pq
-
-
-def _assert_gpkg_bridge_registered(gpkg_path: Path) -> None:
-    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
-        contents = dict(gcon.execute("SELECT table_name, data_type FROM gpkg_contents").fetchall())
-        assert contents["bng_grid_10km"] == "features"
-        assert contents["bng_admin_bridge"] == "attributes"
-        assert gcon.execute("SELECT COUNT(*) FROM bng_grid_10km").fetchone()[0] == 1
-        rows = gcon.execute(
-            "SELECT bng_ref, resolution, domain, entity_code, entity_name, intersection_area_m2, coverage_pct "
-            "FROM bng_admin_bridge ORDER BY bng_ref"
-        ).fetchall()
-        assert rows == [
-            ("SO08", "10km", "country", "W92000004", "Wales", 45_000_000.0, 45.0),
-            ("TQ38", "10km", "country", "E92000001", "England", 100_000_000.0, 100.0),
-        ]
-        verify_pipeline.check_gpkg_bridge_indexes(gcon)
-
-
-def test_register_gpkg_attributes_terrio_and_idempotency(con, tmp_path: Path):
-    gpkg_path, bridge_pq = _make_sample_gpkg_and_bridge(con, tmp_path)
-
-    method1 = build_bridge.register_gpkg_attributes(bridge_pq, gpkg_path)
-    method2 = build_bridge.register_gpkg_attributes(bridge_pq, gpkg_path)
-    assert method1 == "terrio"
-    assert method2 == "terrio"
-    _assert_gpkg_bridge_registered(gpkg_path)
-
-
-def test_register_gpkg_attributes_sqlite3_fallback(con, tmp_path: Path, monkeypatch):
-    gpkg_path, bridge_pq = _make_sample_gpkg_and_bridge(con, tmp_path)
-
-    def _fail_terrio(*args, **kwargs):
-        raise subprocess.CalledProcessError(1, ["terrio"])
-
-    monkeypatch.setattr(build_bridge.subprocess, "run", _fail_terrio)
-
-    method = build_bridge.register_gpkg_attributes(bridge_pq, gpkg_path)
-    assert method == "sqlite3"
-    _assert_gpkg_bridge_registered(gpkg_path)
 
 
 def test_benchmark_subdivide_verifies_parity_and_computes_speedup(con, tmp_path: Path):

@@ -6,8 +6,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
-import sqlite3
-import subprocess
 import tempfile
 import time
 from dataclasses import replace
@@ -22,12 +20,12 @@ from boundary_snapshots import (
     BoundarySnapshotStore,
     Enrichment,
 )
+from geopackage import GeoPackageBuilder, has_attributes_table, table_row_count
 from pipeline_common import (
     ATTRIBUTION_PREFIX,
     BRIDGE_INDEX_COLUMNS,
     DATASET_CRS,
     DEFAULT_DATA_LICENCE,
-    DEFAULT_REPO,
     GRID_RESOLUTIONS,
     LATEST_DOWNLOAD_URL,
     LATEST_RELEASE_TAG,
@@ -429,103 +427,6 @@ def build_bridge_parquet(
     }
 
 
-def _create_bridge_indexes(
-    gcon: sqlite3.Connection,
-    table_name: str,
-    index_columns: tuple[str, ...] = BRIDGE_INDEX_COLUMNS,
-) -> None:
-    for col in index_columns:
-        gcon.execute(
-            f'CREATE INDEX IF NOT EXISTS "idx_{table_name}_{col}" ON "{table_name}" ("{col}")'
-        )
-
-
-def register_gpkg_attributes(
-    parquet_path: Path,
-    gpkg_path: Path,
-    table_name: str = "bng_admin_bridge",
-    *,
-    index_columns: tuple[str, ...] = BRIDGE_INDEX_COLUMNS,
-) -> str:
-    """Register a non-spatial Parquet table in a GeoPackage as an OGC attributes table."""
-    if not gpkg_path.exists():
-        raise FileNotFoundError(f"Missing GeoPackage: {gpkg_path}")
-
-    try:
-        subprocess.run(
-            [
-                "terrio",
-                "convert",
-                str(parquet_path),
-                str(gpkg_path),
-                "--nln",
-                table_name,
-                "--nlt",
-                "NONE",
-                "--overwrite",
-            ],
-            check=True,
-        )
-        with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
-            row = gcon.execute(
-                "SELECT data_type FROM gpkg_contents WHERE table_name = ?",
-                [table_name],
-            ).fetchone()
-            if row and row[0] == "attributes":
-                _create_bridge_indexes(gcon, table_name, index_columns)
-                gcon.commit()
-                return "terrio"
-    except subprocess.CalledProcessError, FileNotFoundError:
-        pass
-
-    # Fallback: register OGC attributes table directly via stdlib sqlite3
-    with contextlib.closing(open_duckdb()) as con:
-        rows = con.execute(f"""
-            SELECT
-                bng_ref, resolution, domain, entity_code, entity_name,
-                CAST(intersection_area_m2 AS DOUBLE),
-                CAST(coverage_pct AS DOUBLE)
-            FROM read_parquet('{parquet_path}')
-        """).fetchall()
-
-    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
-        gcon.execute(f'DROP TABLE IF EXISTS "{table_name}"')
-        gcon.execute(f"""
-            CREATE TABLE "{table_name}" (
-                fid INTEGER PRIMARY KEY AUTOINCREMENT,
-                bng_ref TEXT,
-                resolution TEXT,
-                domain TEXT,
-                entity_code TEXT,
-                entity_name TEXT,
-                intersection_area_m2 REAL,
-                coverage_pct REAL
-            )
-        """)
-        gcon.executemany(
-            f"""
-            INSERT INTO "{table_name}" (
-                bng_ref, resolution, domain, entity_code, entity_name,
-                intersection_area_m2, coverage_pct
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            rows,
-        )
-        gcon.execute(
-            """
-            INSERT OR REPLACE INTO gpkg_contents (
-                table_name, data_type, identifier, description, last_change,
-                min_x, min_y, max_x, max_y, srs_id
-            ) VALUES (?, 'attributes', ?, '', ?, NULL, NULL, NULL, NULL, 0)
-            """,
-            (table_name, table_name, now_iso),
-        )
-        _create_bridge_indexes(gcon, table_name, index_columns)
-        gcon.commit()
-    return "sqlite3"
-
-
 def build_vice_county_gpkg(
     boundaries_parquet: Path,
     bridge_parquet: Path,
@@ -539,125 +440,53 @@ def build_vice_county_gpkg(
     if not bridge_parquet.exists():
         raise FileNotFoundError(f"Missing vice_county bridge: {bridge_parquet}")
 
-    gpkg_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_gpkg = gpkg_path.with_suffix(".tmp.gpkg")
-    tmp_gpkg.unlink(missing_ok=True)
-    try:
+    licence_url = LICENCE_DEFS[VICE_COUNTY_LICENCE]["path"]
+    source_note = f" ({source_url})" if source_url else ""
+    metadata_payload: dict[str, str] = {
+        "title": VICE_COUNTY_GPKG_TITLE,
+        "crs": DATASET_CRS,
+        "licence": VICE_COUNTY_LICENCE,
+        "licence_url": licence_url,
+        "attribution": VICE_COUNTY_BRIDGE_ATTRIBUTION,
+        "version": dataset_version(),
+    }
+    if source_url:
+        metadata_payload["source"] = source_url
+
+    with GeoPackageBuilder(gpkg_path) as pkg:
         # PROMOTE_TO_MULTI gives a uniform MULTIPOLYGON layer type for MapInfo/ArcGIS compatibility.
-        subprocess.run(
-            [
-                "terrio",
-                "convert",
-                str(boundaries_parquet),
-                str(tmp_gpkg),
-                "--nln",
-                VICE_COUNTY_DOMAIN,
-                "--nlt",
-                "PROMOTE_TO_MULTI",
-            ],
-            check=True,
+        pkg.add_layer(
+            boundaries_parquet,
+            VICE_COUNTY_DOMAIN,
+            geometry_type="PROMOTE_TO_MULTI",
         )
-        method = register_gpkg_attributes(
+        method = pkg.add_attributes(
             bridge_parquet,
-            tmp_gpkg,
-            table_name=VICE_COUNTY_GPKG_BRIDGE_TABLE,
+            VICE_COUNTY_GPKG_BRIDGE_TABLE,
             index_columns=VICE_COUNTY_BRIDGE_INDEX_COLUMNS,
         )
+        pkg.set_contents(
+            VICE_COUNTY_DOMAIN,
+            identifier="Watsonian Vice-Counties (EPSG:27700)",
+            description=(
+                "Watsonian vice-county boundary polygons in British National Grid "
+                f"(EPSG:27700, OSGB36). Source: Biological Records Centre (BRC)"
+                f"{source_note}. Licence: {VICE_COUNTY_LICENCE}."
+            ),
+        )
+        pkg.set_contents(
+            VICE_COUNTY_GPKG_BRIDGE_TABLE,
+            identifier="Watsonian Vice-Counties Administrative Bridge",
+            description=(
+                "Non-spatial Administrative Bridge linking British National Grid "
+                "(EPSG:27700, OSGB36) Grid Tiles (100km to 1km) to Watsonian vice-counties; "
+                "join on bng_ref to osgb_grids.gpkg. Source: Biological Records Centre (BRC)"
+                f"{source_note}. Licence: {VICE_COUNTY_LICENCE}."
+            ),
+        )
+        pkg.set_metadata(metadata_payload)
 
-        licence_url = LICENCE_DEFS[VICE_COUNTY_LICENCE]["path"]
-        source_note = f" ({source_url})" if source_url else ""
-        metadata_payload: dict[str, str] = {
-            "title": VICE_COUNTY_GPKG_TITLE,
-            "crs": DATASET_CRS,
-            "licence": VICE_COUNTY_LICENCE,
-            "licence_url": licence_url,
-            "attribution": VICE_COUNTY_BRIDGE_ATTRIBUTION,
-            "version": dataset_version(),
-        }
-        if source_url:
-            metadata_payload["source"] = source_url
-        metadata_doc = json.dumps(metadata_payload, indent=2)
-        with contextlib.closing(sqlite3.connect(tmp_gpkg)) as gcon:
-            gcon.execute(
-                "UPDATE gpkg_contents SET identifier = ?, description = ? WHERE table_name = ?",
-                (
-                    "Watsonian Vice-Counties (EPSG:27700)",
-                    (
-                        "Watsonian vice-county boundary polygons in British National Grid "
-                        f"(EPSG:27700, OSGB36). Source: Biological Records Centre (BRC)"
-                        f"{source_note}. Licence: {VICE_COUNTY_LICENCE}."
-                    ),
-                    VICE_COUNTY_DOMAIN,
-                ),
-            )
-            gcon.execute(
-                "UPDATE gpkg_contents SET identifier = ?, description = ? WHERE table_name = ?",
-                (
-                    "Watsonian Vice-Counties Administrative Bridge",
-                    (
-                        "Non-spatial Administrative Bridge linking British National Grid "
-                        "(EPSG:27700, OSGB36) Grid Tiles (100km to 1km) to Watsonian vice-counties; "
-                        "join on bng_ref to osgb_grids.gpkg. Source: Biological Records Centre (BRC)"
-                        f"{source_note}. Licence: {VICE_COUNTY_LICENCE}."
-                    ),
-                    VICE_COUNTY_GPKG_BRIDGE_TABLE,
-                ),
-            )
-            gcon.execute("""
-                CREATE TABLE IF NOT EXISTS gpkg_metadata (
-                    id INTEGER CONSTRAINT m_pk PRIMARY KEY ASC NOT NULL,
-                    md_scope TEXT NOT NULL DEFAULT 'dataset',
-                    md_standard_uri TEXT NOT NULL,
-                    mime_type TEXT NOT NULL DEFAULT 'text/xml',
-                    metadata TEXT NOT NULL DEFAULT ''
-                )
-            """)
-            gcon.execute("""
-                CREATE TABLE IF NOT EXISTS gpkg_metadata_reference (
-                    reference_scope TEXT NOT NULL,
-                    table_name TEXT,
-                    column_name TEXT,
-                    row_id_value INTEGER,
-                    timestamp DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-                    md_file_id INTEGER NOT NULL,
-                    md_parent_id INTEGER,
-                    CONSTRAINT crmr_mfi_fk FOREIGN KEY (md_file_id) REFERENCES gpkg_metadata(id),
-                    CONSTRAINT crmr_mpi_fk FOREIGN KEY (md_parent_id) REFERENCES gpkg_metadata(id)
-                )
-            """)
-            gcon.execute(
-                """
-                INSERT OR REPLACE INTO gpkg_extensions (
-                    table_name, column_name, extension_name, definition, scope
-                ) VALUES (NULL, NULL, 'gpkg_metadata',
-                          'http://www.geopackage.org/spec120/#extension_metadata', 'read-write')
-                """
-            )
-            gcon.execute("DELETE FROM gpkg_metadata_reference")
-            gcon.execute("DELETE FROM gpkg_metadata")
-            gcon.execute(
-                """
-                INSERT INTO gpkg_metadata (id, md_scope, md_standard_uri, mime_type, metadata)
-                VALUES (1, 'dataset', ?, 'application/json', ?)
-                """,
-                (f"https://github.com/{DEFAULT_REPO}", metadata_doc),
-            )
-            gcon.execute(
-                """
-                INSERT INTO gpkg_metadata_reference (
-                    reference_scope, table_name, column_name, row_id_value, md_file_id, md_parent_id
-                ) VALUES ('geopackage', NULL, NULL, NULL, 1, NULL)
-                """
-            )
-            boundary_rows = int(
-                gcon.execute(f'SELECT COUNT(*) FROM "{VICE_COUNTY_DOMAIN}"').fetchone()[0]
-            )
-            gcon.commit()
-        tmp_gpkg.replace(gpkg_path)
-    except Exception:
-        tmp_gpkg.unlink(missing_ok=True)
-        raise
-    return method, boundary_rows
+    return method, table_row_count(gpkg_path, VICE_COUNTY_DOMAIN)
 
 
 def update_manifest(
@@ -825,16 +654,9 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
     )
     prev_bridge_sha = prev_manifest.get("outputs", {}).get("bng_admin_bridge", {}).get("sha256")
     current_bridge_sha = sha256_file(workspace.bridge_parquet)
-    has_gpkg_bridge = False
-    if workspace.gpkg_path.exists():
-        with contextlib.closing(sqlite3.connect(workspace.gpkg_path)) as gcon:
-            has_gpkg_bridge = (
-                gcon.execute(
-                    "SELECT 1 FROM gpkg_contents WHERE table_name = 'bng_admin_bridge' "
-                    "AND data_type = 'attributes'"
-                ).fetchone()
-                is not None
-            )
+    has_gpkg_bridge = workspace.gpkg_path.exists() and has_attributes_table(
+        workspace.gpkg_path, "bng_admin_bridge"
+    )
     if not args.force and has_gpkg_bridge and prev_bridge_sha == current_bridge_sha:
         method = (
             prev_manifest.get("outputs", {})
@@ -848,7 +670,12 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
         )
         print(f"  Reusing unchanged bng_admin_bridge in {workspace.gpkg_path}", flush=True)
     else:
-        method = register_gpkg_attributes(workspace.bridge_parquet, workspace.gpkg_path)
+        with GeoPackageBuilder(workspace.gpkg_path, preserve_existing=True) as pkg:
+            method = pkg.add_attributes(
+                workspace.bridge_parquet,
+                "bng_admin_bridge",
+                index_columns=BRIDGE_INDEX_COLUMNS,
+            )
         gpkg_elapsed = time.perf_counter() - t_gpkg
 
     vice_gpkg_method: str | None = None

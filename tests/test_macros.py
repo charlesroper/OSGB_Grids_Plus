@@ -22,6 +22,7 @@ SHARED_HELPERS = (
     REPO_ROOT / "pipeline_common.py",
     REPO_ROOT / "boundary_snapshots.py",
     REPO_ROOT / "github_adapter.py",
+    REPO_ROOT / "geopackage.py",
     *CI_HELPER_MODULES,
 )
 CLI_SCRIPTS = sorted(p for p in REPO_ROOT.glob("*.py") if p not in SHARED_HELPERS)

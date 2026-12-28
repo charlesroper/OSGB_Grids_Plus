@@ -41,3 +41,8 @@ Reference for SQL predicates, DuckDB runtime settings, and Parquet/GeoPackage sc
 - **Errors:** The store raises `ValueError` or `FileNotFoundError`. `verify_pipeline.py` converts these store failures to `AssertionError`.
 - **Local-only mode:** If callers omit `snapshot_index`, the store reads local snapshot files without SHA-256 verification. Validation methods still check CRS and the 256-vertex cap.
 - **Download seam:** The store accepts `download(url, dest)`. It owns the temporary file, SHA-256 verification, and atomic rename.
+
+## GeoPackage Packaging Contract
+- **Ownership:** `GeoPackageBuilder` in `geopackage.py` owns temporary `.tmp.gpkg` assembly, multi-layer append via in-process `terrio.convert`, atomic replacement on success, cleanup on failure, and `preserve_existing=True` copy-before-update behavior (raising `FileNotFoundError` when the target is missing).
+- **Attributes and indexes:** `add_attributes()` registers one non-spatial Parquet table as an OGC `attributes` table with in-process `terrio.convert` and falls back to `sqlite3` only when `terrio` fails or does not mark `data_type = 'attributes'`. Attribute indexes are always created with `sqlite3`.
+- **Metadata and contents:** `set_contents()` updates `gpkg_contents` identifier and description. `set_metadata()` writes the JSON `gpkg_metadata` / `gpkg_metadata_reference` / `gpkg_extensions` rows. `has_attributes_table()` and `table_row_count()` expose the small GeoPackage reads used by `build_bridge.py`; `verify_pipeline.py` keeps independent raw `sqlite3` checks.
