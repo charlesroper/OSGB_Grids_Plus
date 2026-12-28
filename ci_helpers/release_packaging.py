@@ -20,6 +20,7 @@ from pipeline_common import (
     DEFAULT_REPO,
     LICENCE_DEFS,
     RELEASE_ASSETS,
+    VICE_COUNTY_LICENCE,
     asset_licence_label,
     atomic_write_text,
     collect_upstream_sources,
@@ -244,14 +245,30 @@ def render_release_notes(
         lines.append(
             f"| `{asset.name}` | {rows_label} | {size_label} | `{digest}` | {licence_label} | {url} |"
         )
+    upstream_licences = [
+        licence
+        for licence in LICENCE_DEFS
+        if licence not in (DEFAULT_DATA_LICENCE, VICE_COUNTY_LICENCE)
+    ]
+    upstream_licence_text = " and ".join(
+        f"`{licence}` ({LICENCE_DEFS[licence]['title']})" for licence in upstream_licences
+    )
+    vice_county_assets = [
+        f"`{asset.filename}`" for asset in RELEASE_ASSETS if VICE_COUNTY_LICENCE in asset.licences
+    ]
+    vice_county_asset_text = (
+        f"{', '.join(vice_county_assets[:-1])} and {vice_county_assets[-1]}"
+        if len(vice_county_assets) > 1
+        else "".join(vice_county_assets)
+    )
     lines.extend(
         [
             "",
             "### Licences",
             "",
             "- **Pipeline code:** `MIT` (`LICENSE`).",
-            "- **Compiled and derived datasets:** `CC-BY-4.0` (`LICENSES/CC-BY-4.0.txt`).",
-            "- **Upstream boundary data:** `OGL-UK-3.0` for Crown, ONS, and devolved sources (`bng_admin_bridge.parquet`, `osgb_grids.gpkg`, grids); `GPL-3.0-only` exclusively for the standalone `bng_admin_bridge_vice_county.parquet` and `osgb_vice_counties.gpkg` assets.",
+            f"- **Compiled and derived datasets:** `{DEFAULT_DATA_LICENCE}` ({LICENCE_DEFS[DEFAULT_DATA_LICENCE]['title']}; `LICENSES/{DEFAULT_DATA_LICENCE}.txt`).",
+            f"- **Upstream boundary data:** {upstream_licence_text} for Crown, ONS, and devolved sources; `{VICE_COUNTY_LICENCE}` ({LICENCE_DEFS[VICE_COUNTY_LICENCE]['title']}) exclusively for the standalone {vice_county_asset_text} assets.",
             f"- See [`NOTICE`](https://github.com/{repo}/blob/main/NOTICE) and [`LICENSES/`](https://github.com/{repo}/tree/main/LICENSES) for full texts and attributions.",
             "",
             "Verify downloads with `sha256sum -c SHA256SUMS`.",

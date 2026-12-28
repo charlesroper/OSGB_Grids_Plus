@@ -165,6 +165,31 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
     ) in notes
 
 
+def test_render_release_notes_derives_licences_and_vice_county_assets_from_catalogue(
+    tmp_path: Path,
+):
+    import pipeline_common as pc
+
+    asset = tmp_path / "bng_grid_100km.parquet"
+    asset.write_bytes(b"g")
+    notes = release_packaging.render_release_notes(
+        tag="2026.12.2",
+        assets=[asset],
+        manifest=make_manifest(),
+        repo="owner/repo",
+    )
+    data_licence = pc.DEFAULT_DATA_LICENCE
+    assert (
+        f"- **Compiled and derived datasets:** `{data_licence}` "
+        f"({pc.LICENCE_DEFS[data_licence]['title']}; `LICENSES/{data_licence}.txt`)."
+    ) in notes
+    vice_assets = [a.filename for a in pc.RELEASE_ASSETS if pc.VICE_COUNTY_LICENCE in a.licences]
+    vice_text = " and ".join(f"`{name}`" for name in vice_assets)
+    assert f"exclusively for the standalone {vice_text} assets." in notes
+    for licence, meta in pc.LICENCE_DEFS.items():
+        assert f"`{licence}` ({meta['title']}" in notes
+
+
 def test_render_release_notes_includes_data_diff_for_changed_and_unchanged(tmp_path: Path):
     asset = tmp_path / "bng_grid_100km.parquet"
     asset.write_bytes(b"g")

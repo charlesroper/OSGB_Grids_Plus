@@ -14,13 +14,26 @@ from pipeline_common import (
     DEFAULT_HF_REPO,
     DEFAULT_HF_VICE_COUNTY_REPO,
     DEFAULT_REPO,
+    GRID_RESOLUTIONS,
     LICENCE_DEFS,
-    VICE_COUNTY_LICENCE,
+    RELEASE_ASSETS,
+    asset_licence_label,
     atomic_write_text,
     hf_mirror_licences,
     hf_mirror_parquets,
 )
 from pipeline_common import fmt_int as _fmt_int
+
+
+def _variant_licences(variant: Literal["permissive", "vice_county"]) -> tuple[str, ...]:
+    return tuple(name.removesuffix(".txt") for name in hf_mirror_licences(variant))
+
+
+def _md_names(names: list[str]) -> str:
+    quoted = [f"`{name}`" for name in names]
+    if len(quoted) <= 1:
+        return "".join(quoted)
+    return f"{', '.join(quoted[:-1])} and {quoted[-1]}"
 
 
 def render_hf_dataset_card(
@@ -36,6 +49,23 @@ def render_hf_dataset_card(
     manifest_data = manifest or {}
     crs = str(manifest_data.get("crs") or DATASET_CRS)
     outputs = manifest_data.get("outputs", {})
+    resolution_labels = [spec.label for spec in GRID_RESOLUTIONS]
+    resolution_span = (
+        f"`{resolution_labels[0]}` to `{resolution_labels[-1]}`"
+        if len(resolution_labels) > 1
+        else f"`{resolution_labels[0]}`"
+    )
+    permissive_licences = _variant_licences("permissive")
+    upstream_licences = [
+        licence for licence in permissive_licences if licence != DEFAULT_DATA_LICENCE
+    ]
+    upstream_licence = upstream_licences[0] if upstream_licences else DEFAULT_DATA_LICENCE
+    vice_county_licence = asset_licence_label(hf_mirror_parquets("vice_county")[0])
+    gpkg_names = [
+        asset.filename
+        for asset in RELEASE_ASSETS
+        if asset.fmt == "gpkg" and asset.mirror_target == "github_only"
+    ]
     tags = [
         "geospatial",
         "geoparquet",
@@ -50,25 +80,30 @@ def render_hf_dataset_card(
         resolved_sibling = sibling_hf_repo or DEFAULT_HF_VICE_COUNTY_REPO
         parquets = hf_mirror_parquets("permissive")
         pretty_name = f"OSGB Grids Plus — British National Grid ({crs})"
-        # HF Hub has no built-in ogl-uk-3.0 tag, so pair cc-by-4.0 with other + license_name/link.
+        # HF Hub has no built-in OGL licence tag, so pair CC-BY-4.0 with other + license_name/link.
         licence_yaml = [
             "license:",
             f"  - {DEFAULT_DATA_LICENCE.lower()}",
-            "  - other",
-            "license_name: ogl-uk-3.0",
-            f"license_link: {json.dumps(LICENCE_DEFS['OGL-UK-3.0']['path'])}",
         ]
+        if upstream_licences:
+            licence_yaml.extend(
+                [
+                    "  - other",
+                    f"license_name: {upstream_licence.lower()}",
+                    f"license_link: {json.dumps(LICENCE_DEFS[upstream_licence]['path'])}",
+                ]
+            )
         summary = (
             f"CORS-enabled Parquet mirror of OSGB Grids Plus release `{tag}` "
             f"({crs}, OSGB36) across the Great Britain 12NM extent. "
-            "Includes the seven **Grid Tile** layers (`100km` to `1km`), the permissive "
-            "`bng_admin_bridge` table (permissive `OGL-UK-3.0` Domains), and the factual "
+            f"Includes all **Grid Tile** layers ({resolution_span}), the permissive "
+            f"`bng_admin_bridge` table (permissive `{upstream_licence}` Domains), and the factual "
             "`bng_entities` lookup catalogue."
         )
         licence_section = (
             f"- Compiled and derived datasets: `{DEFAULT_DATA_LICENCE}` (`LICENSES/{DEFAULT_DATA_LICENCE}.txt`).\n"
-            "- Upstream boundary data: `OGL-UK-3.0` (`LICENSES/OGL-UK-3.0.txt`).\n"
-            f"- `{VICE_COUNTY_LICENCE}` Watsonian vice-county rows are published separately in "
+            f"- Upstream boundary data: `{upstream_licence}` (`LICENSES/{upstream_licence}.txt`).\n"
+            f"- `{vice_county_licence}` Watsonian vice-county rows are published separately in "
             f"[`{resolved_sibling}`](https://huggingface.co/datasets/{resolved_sibling})."
         )
     elif variant == "vice_county":
@@ -77,16 +112,16 @@ def render_hf_dataset_card(
         parquets = hf_mirror_parquets("vice_county")
         pretty_name = f"OSGB Grids Plus — Watsonian Vice-Counties ({crs})"
         tags.append("vice-counties")
-        licence_yaml = [f"license: {VICE_COUNTY_LICENCE.lower().removesuffix('-only')}"]
+        licence_yaml = [f"license: {vice_county_licence.lower().removesuffix('-only')}"]
         summary = (
-            f"CORS-enabled Parquet mirror of the standalone `{VICE_COUNTY_LICENCE}` Watsonian "
+            f"CORS-enabled Parquet mirror of the standalone `{vice_county_licence}` Watsonian "
             f"vice-county **Administrative Bridge** from OSGB Grids Plus release `{tag}` "
             f"({crs}, OSGB36)."
         )
         licence_section = (
-            f"- Upstream vice-county boundaries (Biological Records Centre): `{VICE_COUNTY_LICENCE}` "
-            f"(`LICENSES/{VICE_COUNTY_LICENCE}.txt`).\n"
-            f"- Permissive **Grid Tile** layers and `OGL-UK-3.0` Domains are published "
+            f"- Upstream vice-county boundaries (Biological Records Centre): `{vice_county_licence}` "
+            f"(`LICENSES/{vice_county_licence}.txt`).\n"
+            f"- Permissive **Grid Tile** layers and `{upstream_licence}` Domains are published "
             f"separately in [`{resolved_sibling}`](https://huggingface.co/datasets/{resolved_sibling})."
         )
     else:
@@ -130,7 +165,7 @@ def render_hf_dataset_card(
         "",
         summary,
         "",
-        f"- **Canonical release:** [`{tag}`](https://github.com/{repo}/releases/tag/{tag}) (GitHub Releases is the canonical source of truth; desktop GeoPackages `osgb_grids.gpkg` and `osgb_vice_counties.gpkg` and raw **Boundary Snapshot** caches live on GitHub Releases only).",
+        f"- **Canonical release:** [`{tag}`](https://github.com/{repo}/releases/tag/{tag}) (GitHub Releases is the canonical source of truth; desktop GeoPackages {_md_names(gpkg_names)} and raw **Boundary Snapshot** caches live on GitHub Releases only).",
         f"- **Pinned mirror tag:** `{tag}` (`.../resolve/{tag}/<file>.parquet`).",
         f"- **Repository:** https://github.com/{repo}",
         "",

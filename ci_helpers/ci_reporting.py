@@ -4,13 +4,25 @@ from __future__ import annotations
 
 from typing import Any
 
-from pipeline_common import DEFAULT_REPO, GRID_LAYER_ORDER, RELEASE_ASSETS, STAGING_RELEASE_TAG
+from pipeline_common import (
+    DEFAULT_REPO,
+    GRID_LAYER_ORDER,
+    GRID_RESOLUTIONS,
+    RELEASE_ASSETS,
+    STAGING_RELEASE_TAG,
+)
 from pipeline_common import fmt_int as _fmt_int
 
 
 def term_key_markdown(repo: str = DEFAULT_REPO) -> str:
     """Return the inline STE-80 glossary key for project domain terms."""
     base = f"https://github.com/{repo}/blob/main"
+    resolution_labels = [f"`{spec.label}`" for spec in GRID_RESOLUTIONS]
+    resolution_text = (
+        f"{', '.join(resolution_labels[:-1])}, or {resolution_labels[-1]}"
+        if len(resolution_labels) > 1
+        else "".join(resolution_labels)
+    )
     return "\n".join(
         [
             "### Term Key",
@@ -19,7 +31,7 @@ def term_key_markdown(repo: str = DEFAULT_REPO) -> str:
             "- **Entity**: One named area inside a Domain (for example `Wales` or `Eryri`).",
             "- **Boundary Snapshot**: The saved GeoParquet file for a Domain in `boundaries-cache` or `boundaries-cache-staging`.",
             "- **Administrative Bridge**: The `bng_admin_bridge` table that links each Grid Tile to intersecting Entities.",
-            "- **Grid Tile**: One British National Grid square (`100km`, `50km`, `20km`, `10km`, `5km`, `2km`, or `1km`).",
+            f"- **Grid Tile**: One equal-area unit of the British National Grid (BNG) at one of seven standard resolutions ({resolution_text}).",
             "",
             f"For full definitions and procedures, read [`GLOSSARY.md`]({base}/GLOSSARY.md) and [`docs/RUNBOOK.md`]({base}/docs/RUNBOOK.md).",
         ]

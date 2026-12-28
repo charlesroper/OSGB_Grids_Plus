@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Catalogue-derived CI helper Markdown (`#35`)
+
+- **What changed:** Updated CI helper Markdown in `ci_helpers/ci_reporting.py`, `ci_helpers/release_packaging.py`, and `ci_helpers/hf_mirror.py` to derive **Grid Tile** resolutions, licence labels, licence titles, and **Release Asset** filenames from `pipeline_common.py`. Reworded the Term Key **Grid Tile** line to canonical equal-area wording without "square", and derived Hugging Face Dataset Card resolution ranges, licence strings, and GeoPackage filenames from the catalogue.
+- **Why:** Keeps pull request bodies, release notes, and Hugging Face Dataset Cards aligned with the single **Release Asset** catalogue and glossary when resolutions, licences, or assets change.
+
 ### Dry-run preview for `publish-release` (`#24`)
 
 - **What changed:** Added `--dry-run` to `ci_sync.py publish-release` and `dry_run: bool = False` to `publish_calver_release()`. Dry runs print exact **CalVer** release notes to stdout and include the **What changed in the data** diff when `--prev-manifest` and `--prev-snapshots` are supplied. If `--json-out` is set, the command writes `{"tag": ..., "dry_run": true, "url": null}`. No GitHub commands run, no assets upload and no metadata files change. Missing core assets or missing pre-generated `datapackage.json` or `SHA256SUMS` files raise `FileNotFoundError`.

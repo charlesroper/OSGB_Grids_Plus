@@ -67,6 +67,18 @@ def test_render_data_diff_and_pr_body_ste80_clarity():
     assert "YYYY.0M.MICRO" in body
 
 
+def test_term_key_markdown_uses_canonical_grid_tile_wording_and_catalogue_resolutions():
+    import pipeline_common as pc
+
+    key = ci_reporting.term_key_markdown()
+    labels = [f"`{spec.label}`" for spec in pc.GRID_RESOLUTIONS]
+    assert "**Grid Tile**: One equal-area unit of the British National Grid (BNG)" in key
+    assert "square" not in key.lower()
+    assert (
+        f"at one of seven standard resolutions ({', '.join(labels[:-1])}, or {labels[-1]})." in key
+    )
+
+
 def test_render_step_summary_handles_no_change_and_release_modes():
     no_change = ci_reporting.render_step_summary(
         mode="monthly-sync",

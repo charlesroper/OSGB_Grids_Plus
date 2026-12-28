@@ -88,6 +88,47 @@ def test_render_hf_dataset_card_frontmatter_configs_and_licences():
     assert "GPL-3.0-only" in v_body
 
 
+def test_render_hf_dataset_cards_derive_catalogue_text():
+    import pipeline_common as pc
+
+    manifest = make_manifest()
+    manifest["crs"] = "EPSG:27700"
+    permissive_card = hf_mirror.render_hf_dataset_card(
+        variant="permissive", tag="2026.12.2", repo="owner/repo", manifest=manifest
+    )
+    _, p_body = _parse_hf_frontmatter(permissive_card)
+    resolution_labels = [spec.label for spec in pc.GRID_RESOLUTIONS]
+    assert (
+        f"Includes all **Grid Tile** layers (`{resolution_labels[0]}` to `{resolution_labels[-1]}`)"
+    ) in p_body
+    gpkg_names = [
+        asset.filename
+        for asset in pc.RELEASE_ASSETS
+        if asset.fmt == "gpkg" and asset.mirror_target == "github_only"
+    ]
+    assert f"desktop GeoPackages `{gpkg_names[0]}` and `{gpkg_names[1]}`" in p_body
+    upstream_licences = [
+        licence
+        for licence in pc.LICENCE_DEFS
+        if licence not in (pc.DEFAULT_DATA_LICENCE, pc.VICE_COUNTY_LICENCE)
+    ]
+    assert (
+        f"- Upstream boundary data: `{upstream_licences[0]}` "
+        f"(`LICENSES/{upstream_licences[0]}.txt`)."
+    ) in p_body
+    assert f"`{pc.VICE_COUNTY_LICENCE}` Watsonian vice-county rows" in p_body
+
+    vice_county_card = hf_mirror.render_hf_dataset_card(
+        variant="vice_county", tag="2026.12.2", repo="owner/repo", manifest=manifest
+    )
+    _, v_body = _parse_hf_frontmatter(vice_county_card)
+    assert (
+        f"- Upstream vice-county boundaries (Biological Records Centre): "
+        f"`{pc.VICE_COUNTY_LICENCE}` (`LICENSES/{pc.VICE_COUNTY_LICENCE}.txt`)."
+    ) in v_body
+    assert f"and `{upstream_licences[0]}` Domains are published separately" in v_body
+
+
 def _make_hf_fixture_tree(tmp_path: Path) -> dict[str, Any]:
     dist_dir = tmp_path / "dist"
     dist_dir.mkdir(parents=True)
