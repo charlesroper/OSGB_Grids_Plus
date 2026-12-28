@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import ast
+import importlib
+import textwrap
 import tomllib
+import types
 from pathlib import Path
 
 import osbng
@@ -274,6 +277,113 @@ def test_mechanical_guardrail_workflows_curl_retries_and_no_process_sub():
                 assert "--retry" in line, (
                     f"{wf.name}:{lineno}: curl downloads must include `--retry`"
                 )
+
+
+def _workflow_inline_python_blocks(workflow_text: str) -> list[str]:
+    blocks: list[str] = []
+    lines = workflow_text.splitlines()
+    index = 0
+    while index < len(lines):
+        if "<<'PY'" in lines[index] or '<<"PY"' in lines[index]:
+            body: list[str] = []
+            index += 1
+            while index < len(lines) and lines[index].strip() != "PY":
+                body.append(lines[index])
+                index += 1
+            blocks.append(textwrap.dedent("\n".join(body)))
+        index += 1
+    return blocks
+
+
+def _attribute_chain(node: ast.Attribute) -> list[str]:
+    parts = [node.attr]
+    value = node.value
+    while isinstance(value, ast.Attribute):
+        parts.append(value.attr)
+        value = value.value
+    if isinstance(value, ast.Name):
+        parts.append(value.id)
+        return list(reversed(parts))
+    return []
+
+
+def _workflow_inline_python_violations(snippet: str) -> list[str]:
+    tree = ast.parse(snippet)
+    violations: list[str] = []
+    aliases: dict[str, types.ModuleType] = {}
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "ci_sync" or alias.name.startswith("ci_sync."):
+                    violations.append(f"imports CLI-only module {alias.name}")
+                elif alias.name == "ci_helpers" or alias.name.startswith("ci_helpers."):
+                    module = importlib.import_module(alias.name)
+                    root = importlib.import_module(alias.name.split(".", 1)[0])
+                    if alias.asname:
+                        aliases[alias.asname] = module
+                    else:
+                        aliases[alias.name.split(".", 1)[0]] = root
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            if node.module == "ci_sync" or node.module.startswith("ci_sync."):
+                violations.append(f"imports CLI-only module {node.module}")
+            elif node.module == "ci_helpers" or node.module.startswith("ci_helpers."):
+                module = importlib.import_module(node.module)
+                for alias in node.names:
+                    if alias.name == "*":
+                        violations.append(f"wildcard import from {node.module}")
+                        continue
+                    try:
+                        value = getattr(module, alias.name)
+                    except AttributeError:
+                        if node.module == "ci_helpers":
+                            try:
+                                value = importlib.import_module(f"{node.module}.{alias.name}")
+                            except ModuleNotFoundError:
+                                violations.append(f"missing symbol {node.module}.{alias.name}")
+                                continue
+                        else:
+                            violations.append(f"missing symbol {node.module}.{alias.name}")
+                            continue
+                    if isinstance(value, types.ModuleType):
+                        aliases[alias.asname or alias.name] = value
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            chain = _attribute_chain(node)
+            if len(chain) >= 2 and chain[0] in aliases:
+                obj: object = aliases[chain[0]]
+                for part in chain[1:]:
+                    if not hasattr(obj, part):
+                        violations.append(f"missing attribute {'.'.join(chain)}")
+                        break
+                    obj = getattr(obj, part)
+    return sorted(set(violations))
+
+
+def test_mechanical_guardrail_workflow_inline_python_uses_current_modules():
+    assert _workflow_inline_python_violations("import ci_sync\n") == [
+        "imports CLI-only module ci_sync"
+    ]
+    assert _workflow_inline_python_violations(
+        "from ci_helpers import ci_reporting\nci_reporting.missing_function()\n"
+    ) == ["missing attribute ci_reporting.missing_function"]
+    assert (
+        _workflow_inline_python_violations(
+            "from ci_helpers import ci_reporting\nci_reporting.render_data_diff_markdown()\n"
+        )
+        == []
+    )
+
+    workflows = sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml"))
+    assert workflows
+    found_blocks = 0
+    for wf in workflows:
+        for block in _workflow_inline_python_blocks(wf.read_text()):
+            found_blocks += 1
+            violations = _workflow_inline_python_violations(block)
+            assert not violations, f"{wf.name}: inline Python violations: {violations}"
+    assert found_blocks, "Expected inline Python heredocs in workflow files"
 
 
 def test_mechanical_guardrail_licensing_and_attribution_files_exist():
