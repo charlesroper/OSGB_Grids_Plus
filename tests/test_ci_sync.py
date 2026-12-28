@@ -120,6 +120,8 @@ def test_workflows_contain_required_triggers_permissions_and_safeguards():
     assert "HF_TOKEN" in release_yml
     assert "uv sync --group publish" in release_yml
     assert "ci_sync.py sync-huggingface" in release_yml
+    assert "import ci_sync\n" not in sync_yml
+    assert "ci_reporting.render_data_diff_markdown(" in sync_yml
     assert "osgb_grids.gpkg" not in release_yml
     assert "skipped" in release_yml
 
@@ -373,7 +375,7 @@ def test_cli_main_publish_release_dry_run(tmp_path: Path, monkeypatch, capsys):
     assert json.loads(rel_out.read_text()) == {"tag": "2026.12.5", "dry_run": True, "url": None}
 
 
-def test_cli_main_dispatches_sync_huggingface(tmp_path: Path, monkeypatch):
+def test_cli_main_dispatches_sync_huggingface(tmp_path: Path, capsys, monkeypatch):
     dist_dir = tmp_path / "dist"
     manifest_path = tmp_path / "manifest.json"
     snapshots_path = tmp_path / "enrichment_snapshots.json"
@@ -440,3 +442,4 @@ def test_cli_main_dispatches_sync_huggingface(tmp_path: Path, monkeypatch):
         "licences_dir": licences_dir,
     }
     assert json.loads(json_out.read_text())["tag"] == "2026.12.5"
+    assert '"status": "synced"' in capsys.readouterr().out

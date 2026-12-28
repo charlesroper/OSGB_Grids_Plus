@@ -325,10 +325,10 @@ jobs:
             uv run python - <<'PY' > /tmp/sync/verify_diff.md
           import json
           from pathlib import Path
-          import ci_sync
+          from ci_helpers import ci_reporting
 
           print(
-              ci_sync.render_data_diff_markdown(
+              ci_reporting.render_data_diff_markdown(
                   json.loads(Path("/tmp/baseline/manifest.json").read_text()),
                   json.loads(Path("manifest.json").read_text()),
                   json.loads(Path("/tmp/baseline/enrichment_snapshots.json").read_text()),

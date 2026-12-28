@@ -379,9 +379,14 @@ def _private_cross_script_imports(source: str, cli_modules: set[str]) -> list[st
 
 
 def test_mechanical_guardrail_no_private_cross_script_imports():
-    known_modules = {p.stem for p in (*CLI_SCRIPTS, *SHARED_HELPERS)}
+    known_modules = {p.stem for p in (*CLI_SCRIPTS, *SHARED_HELPERS)} | {
+        p.parent.name for p in SHARED_HELPERS if p.parent != REPO_ROOT
+    }
     assert _private_cross_script_imports("from ci_sync import _fmt_int\n", known_modules) == [
         "ci_sync._fmt_int"
+    ]
+    assert _private_cross_script_imports("from ci_helpers import _secret\n", known_modules) == [
+        "ci_helpers._secret"
     ]
     assert (
         _private_cross_script_imports("from pipeline_common import fmt_int\n", known_modules) == []
@@ -417,7 +422,7 @@ def test_mechanical_guardrail_ci_helpers_router_and_dependencies():
     package_dir = REPO_ROOT / "ci_helpers"
     assert package_dir.is_dir(), "Expected ci_helpers package directory"
     expected_modules = {"__init__.py", "ci_reporting.py", "hf_mirror.py", "release_packaging.py"}
-    assert expected_modules <= {p.name for p in CI_HELPER_MODULES}
+    assert {p.name for p in CI_HELPER_MODULES} == expected_modules
 
     router_tree = ast.parse((REPO_ROOT / "ci_sync.py").read_text())
     router_defs = {
