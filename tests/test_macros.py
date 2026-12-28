@@ -649,6 +649,47 @@ def test_release_catalogue_invariants():
     assert pc.VICE_COUNTY_BRIDGE_INDEX_COLUMNS == ("bng_ref", "resolution", "entity_code")
 
 
+def _string_constants_for_catalogue_scan(
+    tree: ast.AST, *, skip_module_level: bool
+) -> list[ast.Constant]:
+    docstring_ids = {
+        id(body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        and (body := node.body)
+        and isinstance(body[0], ast.Expr)
+        and isinstance(body[0].value, ast.Constant)
+        and isinstance(body[0].value.value, str)
+    }
+    if not skip_module_level:
+        return sorted(
+            (
+                node
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and id(node) not in docstring_ids
+            ),
+            key=lambda node: (node.lineno, node.col_offset),
+        )
+    found: dict[int, ast.Constant] = {}
+
+    def _collect(node: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):
+            if (
+                isinstance(child, ast.Constant)
+                and isinstance(child.value, str)
+                and id(child) not in docstring_ids
+            ):
+                found[id(child)] = child
+            _collect(child)
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            _collect(node)
+    return sorted(found.values(), key=lambda node: (node.lineno, node.col_offset))
+
+
 def test_mechanical_guardrail_single_release_catalogue():
     import pipeline_common as pc
 
@@ -732,10 +773,19 @@ def test_mechanical_guardrail_single_release_catalogue():
         value: (kind, re.compile(rf"(?<![A-Za-z0-9_]){re.escape(value)}(?![A-Za-z0-9_])"))
         for value, kind in catalogue_literals.items()
     }
-    for script in CI_HELPER_MODULES:
+    sample_tree = ast.parse("def f():\n    '''manifest'''\n    return 'osgb_grids.gpkg'\n")
+    sample_constants = _string_constants_for_catalogue_scan(sample_tree, skip_module_level=True)
+    assert [node.value for node in sample_constants] == ["osgb_grids.gpkg"]
+
+    for script in SHARED_HELPERS:
         tree = ast.parse(script.read_text(), filename=str(script))
-        for node in ast.walk(tree):
-            if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+        for node in _string_constants_for_catalogue_scan(
+            tree, skip_module_level=script.name == "pipeline_common.py"
+        ):
+            if not isinstance(node.value, str):
+                continue
+            # release_asset_path compares AssetLocation literals; "manifest" collides with an asset key.
+            if script.name == "pipeline_common.py" and node.value == "manifest":
                 continue
             hits = [
                 f"{kind} {value!r}"

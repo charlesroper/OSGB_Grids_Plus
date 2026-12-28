@@ -78,20 +78,21 @@ LATEST_RELEASE_TAG = "latest"
 LATEST_DOWNLOAD_URL = f"https://github.com/{DEFAULT_REPO}/releases/latest/download/"
 DATASET_CRS = "EPSG:27700"
 DEFAULT_DATA_LICENCE = "CC-BY-4.0"
+OGL_UK_LICENCE = "OGL-UK-3.0"
 VICE_COUNTY_LICENCE = "GPL-3.0-only"
 LICENCE_DEFS: dict[str, dict[str, str]] = {
-    "CC-BY-4.0": {
-        "name": "CC-BY-4.0",
+    DEFAULT_DATA_LICENCE: {
+        "name": DEFAULT_DATA_LICENCE,
         "title": "Creative Commons Attribution 4.0 International",
         "path": "https://creativecommons.org/licenses/by/4.0/",
     },
-    "OGL-UK-3.0": {
-        "name": "OGL-UK-3.0",
+    OGL_UK_LICENCE: {
+        "name": OGL_UK_LICENCE,
         "title": "Open Government Licence v3.0",
         "path": "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
     },
-    "GPL-3.0-only": {
-        "name": "GPL-3.0-only",
+    VICE_COUNTY_LICENCE: {
+        "name": VICE_COUNTY_LICENCE,
         "title": "GNU General Public License v3.0 only",
         "path": "https://www.gnu.org/licenses/gpl-3.0.html",
     },
@@ -99,6 +100,7 @@ LICENCE_DEFS: dict[str, dict[str, str]] = {
 BRIDGE_ASSET_NAME = "bng_admin_bridge.parquet"
 VICE_COUNTY_BRIDGE_ASSET_NAME = "bng_admin_bridge_vice_county.parquet"
 VICE_COUNTY_GPKG_ASSET_NAME = "osgb_vice_counties.gpkg"
+GRID_GPKG_ASSET_NAME = "osgb_grids.gpkg"
 ENTITIES_ASSET_NAME = "bng_entities.parquet"
 MANIFEST_ASSET_NAME = "manifest.json"
 ENRICHMENT_SNAPSHOTS_ASSET_NAME = "enrichment_snapshots.json"
@@ -161,7 +163,7 @@ class WorkspacePaths:
 
     @property
     def gpkg_path(self) -> Path:
-        return self.dist_dir / RELEASE_ASSETS_BY_KEY["osgb_grids_gpkg"].filename
+        return self.dist_dir / GRID_GPKG_ASSET_NAME
 
     @property
     def vice_county_gpkg_path(self) -> Path:
@@ -331,7 +333,7 @@ RELEASE_ASSETS: tuple[ReleaseAssetSpec, ...] = (
     ),
     ReleaseAssetSpec(
         key="osgb_grids_gpkg",
-        filename="osgb_grids.gpkg",
+        filename=GRID_GPKG_ASSET_NAME,
         fmt="gpkg",
         mediatype="application/geopackage+sqlite3",
         licences=(DEFAULT_DATA_LICENCE, "OGL-UK-3.0"),
@@ -521,7 +523,7 @@ def open_duckdb() -> duckdb.DuckDBPyConnection:
 
 def spdx_licence(licence: str) -> str:
     # shortcut: passes unmapped strings through; raise ValueError if enrichments.toml adds new licences
-    return {"OGL v3.0": "OGL-UK-3.0", "GPL-3.0": VICE_COUNTY_LICENCE}.get(licence, licence)
+    return {"OGL v3.0": OGL_UK_LICENCE, "GPL-3.0": VICE_COUNTY_LICENCE}.get(licence, licence)
 
 
 def target_bridge_file(domain: str) -> str:
