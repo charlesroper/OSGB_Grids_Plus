@@ -89,44 +89,64 @@ def test_render_hf_dataset_card_frontmatter_configs_and_licences():
 
 
 def test_render_hf_dataset_cards_derive_catalogue_text():
-    import pipeline_common as pc
-
     manifest = make_manifest()
     manifest["crs"] = "EPSG:27700"
     permissive_card = hf_mirror.render_hf_dataset_card(
         variant="permissive", tag="2026.12.2", repo="owner/repo", manifest=manifest
     )
-    _, p_body = _parse_hf_frontmatter(permissive_card)
-    resolution_labels = [spec.label for spec in pc.GRID_RESOLUTIONS]
-    assert (
-        f"Includes all **Grid Tile** layers (`{resolution_labels[0]}` to `{resolution_labels[-1]}`)"
-    ) in p_body
-    gpkg_names = [
-        asset.filename
-        for asset in pc.RELEASE_ASSETS
-        if asset.fmt == "gpkg" and asset.mirror_target == "github_only"
-    ]
-    assert f"desktop GeoPackages `{gpkg_names[0]}` and `{gpkg_names[1]}`" in p_body
-    upstream_licences = [
-        licence
-        for licence in pc.LICENCE_DEFS
-        if licence not in (pc.DEFAULT_DATA_LICENCE, pc.VICE_COUNTY_LICENCE)
-    ]
-    assert (
-        f"- Upstream boundary data: `{upstream_licences[0]}` "
-        f"(`LICENSES/{upstream_licences[0]}.txt`)."
-    ) in p_body
-    assert f"`{pc.VICE_COUNTY_LICENCE}` Watsonian vice-county rows" in p_body
+    p_meta, p_body = _parse_hf_frontmatter(permissive_card)
+    assert p_meta["license"] == ["cc-by-4.0", "other"]
+    assert p_meta["license_name"] == "ogl-uk-3.0"
+    assert "Includes all **Grid Tile** layers (`100km` to `1km`)" in p_body
+    assert "desktop GeoPackages `osgb_grids.gpkg` and `osgb_vice_counties.gpkg`" in p_body
+    assert "- Upstream boundary data: `OGL-UK-3.0` (`LICENSES/OGL-UK-3.0.txt`)." in p_body
+    assert "- `GPL-3.0-only` Watsonian vice-county rows" in p_body
 
     vice_county_card = hf_mirror.render_hf_dataset_card(
         variant="vice_county", tag="2026.12.2", repo="owner/repo", manifest=manifest
     )
-    _, v_body = _parse_hf_frontmatter(vice_county_card)
+    v_meta, v_body = _parse_hf_frontmatter(vice_county_card)
+    assert v_meta["license"] == "gpl-3.0"
     assert (
-        f"- Upstream vice-county boundaries (Biological Records Centre): "
-        f"`{pc.VICE_COUNTY_LICENCE}` (`LICENSES/{pc.VICE_COUNTY_LICENCE}.txt`)."
+        "- Upstream vice-county boundaries (Biological Records Centre): "
+        "`GPL-3.0-only` (`LICENSES/GPL-3.0-only.txt`)."
     ) in v_body
-    assert f"and `{upstream_licences[0]}` Domains are published separately" in v_body
+    assert (
+        "- Permissive **Grid Tile** layers and `OGL-UK-3.0` Domains are published separately"
+        in v_body
+    )
+
+
+def test_render_hf_dataset_card_uses_catalogue_sentinels(monkeypatch):
+    monkeypatch.setattr(
+        hf_mirror,
+        "GRID_RESOLUTIONS",
+        (SimpleNamespace(label="alpha"), SimpleNamespace(label="gamma")),
+    )
+    monkeypatch.setattr(
+        hf_mirror,
+        "RELEASE_ASSETS",
+        (
+            SimpleNamespace(filename="one.gpkg", fmt="gpkg", mirror_target="github_only"),
+            SimpleNamespace(filename="two.gpkg", fmt="gpkg", mirror_target="github_only"),
+        ),
+    )
+    monkeypatch.setattr(
+        hf_mirror,
+        "hf_mirror_licences",
+        lambda variant: (
+            ("CC-BY-4.0.txt", "Upstream.txt") if variant == "permissive" else ("Vice-only.txt",)
+        ),
+    )
+    monkeypatch.setattr(hf_mirror, "LICENCE_DEFS", {"Upstream": {"path": "https://up.example"}})
+    card = hf_mirror.render_hf_dataset_card(
+        variant="permissive", tag="2026.12.2", repo="owner/repo", manifest=make_manifest()
+    )
+    assert "Includes all **Grid Tile** layers (`alpha` to `gamma`)" in card
+    assert "desktop GeoPackages `one.gpkg` and `two.gpkg`" in card
+    assert "- Upstream boundary data: `Upstream` (`LICENSES/Upstream.txt`)." in card
+    assert "license_name: upstream" in card
+    assert 'license_link: "https://up.example"' in card
 
 
 def _make_hf_fixture_tree(tmp_path: Path) -> dict[str, Any]:

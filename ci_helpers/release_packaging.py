@@ -18,6 +18,7 @@ from pipeline_common import (
     DATASET_CRS,
     DEFAULT_DATA_LICENCE,
     DEFAULT_REPO,
+    GRID_LAYER_ORDER,
     LICENCE_DEFS,
     RELEASE_ASSETS,
     VICE_COUNTY_LICENCE,
@@ -26,6 +27,7 @@ from pipeline_common import (
     collect_upstream_sources,
     core_release_assets,
     dataset_version,
+    fmt_code_list,
     release_asset_path,
     schema_fields_metadata,
     sha256_file,
@@ -245,21 +247,37 @@ def render_release_notes(
         lines.append(
             f"| `{asset.name}` | {rows_label} | {size_label} | `{digest}` | {licence_label} | {url} |"
         )
-    upstream_licences = [
-        licence
-        for licence in LICENCE_DEFS
-        if licence not in (DEFAULT_DATA_LICENCE, VICE_COUNTY_LICENCE)
-    ]
+    upstream_licences = list(
+        dict.fromkeys(
+            licence
+            for asset in RELEASE_ASSETS
+            for licence in asset.licences
+            if licence not in (DEFAULT_DATA_LICENCE, VICE_COUNTY_LICENCE)
+        )
+    )
     upstream_licence_text = " and ".join(
         f"`{licence}` ({LICENCE_DEFS[licence]['title']})" for licence in upstream_licences
     )
-    vice_county_assets = [
-        f"`{asset.filename}`" for asset in RELEASE_ASSETS if VICE_COUNTY_LICENCE in asset.licences
+    upstream_non_grid_assets = [
+        asset.filename
+        for asset in RELEASE_ASSETS
+        if asset.key not in GRID_LAYER_ORDER
+        and any(licence in asset.licences for licence in upstream_licences)
     ]
-    vice_county_asset_text = (
-        f"{', '.join(vice_county_assets[:-1])} and {vice_county_assets[-1]}"
-        if len(vice_county_assets) > 1
-        else "".join(vice_county_assets)
+    upstream_has_grid_layers = any(
+        asset.key in GRID_LAYER_ORDER
+        and any(licence in asset.licences for licence in upstream_licences)
+        for asset in RELEASE_ASSETS
+    )
+    upstream_example_parts = []
+    if upstream_non_grid_assets:
+        upstream_example_parts.append(fmt_code_list(upstream_non_grid_assets))
+    if upstream_has_grid_layers:
+        upstream_example_parts.append("**Grid Tile** layers")
+    upstream_example_text = ", ".join(upstream_example_parts)
+    upstream_example_clause = f" ({upstream_example_text})" if upstream_example_text else ""
+    vice_county_asset_text = fmt_code_list(
+        [asset.filename for asset in RELEASE_ASSETS if VICE_COUNTY_LICENCE in asset.licences]
     )
     lines.extend(
         [
@@ -268,7 +286,7 @@ def render_release_notes(
             "",
             "- **Pipeline code:** `MIT` (`LICENSE`).",
             f"- **Compiled and derived datasets:** `{DEFAULT_DATA_LICENCE}` ({LICENCE_DEFS[DEFAULT_DATA_LICENCE]['title']}; `LICENSES/{DEFAULT_DATA_LICENCE}.txt`).",
-            f"- **Upstream boundary data:** {upstream_licence_text} for Crown, ONS, and devolved sources; `{VICE_COUNTY_LICENCE}` ({LICENCE_DEFS[VICE_COUNTY_LICENCE]['title']}) exclusively for the standalone {vice_county_asset_text} assets.",
+            f"- **Upstream boundary data:** {upstream_licence_text} for Crown, ONS, and devolved sources{upstream_example_clause}; `{VICE_COUNTY_LICENCE}` ({LICENCE_DEFS[VICE_COUNTY_LICENCE]['title']}) exclusively for the standalone {vice_county_asset_text} assets.",
             f"- See [`NOTICE`](https://github.com/{repo}/blob/main/NOTICE) and [`LICENSES/`](https://github.com/{repo}/tree/main/LICENSES) for full texts and attributions.",
             "",
             "Verify downloads with `sha256sum -c SHA256SUMS`.",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import ci_helpers.ci_reporting as ci_reporting
 from tests.ci_fixtures import make_manifest, make_snapshots
@@ -67,16 +68,25 @@ def test_render_data_diff_and_pr_body_ste80_clarity():
     assert "YYYY.0M.MICRO" in body
 
 
-def test_term_key_markdown_uses_canonical_grid_tile_wording_and_catalogue_resolutions():
-    import pipeline_common as pc
-
+def test_term_key_markdown_uses_canonical_grid_tile_wording_and_catalogue_resolutions(monkeypatch):
     key = ci_reporting.term_key_markdown()
-    labels = [f"`{spec.label}`" for spec in pc.GRID_RESOLUTIONS]
     assert "**Grid Tile**: One equal-area unit of the British National Grid (BNG)" in key
     assert "square" not in key.lower()
     assert (
-        f"at one of seven standard resolutions ({', '.join(labels[:-1])}, or {labels[-1]})." in key
+        "at one of its standard resolutions "
+        "(`100km`, `50km`, `20km`, `10km`, `5km`, `2km` or `1km`)."
+    ) in key
+
+    monkeypatch.setattr(
+        ci_reporting,
+        "GRID_RESOLUTIONS",
+        (
+            SimpleNamespace(label="alpha"),
+            SimpleNamespace(label="beta"),
+            SimpleNamespace(label="gamma"),
+        ),
     )
+    assert "(`alpha`, `beta` or `gamma`)." in ci_reporting.term_key_markdown()
 
 
 def test_render_step_summary_handles_no_change_and_release_modes():

@@ -458,6 +458,14 @@ def fmt_int(value: Any) -> str:
     return str(value)
 
 
+def fmt_code_list(items: list[str], conjunction: str = "and") -> str:
+    """Format names as backticked inline code joined with a prose conjunction."""
+    quoted = [f"`{item}`" for item in items]
+    if len(quoted) <= 1:
+        return "".join(quoted)
+    return f"{', '.join(quoted[:-1])} {conjunction} {quoted[-1]}"
+
+
 def fmt_bytes(size_bytes: int) -> str:
     if size_bytes >= 1024 * 1024:
         return f"{size_bytes / (1024 * 1024):.1f} MiB"

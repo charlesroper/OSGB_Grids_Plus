@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -166,10 +167,8 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
 
 
 def test_render_release_notes_derives_licences_and_vice_county_assets_from_catalogue(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch
 ):
-    import pipeline_common as pc
-
     asset = tmp_path / "bng_grid_100km.parquet"
     asset.write_bytes(b"g")
     notes = release_packaging.render_release_notes(
@@ -178,16 +177,59 @@ def test_render_release_notes_derives_licences_and_vice_county_assets_from_catal
         manifest=make_manifest(),
         repo="owner/repo",
     )
-    data_licence = pc.DEFAULT_DATA_LICENCE
     assert (
-        f"- **Compiled and derived datasets:** `{data_licence}` "
-        f"({pc.LICENCE_DEFS[data_licence]['title']}; `LICENSES/{data_licence}.txt`)."
+        "- **Compiled and derived datasets:** `CC-BY-4.0` "
+        "(Creative Commons Attribution 4.0 International; `LICENSES/CC-BY-4.0.txt`)."
     ) in notes
-    vice_assets = [a.filename for a in pc.RELEASE_ASSETS if pc.VICE_COUNTY_LICENCE in a.licences]
-    vice_text = " and ".join(f"`{name}`" for name in vice_assets)
-    assert f"exclusively for the standalone {vice_text} assets." in notes
-    for licence, meta in pc.LICENCE_DEFS.items():
-        assert f"`{licence}` ({meta['title']}" in notes
+    assert (
+        "- **Upstream boundary data:** `OGL-UK-3.0` (Open Government Licence v3.0) "
+        "for Crown, ONS, and devolved sources "
+        "(`bng_admin_bridge.parquet` and `osgb_grids.gpkg`, **Grid Tile** layers); "
+        "`GPL-3.0-only` (GNU General Public License v3.0 only) exclusively for the standalone "
+        "`bng_admin_bridge_vice_county.parquet` and `osgb_vice_counties.gpkg` assets."
+    ) in notes
+
+    monkeypatch.setattr(
+        release_packaging,
+        "RELEASE_ASSETS",
+        (
+            SimpleNamespace(
+                key="sentinel_grid", filename="sentinel_grid.parquet", licences=("Data", "Upstream")
+            ),
+            SimpleNamespace(
+                key="sentinel_file", filename="sentinel_file.gpkg", licences=("Data", "Upstream")
+            ),
+            SimpleNamespace(
+                key="sentinel_vice", filename="sentinel_vice.parquet", licences=("Vice",)
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        release_packaging,
+        "LICENCE_DEFS",
+        {
+            "Data": {"title": "Data Title"},
+            "Upstream": {"title": "Upstream Title"},
+            "Vice": {"title": "Vice Title"},
+        },
+    )
+    monkeypatch.setattr(release_packaging, "DEFAULT_DATA_LICENCE", "Data")
+    monkeypatch.setattr(release_packaging, "VICE_COUNTY_LICENCE", "Vice")
+    monkeypatch.setattr(release_packaging, "GRID_LAYER_ORDER", ("sentinel_grid",))
+    derived = release_packaging.render_release_notes(
+        tag="2026.12.2",
+        assets=[asset],
+        manifest=make_manifest(),
+        repo="owner/repo",
+    )
+    assert (
+        "- **Compiled and derived datasets:** `Data` (Data Title; `LICENSES/Data.txt`)."
+    ) in derived
+    assert (
+        "`Upstream` (Upstream Title) for Crown, ONS, and devolved sources "
+        "(`sentinel_file.gpkg`, **Grid Tile** layers); `Vice` (Vice Title) "
+        "exclusively for the standalone `sentinel_vice.parquet` assets."
+    ) in derived
 
 
 def test_render_release_notes_includes_data_diff_for_changed_and_unchanged(tmp_path: Path):
