@@ -9,14 +9,19 @@ from pathlib import Path
 from typing import Any, Literal
 
 from pipeline_common import (
+    BRIDGE_ASSET_NAME,
     DATASET_CRS,
     DEFAULT_DATA_LICENCE,
     DEFAULT_HF_REPO,
     DEFAULT_HF_VICE_COUNTY_REPO,
     DEFAULT_REPO,
+    ENRICHMENT_SNAPSHOTS_ASSET_NAME,
+    ENTITIES_ASSET_NAME,
     GRID_RESOLUTIONS,
     LICENCE_DEFS,
+    MANIFEST_ASSET_NAME,
     RELEASE_ASSETS,
+    RELEASE_ASSETS_BY_NAME,
     atomic_write_text,
     fmt_code_list,
     hf_mirror_licences,
@@ -70,6 +75,8 @@ def render_hf_dataset_card(
         for asset in RELEASE_ASSETS
         if asset.fmt == "gpkg" and asset.mirror_target == "github_only"
     ]
+    bridge_key = RELEASE_ASSETS_BY_NAME[BRIDGE_ASSET_NAME].key
+    entities_key = RELEASE_ASSETS_BY_NAME[ENTITIES_ASSET_NAME].key
     tags = [
         "geospatial",
         "geoparquet",
@@ -102,8 +109,8 @@ def render_hf_dataset_card(
             f"CORS-enabled Parquet mirror of OSGB Grids Plus release `{tag}` "
             f"({crs}, OSGB36) across the Great Britain 12NM extent. "
             f"Includes all **Grid Tile** layers ({resolution_span}), the permissive "
-            f"`bng_admin_bridge` table{upstream_domains_clause}, and the factual "
-            "`bng_entities` lookup catalogue."
+            f"`{bridge_key}` table{upstream_domains_clause}, and the factual "
+            f"`{entities_key}` lookup catalogue."
         )
         licence_section = (
             f"- Compiled and derived datasets: `{DEFAULT_DATA_LICENCE}` (`LICENSES/{DEFAULT_DATA_LICENCE}.txt`).\n"
@@ -194,8 +201,8 @@ def stage_hf_repo(
     tag: str,
     stage_dir: Path,
     dist_dir: Path = Path("dist"),
-    manifest_path: Path = Path("manifest.json"),
-    snapshots_path: Path = Path("enrichment_snapshots.json"),
+    manifest_path: Path = Path(MANIFEST_ASSET_NAME),
+    snapshots_path: Path = Path(ENRICHMENT_SNAPSHOTS_ASSET_NAME),
     datapackage_path: Path = Path("datapackage.json"),
     sha256sums_path: Path | None = None,
     notice_path: Path = Path("NOTICE"),
@@ -207,8 +214,8 @@ def stage_hf_repo(
     """Copy an explicit licence-scoped allowlist of release files and README.md into stage_dir."""
     sums_path = sha256sums_path if sha256sums_path is not None else dist_dir / "SHA256SUMS"
     meta_copies: list[tuple[Path, str]] = [
-        (manifest_path, "manifest.json"),
-        (snapshots_path, "enrichment_snapshots.json"),
+        (manifest_path, MANIFEST_ASSET_NAME),
+        (snapshots_path, ENRICHMENT_SNAPSHOTS_ASSET_NAME),
         (sums_path, "SHA256SUMS"),
         (notice_path, "NOTICE"),
     ]
@@ -263,8 +270,8 @@ def sync_huggingface_mirror(
     hf_vice_county_repo: str = DEFAULT_HF_VICE_COUNTY_REPO,
     repo: str = DEFAULT_REPO,
     dist_dir: Path = Path("dist"),
-    manifest_path: Path = Path("manifest.json"),
-    snapshots_path: Path = Path("enrichment_snapshots.json"),
+    manifest_path: Path = Path(MANIFEST_ASSET_NAME),
+    snapshots_path: Path = Path(ENRICHMENT_SNAPSHOTS_ASSET_NAME),
     datapackage_path: Path = Path("datapackage.json"),
     sha256sums_path: Path | None = None,
     notice_path: Path = Path("NOTICE"),

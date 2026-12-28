@@ -99,6 +99,9 @@ LICENCE_DEFS: dict[str, dict[str, str]] = {
 BRIDGE_ASSET_NAME = "bng_admin_bridge.parquet"
 VICE_COUNTY_BRIDGE_ASSET_NAME = "bng_admin_bridge_vice_county.parquet"
 VICE_COUNTY_GPKG_ASSET_NAME = "osgb_vice_counties.gpkg"
+ENTITIES_ASSET_NAME = "bng_entities.parquet"
+MANIFEST_ASSET_NAME = "manifest.json"
+ENRICHMENT_SNAPSHOTS_ASSET_NAME = "enrichment_snapshots.json"
 VICE_COUNTY_DOMAIN = "vice_county"
 OS_BDLINE_API = (
     "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage"
@@ -239,7 +242,7 @@ RELEASE_ASSETS: tuple[ReleaseAssetSpec, ...] = (
     ),
     ReleaseAssetSpec(
         key="bng_entities",
-        filename="bng_entities.parquet",
+        filename=ENTITIES_ASSET_NAME,
         fmt="parquet",
         mediatype="application/vnd.apache.parquet",
         licences=(DEFAULT_DATA_LICENCE,),
@@ -282,7 +285,7 @@ RELEASE_ASSETS: tuple[ReleaseAssetSpec, ...] = (
     ),
     ReleaseAssetSpec(
         key="manifest",
-        filename="manifest.json",
+        filename=MANIFEST_ASSET_NAME,
         fmt="json",
         mediatype="application/json",
         licences=(DEFAULT_DATA_LICENCE,),
@@ -292,7 +295,7 @@ RELEASE_ASSETS: tuple[ReleaseAssetSpec, ...] = (
     ),
     ReleaseAssetSpec(
         key="enrichment_snapshots",
-        filename="enrichment_snapshots.json",
+        filename=ENRICHMENT_SNAPSHOTS_ASSET_NAME,
         fmt="json",
         mediatype="application/json",
         licences=(DEFAULT_DATA_LICENCE,),

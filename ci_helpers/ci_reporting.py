@@ -5,10 +5,14 @@ from __future__ import annotations
 from typing import Any
 
 from pipeline_common import (
+    BRIDGE_ASSET_NAME,
     DEFAULT_REPO,
+    ENRICHMENT_SNAPSHOTS_ASSET_NAME,
     GRID_LAYER_ORDER,
     GRID_RESOLUTIONS,
+    MANIFEST_ASSET_NAME,
     RELEASE_ASSETS,
+    RELEASE_ASSETS_BY_NAME,
     STAGING_RELEASE_TAG,
     fmt_code_list,
 )
@@ -19,6 +23,7 @@ def term_key_markdown(repo: str = DEFAULT_REPO) -> str:
     """Return the inline STE-80 glossary key for project domain terms."""
     base = f"https://github.com/{repo}/blob/main"
     resolution_text = fmt_code_list([spec.label for spec in GRID_RESOLUTIONS], "or")
+    bridge_key = RELEASE_ASSETS_BY_NAME[BRIDGE_ASSET_NAME].key
     return "\n".join(
         [
             "### Term Key",
@@ -26,7 +31,7 @@ def term_key_markdown(repo: str = DEFAULT_REPO) -> str:
             "- **Domain**: One administrative dataset group in `enrichments.toml` (for example `country` or `national_park`).",
             "- **Entity**: One named area inside a Domain (for example `Wales` or `Eryri`).",
             "- **Boundary Snapshot**: The saved GeoParquet file for a Domain in `boundaries-cache` or `boundaries-cache-staging`.",
-            "- **Administrative Bridge**: The `bng_admin_bridge` table that links each Grid Tile to intersecting Entities.",
+            f"- **Administrative Bridge**: The `{bridge_key}` table that links each Grid Tile to intersecting Entities.",
             f"- **Grid Tile**: One equal-area unit of the British National Grid (BNG) at one of its standard resolutions ({resolution_text}).",
             "",
             f"For full definitions and procedures, read [`GLOSSARY.md`]({base}/GLOSSARY.md) and [`docs/RUNBOOK.md`]({base}/docs/RUNBOOK.md).",
@@ -181,7 +186,7 @@ def render_pr_body(
     lines = [
         "## Monthly Boundary Sync",
         "",
-        "This pull request updates boundary metadata in `manifest.json`, `enrichment_snapshots.json`, `datapackage.json`, and `docs/assets/*.svg`.",
+        f"This pull request updates boundary metadata in `{MANIFEST_ASSET_NAME}`, `{ENRICHMENT_SNAPSHOTS_ASSET_NAME}`, `datapackage.json`, and `docs/assets/*.svg`.",
         f"New **Boundary Snapshot** files are stored in the `{staging_tag}` pre-release.",
         "The production `boundaries-cache` release and `main` branch stay unchanged until you merge.",
         "",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import importlib
+import re
 import textwrap
 import tomllib
 import types
@@ -719,6 +720,31 @@ def test_mechanical_guardrail_single_release_catalogue():
                     f"{script.name}:{getattr(node, 'lineno', '?')}: hardcoded multi-asset "
                     f"literal {sorted(hits)}; derive from pipeline_common.RELEASE_ASSETS"
                 )
+
+    catalogue_literals = {
+        **{asset.filename: "Release Asset filename" for asset in pc.RELEASE_ASSETS},
+        **{asset.key: "Release Asset key" for asset in pc.RELEASE_ASSETS},
+        **{licence: "SPDX licence identifier" for licence in pc.LICENCE_DEFS},
+        **{spec.label: "Grid Tile resolution label" for spec in pc.GRID_RESOLUTIONS},
+    }
+    token_patterns = {
+        value: (kind, re.compile(rf"(?<![A-Za-z0-9_]){re.escape(value)}(?![A-Za-z0-9_])"))
+        for value, kind in catalogue_literals.items()
+    }
+    for script in CI_HELPER_MODULES:
+        tree = ast.parse(script.read_text(), filename=str(script))
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+                continue
+            hits = [
+                f"{kind} {value!r}"
+                for value, (kind, pattern) in token_patterns.items()
+                if pattern.search(node.value)
+            ]
+            assert not hits, (
+                f"{script.name}:{node.lineno}: hardcoded catalogue literal(s) "
+                f"{', '.join(hits)}; derive from pipeline_common.py"
+            )
 
     for name in catalogue_consumers:
         tree = ast.parse((REPO_ROOT / name).read_text(), filename=name)

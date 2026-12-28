@@ -18,8 +18,11 @@ from pipeline_common import (
     DATASET_CRS,
     DEFAULT_DATA_LICENCE,
     DEFAULT_REPO,
+    ENRICHMENT_SNAPSHOTS_ASSET_NAME,
     GRID_LAYER_ORDER,
+    GRID_RESOLUTIONS,
     LICENCE_DEFS,
+    MANIFEST_ASSET_NAME,
     RELEASE_ASSETS,
     VICE_COUNTY_LICENCE,
     asset_licence_label,
@@ -56,11 +59,22 @@ def _asset_row_key(filename: str) -> str | None:
     return None
 
 
+def _upstream_licences() -> list[str]:
+    return list(
+        dict.fromkeys(
+            licence
+            for asset in RELEASE_ASSETS
+            for licence in asset.licences
+            if licence not in (DEFAULT_DATA_LICENCE, VICE_COUNTY_LICENCE)
+        )
+    )
+
+
 def generate_datapackage(
     *,
     dist_dir: Path = Path("dist"),
-    manifest_path: Path = Path("manifest.json"),
-    snapshots_path: Path = Path("enrichment_snapshots.json"),
+    manifest_path: Path = Path(MANIFEST_ASSET_NAME),
+    snapshots_path: Path = Path(ENRICHMENT_SNAPSHOTS_ASSET_NAME),
     out_path: Path = Path("datapackage.json"),
     repo: str = DEFAULT_REPO,
     version: str | None = None,
@@ -80,6 +94,18 @@ def generate_datapackage(
     resolved_crs = str(manifest.get("crs") or DATASET_CRS)
     resolved_licence = str(manifest.get("licence") or DEFAULT_DATA_LICENCE)
     resolved_version = version if version is not None else dataset_version()
+    resolution_range = f"{GRID_RESOLUTIONS[0].label} to {GRID_RESOLUTIONS[-1].label}"
+    permissive_licences = " / ".join([resolved_licence, *_upstream_licences()])
+    vice_county_assets = " and ".join(
+        asset.filename for asset in RELEASE_ASSETS if VICE_COUNTY_LICENCE in asset.licences
+    )
+    description = (
+        f"Ready-to-use British National Grid ({resolved_crs}, OSGB36) Grid Tiles "
+        f"({resolution_range}) and pre-computed Administrative Bridge datasets across the "
+        "Great Britain 12NM extent. "
+        f"Default outputs are permissive ({permissive_licences}); {VICE_COUNTY_LICENCE} "
+        f"vice_county data ships separately in {vice_county_assets}."
+    )
 
     resources: list[dict[str, Any]] = []
     for spec in RELEASE_ASSETS:
@@ -113,13 +139,7 @@ def generate_datapackage(
         "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
         "name": "osgb-grids-plus",
         "title": f"OSGB Grids Plus — British National Grid ({resolved_crs}, OSGB36)",
-        "description": (
-            f"Ready-to-use British National Grid ({resolved_crs}, OSGB36) Grid Tiles (100km to 1km) "
-            "and pre-computed Administrative Bridge datasets across the Great Britain 12NM extent. "
-            "Default outputs are permissive (CC-BY-4.0 / OGL-UK-3.0); GPL-3.0-only vice_county "
-            "data ships separately in bng_admin_bridge_vice_county.parquet and "
-            "osgb_vice_counties.gpkg."
-        ),
+        "description": description,
         "version": resolved_version,
         "homepage": f"https://github.com/{repo}",
         "licenses": [LICENCE_DEFS[resolved_licence]],
@@ -161,8 +181,8 @@ def _read_sha256sums_map(sums_path: Path) -> dict[str, str]:
 def generate_metadata(
     *,
     dist_dir: Path = Path("dist"),
-    manifest_path: Path = Path("manifest.json"),
-    snapshots_path: Path = Path("enrichment_snapshots.json"),
+    manifest_path: Path = Path(MANIFEST_ASSET_NAME),
+    snapshots_path: Path = Path(ENRICHMENT_SNAPSHOTS_ASSET_NAME),
     datapackage_path: Path = Path("datapackage.json"),
     sha256sums_path: Path | None = None,
     repo: str = DEFAULT_REPO,
@@ -247,14 +267,7 @@ def render_release_notes(
         lines.append(
             f"| `{asset.name}` | {rows_label} | {size_label} | `{digest}` | {licence_label} | {url} |"
         )
-    upstream_licences = list(
-        dict.fromkeys(
-            licence
-            for asset in RELEASE_ASSETS
-            for licence in asset.licences
-            if licence not in (DEFAULT_DATA_LICENCE, VICE_COUNTY_LICENCE)
-        )
-    )
+    upstream_licences = _upstream_licences()
     upstream_licence_text = " and ".join(
         f"`{licence}` ({LICENCE_DEFS[licence]['title']})" for licence in upstream_licences
     )
@@ -304,8 +317,8 @@ def publish_calver_release(
     tag: str,
     repo: str = DEFAULT_REPO,
     dist_dir: Path = Path("dist"),
-    manifest_path: Path = Path("manifest.json"),
-    snapshots_path: Path = Path("enrichment_snapshots.json"),
+    manifest_path: Path = Path(MANIFEST_ASSET_NAME),
+    snapshots_path: Path = Path(ENRICHMENT_SNAPSHOTS_ASSET_NAME),
     datapackage_path: Path = Path("datapackage.json"),
     sha256sums_path: Path | None = None,
     prev_manifest_path: Path | None = None,
