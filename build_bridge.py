@@ -10,6 +10,7 @@ import sqlite3
 import subprocess
 import tempfile
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -314,12 +315,21 @@ def build_bridge_parquet(
 
     # Hydrate and SHA-256 verify every snapshot up front so mismatches fail before any join runs.
     cache_metas: dict[str, dict[str, Any]] = {}
+    resolved_enrichments: list[Enrichment] = []
     for enrichment in enrichments:
-        cache_metas[enrichment.domain] = store.ensure_subdivided_snapshot(
+        cache_meta = store.ensure_subdivided_snapshot(
             con,
             enrichment,
             snapshot_index=snapshot_index,
         )
+        cache_metas[enrichment.domain] = cache_meta
+        cache_path = Path(cache_meta["cache_parquet"])
+        resolved_enrichments.append(
+            enrichment
+            if cache_path == enrichment.cache_parquet
+            else replace(enrichment, cache_parquet=cache_path)
+        )
+    enrichments = resolved_enrichments
 
     max_grid_mtime = max(p.stat().st_mtime for _, _, p in grid_paths)
     domain_telemetry: dict[str, dict] = {}

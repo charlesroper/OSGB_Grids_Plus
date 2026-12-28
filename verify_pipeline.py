@@ -249,7 +249,10 @@ def check_datapackage(
         assert dp.get(pkg_key), f"{datapackage_path}: missing or empty package field {pkg_key!r}"
     if workspace.manifest_path.exists() and workspace.snapshots_index_path.exists():
         manifest = json.loads(workspace.manifest_path.read_text())
-        snapshots = json.loads(workspace.snapshots_index_path.read_text())
+        snapshots = _assert_store_check(
+            BoundarySnapshotStore(workspace).load_index,
+            workspace.snapshots_index_path,
+        )
         expected_source_urls = {s["path"] for s in collect_upstream_sources(manifest, snapshots)}
         dp_source_urls = {s.get("path") for s in dp["sources"] if isinstance(s, dict)}
         missing_sources = sorted(expected_source_urls - dp_source_urls)
@@ -340,9 +343,9 @@ def check_sha256sums(*, workspace: WorkspacePaths) -> None:
         _assert_sha256(disk_path, sums[filename], f"{sha256sums_path} {filename}")
 
 
-def _assert_store_check(fn: Any, *args: Any) -> Any:
+def _assert_store_check(fn: Any, *args: Any, **kwargs: Any) -> Any:
     try:
-        return fn(*args)
+        return fn(*args, **kwargs)
     except (FileNotFoundError, ValueError) as exc:
         raise AssertionError(str(exc)) from exc
 
@@ -361,7 +364,7 @@ def check_boundary_snapshots(
         assert domain_name in index_domains, (
             f"{index_path}: missing configured domain {domain_name!r}"
         )
-        entry = index_domains[domain_name]
+        entry = _assert_store_check(store.domain_entry, index, domain_name)
         sources = entry.get("sources")
         assert isinstance(sources, list) and sources, (
             f"{index_path}: domain {domain_name!r} missing sources"
@@ -372,15 +375,40 @@ def check_boundary_snapshots(
                 f"{index_path}: domain {domain_name!r} source must be an authoritative https:// URL, got {src_url!r}"
             )
         sub_meta = _assert_store_check(store.subdivided_meta, index, domain_name)
-        sub_path = workspace.resolve_path(Path(sub_meta["path"]))
+        sub_path = _assert_store_check(
+            store.snapshot_path,
+            sub_meta,
+            domain=domain_name,
+            kind="subdivided",
+        )
         max_pts = _assert_store_check(store.validate_subdivided_snapshot, con, sub_path)
-        _assert_sha256(sub_path, sub_meta["sha256"], str(index_path))
+        _assert_sha256(
+            sub_path,
+            _assert_store_check(
+                store.snapshot_sha256, sub_meta, domain=domain_name, kind="subdivided"
+            ),
+            str(index_path),
+        )
 
         intact_meta = _assert_store_check(store.intact_meta, index, domain_name)
-        intact_path = workspace.resolve_path(Path(intact_meta["path"]))
+        intact_path = _assert_store_check(
+            store.snapshot_path,
+            intact_meta,
+            domain=domain_name,
+            kind="intact",
+        )
         if intact_path.exists():
             _assert_store_check(store.validate_geoparquet_crs, con, intact_path)
-            _assert_sha256(intact_path, intact_meta["sha256"], str(index_path))
+            _assert_sha256(
+                intact_path,
+                _assert_store_check(
+                    store.snapshot_sha256,
+                    intact_meta,
+                    domain=domain_name,
+                    kind="intact",
+                ),
+                str(index_path),
+            )
         print(
             f"  [PASS] {sub_path}: EPSG:27700 | max {max_pts} vertices/fragment | SHA-256 parity OK"
         )
@@ -747,10 +775,9 @@ def _run_checks(con: duckdb.DuckDBPyConnection, workspace: WorkspacePaths) -> No
     print(f"  [PASS] {workspace.gpkg_path}: all 7 layers verified (EPSG:27700, exact row parity)")
 
     # 8. Star Schema bridge verification (Boundary Snapshots + Parquet + GPKG attributes table)
-    try:
-        configured_domains = [e.domain for e in store.load_enrichments(workspace.enrichments_path)]
-    except (FileNotFoundError, ValueError) as exc:
-        raise AssertionError(str(exc)) from exc
+    configured_domains = [
+        e.domain for e in _assert_store_check(store.load_enrichments, workspace.enrichments_path)
+    ]
     check_boundary_snapshots(con, configured_domains, workspace=workspace)
 
     b_total = _check_bridge_parquet(

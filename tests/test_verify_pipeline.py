@@ -342,7 +342,7 @@ def test_check_datapackage_and_sha256sums_consistency(tmp_path: Path, monkeypatc
     manifest_path = tmp_path / "manifest.json"
     manifest_path.write_text('{"schema_version": "1.0"}\n')
     snapshots_path = tmp_path / "enrichment_snapshots.json"
-    snapshots_path.write_text('{"schema_version": "1.0"}\n')
+    snapshots_path.write_text('{"schema_version": "1.0", "domains": {}}\n')
     dp_path = tmp_path / "datapackage.json"
     sums_path = dist_dir / "SHA256SUMS"
 

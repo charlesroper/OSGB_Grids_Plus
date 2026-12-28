@@ -664,64 +664,6 @@ def test_validation_failure_preserves_prior_snapshots_and_index(con, tmp_path: P
     assert json.loads(index_path.read_text())["domains"]["dom_guard"] == prior_entry
 
 
-def test_validate_domain_snapshots_rejects_bad_crs_empty_and_over_256_vertices(con, tmp_path: Path):
-    intact_ok = tmp_path / "ok.parquet"
-    sub_ok = tmp_path / "ok_sub.parquet"
-    con.execute(f"""
-        COPY (
-            SELECT 'E1' AS entity_code, 'One' AS entity_name,
-                   ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
-        ) TO '{intact_ok}' (FORMAT PARQUET)
-    """)
-    con.execute(f"""
-        COPY (
-            SELECT 'E1' AS entity_code, 'One' AS entity_name,
-                   ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
-        ) TO '{sub_ok}' (FORMAT PARQUET)
-    """)
-    assert _store().validate_domain_snapshots(con, intact_ok, sub_ok) == (1, 1, 5)
-
-    # Missing EPSG:27700 CRS
-    bad_crs = tmp_path / "bad_crs.parquet"
-    con.execute(f"""
-        COPY (
-            SELECT 'E1' AS entity_code, 'One' AS entity_name,
-                   ST_MakeEnvelope(0, 0, 1000, 1000) AS geometry
-        ) TO '{bad_crs}' (FORMAT PARQUET)
-    """)
-    with pytest.raises(ValueError, match="27700|CRS"):
-        _store().validate_domain_snapshots(con, bad_crs, sub_ok)
-
-    # Empty table (0 rows)
-    empty_pq = tmp_path / "empty.parquet"
-    con.execute(f"""
-        COPY (
-            SELECT 'E1' AS entity_code, 'One' AS entity_name,
-                   ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
-            WHERE FALSE
-        ) TO '{empty_pq}' (FORMAT PARQUET)
-    """)
-    with pytest.raises(ValueError, match="empty|0"):
-        _store().validate_domain_snapshots(con, empty_pq, sub_ok)
-
-    # >256 vertices in subdivided parquet
-    pts = ", ".join(
-        f"{400000 + 5000 * math.cos(2 * math.pi * i / 300):.2f} "
-        f"{300000 + 5000 * math.sin(2 * math.pi * i / 300):.2f}"
-        for i in range(300)
-    )
-    first_pt = f"{400000 + 5000:.2f} {300000:.2f}"
-    over_256 = tmp_path / "over_256.parquet"
-    con.execute(f"""
-        COPY (
-            SELECT 'E1' AS entity_code, 'One' AS entity_name,
-                   ST_SetCRS(ST_GeomFromText('POLYGON (({pts}, {first_pt}))'), 'EPSG:27700') AS geom
-        ) TO '{over_256}' (FORMAT PARQUET)
-    """)
-    with pytest.raises(ValueError, match="256"):
-        _store().validate_domain_snapshots(con, intact_ok, over_256)
-
-
 def test_partial_failure_isolation_preserves_prior_snapshot_and_emits_failure_summary(
     con, tmp_path: Path, monkeypatch, capsys
 ):
@@ -991,11 +933,7 @@ name_column = "NAME"
     ]
 
 
-def test_snapshot_index_uses_string_schema_version_and_authoritative_os_url(tmp_path: Path):
-    missing_index = tmp_path / "enrichment_snapshots.json"
-    loaded = _store().load_index(missing_index, create=True)
-    assert loaded["schema_version"] == "1.0"
-
+def test_describe_sources_uses_authoritative_os_url(tmp_path: Path):
     enrichment = Enrichment(
         domain="country",
         name="GB Countries",

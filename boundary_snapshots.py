@@ -108,7 +108,11 @@ class BoundarySnapshotStore:
     downloader: Downloader = _download_url
 
     def load_enrichments(self, path: Path | None = None) -> list[Enrichment]:
-        registry_path = path if path is not None else self.workspace.enrichments_path
+        registry_path = (
+            self.workspace.resolve_path(path)
+            if path is not None
+            else self.workspace.enrichments_path
+        )
         data = tomllib.loads(registry_path.read_text())
         raw_entries = data.get("enrichments", [])
         if not isinstance(raw_entries, list) or not raw_entries:
@@ -254,7 +258,11 @@ class BoundarySnapshotStore:
         return entries
 
     def load_index(self, path: Path | None = None, *, create: bool = False) -> dict[str, Any]:
-        index_path = path if path is not None else self.workspace.snapshots_index_path
+        index_path = (
+            self.workspace.resolve_path(path)
+            if path is not None
+            else self.workspace.snapshots_index_path
+        )
         if not index_path.exists():
             if create:
                 return {"schema_version": "1.0", "updated_at": None, "domains": {}}
@@ -277,7 +285,11 @@ class BoundarySnapshotStore:
         return data
 
     def save_index(self, index: dict[str, Any], path: Path | None = None) -> None:
-        index_path = path if path is not None else self.workspace.snapshots_index_path
+        index_path = (
+            self.workspace.resolve_path(path)
+            if path is not None
+            else self.workspace.snapshots_index_path
+        )
         atomic_write_text(index_path, json.dumps(index, indent=2) + "\n")
 
     def domain_entry(self, index: dict[str, Any], domain: str) -> dict[str, Any]:
@@ -299,6 +311,27 @@ class BoundarySnapshotStore:
         if not isinstance(meta, dict):
             raise ValueError(f"Domain {domain!r} missing from snapshot index")
         return meta
+
+    def snapshot_sha256(self, meta: dict[str, Any], *, domain: str, kind: str) -> str:
+        expected_sha = meta.get("sha256")
+        if not isinstance(expected_sha, str) or not expected_sha:
+            raise ValueError(f"Domain {domain!r} snapshot entry missing {kind}.sha256")
+        return expected_sha
+
+    def snapshot_path(
+        self,
+        meta: dict[str, Any],
+        *,
+        domain: str,
+        kind: str,
+        default: Path | None = None,
+    ) -> Path:
+        raw_path = meta.get("path")
+        if isinstance(raw_path, str) and raw_path:
+            return self.workspace.resolve_path(Path(raw_path))
+        if default is not None:
+            return default
+        raise ValueError(f"Domain {domain!r} snapshot entry missing {kind}.path")
 
     def _ensure_snapshot_file(
         self,
@@ -345,7 +378,7 @@ class BoundarySnapshotStore:
         *,
         snapshot_index: dict[str, Any] | None = None,
     ) -> Path:
-        default_path = enrichment.cache_parquet.with_name(f"{enrichment.domain}.parquet")
+        default_path = enrichment.intact_parquet
         if snapshot_index is None:
             if not default_path.exists():
                 raise FileNotFoundError(
@@ -355,15 +388,13 @@ class BoundarySnapshotStore:
             return default_path
 
         intact_meta = self.intact_meta(snapshot_index, enrichment.domain)
-        expected_sha = intact_meta.get("sha256")
-        if not isinstance(expected_sha, str) or not expected_sha:
-            raise ValueError(f"Domain {enrichment.domain!r} snapshot entry missing intact.sha256")
+        expected_sha = self.snapshot_sha256(intact_meta, domain=enrichment.domain, kind="intact")
         filename = intact_meta.get("filename") or default_path.name
-        raw_path = intact_meta.get("path")
-        intact_path = (
-            self.workspace.resolve_path(Path(raw_path))
-            if isinstance(raw_path, str) and raw_path
-            else default_path
+        intact_path = self.snapshot_path(
+            intact_meta,
+            domain=enrichment.domain,
+            kind="intact",
+            default=default_path,
         )
         self._ensure_snapshot_file(
             intact_path,
@@ -385,17 +416,22 @@ class BoundarySnapshotStore:
         hydrated = False
         hydrate_seconds = 0.0
 
+        sub_path = enrichment.cache_parquet
         if snapshot_index is not None:
             entry = self.domain_entry(snapshot_index, enrichment.domain)
             sub_meta = self.subdivided_meta(snapshot_index, enrichment.domain)
-            expected_sha = sub_meta.get("sha256")
-            if not isinstance(expected_sha, str) or not expected_sha:
-                raise ValueError(
-                    f"Domain {enrichment.domain!r} snapshot entry missing subdivided.sha256"
-                )
+            expected_sha = self.snapshot_sha256(
+                sub_meta, domain=enrichment.domain, kind="subdivided"
+            )
             filename = sub_meta.get("filename") or enrichment.cache_parquet.name
+            sub_path = self.snapshot_path(
+                sub_meta,
+                domain=enrichment.domain,
+                kind="subdivided",
+                default=enrichment.cache_parquet,
+            )
             actual_sha, hydrated, hydrate_seconds = self._ensure_snapshot_file(
-                enrichment.cache_parquet,
+                sub_path,
                 expected_sha=expected_sha,
                 filename=filename,
                 domain=enrichment.domain,
@@ -403,18 +439,18 @@ class BoundarySnapshotStore:
             fragments = entry.get("fragments")
             max_vertices = entry.get("max_vertices")
         else:
-            if not enrichment.cache_parquet.exists():
+            if not sub_path.exists():
                 raise FileNotFoundError(
-                    f"Missing subdivided Boundary Snapshot: {enrichment.cache_parquet} "
+                    f"Missing subdivided Boundary Snapshot: {sub_path} "
                     "(provide snapshot_index to hydrate)"
                 )
-            actual_sha = sha256_file(enrichment.cache_parquet)
+            actual_sha = sha256_file(sub_path)
 
         if fragments is None or max_vertices is None:
             stats = con.execute(
                 f"""
                 SELECT COUNT(*), COALESCE(MAX(ST_NPoints(geom)), 0)
-                FROM read_parquet('{enrichment.cache_parquet}')
+                FROM read_parquet('{sub_path}')
                 """
             ).fetchone()
             assert stats is not None
@@ -422,7 +458,7 @@ class BoundarySnapshotStore:
 
         return {
             "domain": enrichment.domain,
-            "cache_parquet": str(enrichment.cache_parquet),
+            "cache_parquet": str(sub_path),
             "cache_sha256": actual_sha,
             "fragments": int(fragments),
             "max_vertices": int(max_vertices),

@@ -161,7 +161,7 @@ class WorkspacePaths:
 
     @property
     def gpkg_path(self) -> Path:
-        return self.dist_dir / "osgb_grids.gpkg"
+        return self.dist_dir / RELEASE_ASSETS_BY_KEY["osgb_grids_gpkg"].filename
 
     @property
     def vice_county_gpkg_path(self) -> Path:
