@@ -13,16 +13,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from boundary_snapshots import BoundarySnapshotStore, Enrichment
 from fetch_boundaries import MARINE_SOURCES, OS_BDLINE_API
-from fetch_enrichments import (
-    ENRICHMENTS_PATH,
-    SNAPSHOTS_INDEX_PATH,
-    Enrichment,
-    load_enrichments,
-    load_snapshot_index,
-)
-
-MANIFEST_PATH = Path("manifest.json")
+from pipeline_common import WorkspacePaths
 
 
 @dataclass(frozen=True)
@@ -315,16 +308,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Check upstream UK agency endpoints for boundary or Domain updates."
     )
-    parser.add_argument(
-        "--manifest", type=Path, default=MANIFEST_PATH, help="Path to manifest.json"
-    )
-    parser.add_argument(
-        "--registry", type=Path, default=ENRICHMENTS_PATH, help="Path to enrichments.toml"
-    )
+    parser.add_argument("--manifest", type=Path, default=None, help="Path to manifest.json")
+    parser.add_argument("--registry", type=Path, default=None, help="Path to enrichments.toml")
     parser.add_argument(
         "--snapshots-index",
         type=Path,
-        default=SNAPSHOTS_INDEX_PATH,
+        default=None,
         help="Path to enrichment_snapshots.json",
     )
     parser.add_argument(
@@ -338,9 +327,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    manifest = json.loads(args.manifest.read_text()) if args.manifest.exists() else {}
-    enrichments = load_enrichments(args.registry)
-    snapshot_index = load_snapshot_index(args.snapshots_index)
+    store = BoundarySnapshotStore(WorkspacePaths())
+    manifest_path = args.manifest if args.manifest is not None else store.workspace.manifest_path
+    registry_path = args.registry if args.registry is not None else store.workspace.enrichments_path
+    index_path = (
+        args.snapshots_index
+        if args.snapshots_index is not None
+        else store.workspace.snapshots_index_path
+    )
+    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    enrichments = store.load_enrichments(registry_path)
+    snapshot_index = store.load_index(index_path)
 
     report = check_all_upstream(manifest, enrichments, snapshot_index, force=args.force)
     if args.json_out is not None:

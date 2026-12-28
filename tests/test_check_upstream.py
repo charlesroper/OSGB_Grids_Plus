@@ -7,18 +7,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import boundary_snapshots
 import check_upstream
 import fetch_boundaries
-import fetch_enrichments
 
 
 def _iso_to_ms(ts: str) -> int:
     return int(datetime.fromisoformat(ts).timestamp() * 1000)
 
 
-def _sample_enrichments() -> list[fetch_enrichments.Enrichment]:
+def _sample_enrichments() -> list[boundary_snapshots.Enrichment]:
     return [
-        fetch_enrichments.Enrichment(
+        boundary_snapshots.Enrichment(
             domain="country",
             name="GB Countries",
             source_type="gpkg",
@@ -29,7 +29,7 @@ def _sample_enrichments() -> list[fetch_enrichments.Enrichment]:
             name_column="Name",
             layer="country_region",
         ),
-        fetch_enrichments.Enrichment(
+        boundary_snapshots.Enrichment(
             domain="county_unitary",
             name="Counties",
             source_type="gpkg",
@@ -40,7 +40,7 @@ def _sample_enrichments() -> list[fetch_enrichments.Enrichment]:
             name_column="Name",
             layers=("county", "district_borough_unitary"),
         ),
-        fetch_enrichments.Enrichment(
+        boundary_snapshots.Enrichment(
             domain="westminster_const",
             name="Constituencies",
             source_type="gpkg",
@@ -51,7 +51,7 @@ def _sample_enrichments() -> list[fetch_enrichments.Enrichment]:
             name_column="Name",
             layer="westminster_const",
         ),
-        fetch_enrichments.Enrichment(
+        boundary_snapshots.Enrichment(
             domain="itl1",
             name="ITL1",
             source_type="featureserver",
@@ -62,7 +62,7 @@ def _sample_enrichments() -> list[fetch_enrichments.Enrichment]:
             name_column="ITL121NM",
             where="ITL121CD <> 'TLN'",
         ),
-        fetch_enrichments.Enrichment(
+        boundary_snapshots.Enrichment(
             domain="national_park",
             name="National Parks",
             source_type="featureserver",
@@ -72,7 +72,7 @@ def _sample_enrichments() -> list[fetch_enrichments.Enrichment]:
             code_column="NPARK22CD",
             name_column="NPARK22NM",
         ),
-        fetch_enrichments.Enrichment(
+        boundary_snapshots.Enrichment(
             domain="national_landscape",
             name="National Landscapes",
             source_type="composite",
@@ -82,13 +82,13 @@ def _sample_enrichments() -> list[fetch_enrichments.Enrichment]:
             code_column="entity_code",
             name_column="entity_name",
             sources=(
-                fetch_enrichments.CompositeSource(
+                boundary_snapshots.CompositeSource(
                     source="https://example.test/enl/FeatureServer/0/query",
                     code_column="CODE",
                     name_column="NAME",
                     code_prefix="ENL-",
                 ),
-                fetch_enrichments.CompositeSource(
+                boundary_snapshots.CompositeSource(
                     source="https://example.test/snsa/MapServer/3/query",
                     code_column="nsacode",
                     name_column="nsaname",
@@ -96,7 +96,7 @@ def _sample_enrichments() -> list[fetch_enrichments.Enrichment]:
                 ),
             ),
         ),
-        fetch_enrichments.Enrichment(
+        boundary_snapshots.Enrichment(
             domain="vice_county",
             name="Vice Counties",
             source_type="shapefile",
@@ -125,7 +125,7 @@ def _sample_manifest(fetched_at: str = "2026-12-15T03:00:00+00:00") -> dict[str,
 
 def _sample_snapshots(fetched_at: str = "2026-12-15T20:00:00+00:00") -> dict[str, Any]:
     return {
-        "schema_version": 1,
+        "schema_version": "1.0",
         "domains": {
             "country": {"fetched_at": fetched_at, "entity_count": 3},
             "county_unitary": {"fetched_at": fetched_at, "entity_count": 207},
@@ -355,7 +355,11 @@ def test_cli_main_writes_json_out(tmp_path: Path, monkeypatch):
     toml_path.write_text("[[enrichments]]\n")
     json_out = tmp_path / "probe.json"
 
-    monkeypatch.setattr(check_upstream, "load_enrichments", lambda _p: _sample_enrichments())
+    monkeypatch.setattr(
+        boundary_snapshots.BoundarySnapshotStore,
+        "load_enrichments",
+        lambda self, path=None: _sample_enrichments(),
+    )
     monkeypatch.setattr(check_upstream, "default_fetch_json", _make_fetcher(responses, counts))
 
     rc = check_upstream.main(

@@ -9,7 +9,6 @@ import json
 import subprocess
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
 import duckdb
 import terrio
@@ -21,17 +20,13 @@ from pipeline_common import (
     GRID_RESOLUTIONS,
     LATEST_DOWNLOAD_URL,
     LATEST_RELEASE_TAG,
+    WorkspacePaths,
     dataset_version,
     parquet_kv_metadata_sql,
     sha256_file,
 )
 from pipeline_common import open_duckdb as _open_duckdb
 
-BOUNDARY_CACHE = Path("data/cache/gb_12nm_subdivided.parquet")
-RAW_META_PATH = Path("data/cache/boundary_sources.json")
-DIST_DIR = Path("dist")
-GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
-MANIFEST_PATH = Path("manifest.json")
 GRID_ATTRIBUTION = (
     f"{ATTRIBUTION_PREFIX} Contains Ordnance Survey, Marine Management Organisation (MMO), "
     "Welsh National Marine Plan, and Marine Scotland data © Crown copyright and database right "
@@ -109,33 +104,40 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = None) -> None:
     args = parse_args(argv)
-    if not BOUNDARY_CACHE.exists():
+    workspace = workspace if workspace is not None else WorkspacePaths()
+    if not workspace.boundary_cache.exists():
         raise FileNotFoundError(
-            f"Missing subdivided boundary cache at {BOUNDARY_CACHE}. Run fetch_boundaries.py first."
+            f"Missing subdivided boundary cache at {workspace.boundary_cache}. Run fetch_boundaries.py first."
         )
 
-    DIST_DIR.mkdir(parents=True, exist_ok=True)
-    if GPKG_PATH.exists():
-        GPKG_PATH.unlink()
+    workspace.dist_dir.mkdir(parents=True, exist_ok=True)
+    if workspace.gpkg_path.exists():
+        workspace.gpkg_path.unlink()
 
     t_total = time.perf_counter()
     with contextlib.closing(open_duckdb()) as con:
-        _run_build(con, full_extent=args.full_extent, t_total=t_total)
+        _run_build(con, workspace, full_extent=args.full_extent, t_total=t_total)
 
 
-def _run_build(con: duckdb.DuckDBPyConnection, *, full_extent: bool, t_total: float) -> None:
+def _run_build(
+    con: duckdb.DuckDBPyConnection,
+    workspace: WorkspacePaths,
+    *,
+    full_extent: bool,
+    t_total: float,
+) -> None:
     join_kind = "LEFT JOIN" if full_extent else "JOIN"
 
     con.execute(f"""
         CREATE TABLE boundaries AS
-        SELECT country, geom FROM read_parquet('{BOUNDARY_CACHE}')
+        SELECT country, geom FROM read_parquet('{workspace.boundary_cache}')
     """)
     b_row = con.execute("SELECT COUNT(*) FROM boundaries").fetchone()
     assert b_row is not None
     b_rows = b_row[0]
-    print(f"Loaded {b_rows:,} subdivided boundary fragments from {BOUNDARY_CACHE}")
+    print(f"Loaded {b_rows:,} subdivided boundary fragments from {workspace.boundary_cache}")
 
     # Stage 1: active 100km squares intersecting GB 12NM (>= 1.0 m^2), or all 91 in --full-extent
     t0 = time.perf_counter()
@@ -184,7 +186,7 @@ def _run_build(con: duckdb.DuckDBPyConnection, *, full_extent: bool, t_total: fl
 
     for idx, (layer_name, size, macro_name) in enumerate(LAYERS):
         t_layer = time.perf_counter()
-        parquet_path = DIST_DIR / f"{layer_name}.parquet"
+        parquet_path = workspace.dist_dir / f"{layer_name}.parquet"
 
         if size == 100_000:
             select_sql = f"""
@@ -275,7 +277,14 @@ def _run_build(con: duckdb.DuckDBPyConnection, *, full_extent: bool, t_total: fl
 
         # Package into multi-layer GeoPackage via Terrio
         t_gpkg = time.perf_counter()
-        cmd = ["terrio", "convert", str(parquet_path), str(GPKG_PATH), "--nln", layer_name]
+        cmd = [
+            "terrio",
+            "convert",
+            str(parquet_path),
+            str(workspace.gpkg_path),
+            "--nln",
+            layer_name,
+        ]
         if idx > 0:
             cmd.append("--append")
         subprocess.run(cmd, check=True)
@@ -291,11 +300,15 @@ def _run_build(con: duckdb.DuckDBPyConnection, *, full_extent: bool, t_total: fl
             "gpkg_append_seconds": round(gpkg_elapsed, 3),
         }
 
-    gpkg_size_mb = GPKG_PATH.stat().st_size / (1024 * 1024)
+    gpkg_size_mb = workspace.gpkg_path.stat().st_size / (1024 * 1024)
     total_elapsed = time.perf_counter() - t_total
-    print(f"Packaged {GPKG_PATH} ({gpkg_size_mb:.2f} MB) | total pipeline: {total_elapsed:.2f}s")
+    print(
+        f"Packaged {workspace.gpkg_path} ({gpkg_size_mb:.2f} MB) | total pipeline: {total_elapsed:.2f}s"
+    )
 
-    upstream_meta = json.loads(RAW_META_PATH.read_text()) if RAW_META_PATH.exists() else {}
+    upstream_meta = (
+        json.loads(workspace.raw_meta_path.read_text()) if workspace.raw_meta_path.exists() else {}
+    )
     manifest = {
         "schema_version": "1.0",
         "extent": "full" if full_extent else "gb_12nm",
@@ -309,24 +322,24 @@ def _run_build(con: duckdb.DuckDBPyConnection, *, full_extent: bool, t_total: fl
             "terrio": getattr(terrio, "__version__", "unknown"),
         },
         "boundary_cache": {
-            "path": str(BOUNDARY_CACHE),
+            "path": str(workspace.boundary_cache),
             "subdivided_fragments": b_rows,
-            "size_bytes": BOUNDARY_CACHE.stat().st_size,
-            "sha256": sha256_file(BOUNDARY_CACHE),
+            "size_bytes": workspace.boundary_cache.stat().st_size,
+            "sha256": sha256_file(workspace.boundary_cache),
         },
         "upstream_sources": upstream_meta,
         "outputs": {
             **outputs_meta,
             "osgb_grids_gpkg": {
-                "path": str(GPKG_PATH),
-                "size_bytes": GPKG_PATH.stat().st_size,
-                "sha256": sha256_file(GPKG_PATH),
+                "path": str(workspace.gpkg_path),
+                "size_bytes": workspace.gpkg_path.stat().st_size,
+                "sha256": sha256_file(workspace.gpkg_path),
                 "licence": DEFAULT_DATA_LICENCE,
             },
         },
     }
-    MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n")
-    print(f"Wrote {MANIFEST_PATH}")
+    workspace.manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    print(f"Wrote {workspace.manifest_path}")
 
 
 if __name__ == "__main__":

@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import contextlib
-import io
 import json
 import sqlite3
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -16,6 +14,8 @@ import terrio
 import benchmark_subdivide
 import build_bridge
 import verify_pipeline
+from boundary_snapshots import BoundarySnapshotStore, Enrichment
+from pipeline_common import WorkspacePaths
 
 
 @pytest.fixture(scope="module")
@@ -23,304 +23,6 @@ def con():
     conn = build_bridge.open_duckdb()
     yield conn
     conn.close()
-
-
-def test_real_enrichments_toml_is_valid():
-    repo_toml = Path(__file__).resolve().parent.parent / "enrichments.toml"
-    entries = build_bridge.load_enrichments(repo_toml)
-    assert {
-        "country",
-        "county_unitary",
-        "itl1",
-        "westminster_const",
-        "national_park",
-        "national_landscape",
-        "vice_county",
-    } <= {e.domain for e in entries}
-
-
-def test_load_enrichments_parses_valid_registry(tmp_path: Path):
-    toml_path = tmp_path / "enrichments.toml"
-    toml_path.write_text(
-        """
-[[enrichments]]
-domain = "country"
-name = "GB Countries (Onshore)"
-source_type = "gpkg"
-source = "data/raw/bdline_gb.gpkg"
-layer = "country_region"
-raw_parquet = "data/raw/country_region.parquet"
-cache_parquet = "data/cache/enrichments/country_subdivided.parquet"
-code_column = "Census_Code"
-name_column = "Name"
-where = "lower(Name) IN ('england', 'wales', 'scotland')"
-licence = "OGL v3.0"
-""".strip()
-        + "\n"
-    )
-
-    entries = build_bridge.load_enrichments(toml_path)
-    assert len(entries) == 1
-    entry = entries[0]
-    assert entry.domain == "country"
-    assert entry.source_type == "gpkg"
-    assert entry.layer == "country_region"
-    assert entry.code_column == "Census_Code"
-    assert entry.name_column == "Name"
-    assert entry.where == "lower(Name) IN ('england', 'wales', 'scotland')"
-
-
-def test_load_enrichments_parses_multilayer_gpkg_and_featureserver(tmp_path: Path):
-    toml_path = tmp_path / "enrichments.toml"
-    toml_path.write_text(
-        """
-[[enrichments]]
-domain = "county_unitary"
-name = "Counties and Unitary Authorities"
-source_type = "gpkg"
-source = "data/raw/bdline_gb.gpkg"
-layers = ["county", "district_borough_unitary"]
-raw_parquet = "data/raw/county_unitary.parquet"
-cache_parquet = "data/cache/enrichments/county_unitary_subdivided.parquet"
-code_column = "Census_Code"
-name_column = "Name"
-where = "Area_Code IN ('CTY', 'UTA', 'MTD', 'LBO')"
-
-[[enrichments]]
-domain = "itl1"
-name = "ITL1 Regions"
-source_type = "featureserver"
-source = "https://services1.arcgis.com/example/FeatureServer/0/query"
-raw_parquet = "data/raw/itl1.parquet"
-cache_parquet = "data/cache/enrichments/itl1_subdivided.parquet"
-code_column = "ITL121CD"
-name_column = "ITL121NM"
-where = "ITL121CD <> 'TLN'"
-""".strip()
-        + "\n"
-    )
-
-    entries = build_bridge.load_enrichments(toml_path)
-    assert len(entries) == 2
-
-    ctyua, itl1 = entries
-    assert ctyua.gpkg_layers == ("county", "district_borough_unitary")
-    assert ctyua.source == "data/raw/bdline_gb.gpkg"
-
-    assert itl1.source_type == "featureserver"
-    assert itl1.source == "https://services1.arcgis.com/example/FeatureServer/0/query"
-    assert itl1.raw_parquet == Path("data/raw/itl1.parquet")
-
-
-def test_load_enrichments_parses_composite_sources(tmp_path: Path):
-    toml_path = tmp_path / "enrichments.toml"
-    toml_path.write_text(
-        """
-[[enrichments]]
-domain = "national_landscape"
-name = "National Landscapes & Scottish NSAs"
-source_type = "composite"
-raw_parquet = "data/raw/national_landscape.parquet"
-cache_parquet = "data/cache/enrichments/national_landscape_subdivided.parquet"
-licence = "OGL v3.0"
-
-[[enrichments.sources]]
-source = "https://services.arcgis.com/example/England_AONB/FeatureServer/0/query"
-code_column = "CODE"
-name_column = "NAME"
-code_prefix = "ENL-"
-
-[[enrichments.sources]]
-source = "https://services.arcgis.com/example/Wales_AONB/FeatureServer/0/query"
-code_column = "ISIS_ID"
-name_column = "AONB_NAME"
-where = "AONB_NAME NOT LIKE 'WYE VALLEY%'"
-code_prefix = "WNL-"
-""".strip()
-        + "\n"
-    )
-
-    entries = build_bridge.load_enrichments(toml_path)
-    assert len(entries) == 1
-    entry = entries[0]
-    assert entry.domain == "national_landscape"
-    assert entry.source_type == "composite"
-    assert entry.code_column == "entity_code"
-    assert entry.name_column == "entity_name"
-    assert len(entry.sources) == 2
-    assert entry.sources[0].code_prefix == "ENL-"
-    assert entry.sources[0].where is None
-    assert entry.sources[1].code_column == "ISIS_ID"
-    assert entry.sources[1].where == "AONB_NAME NOT LIKE 'WYE VALLEY%'"
-    assert entry.sources[1].code_prefix == "WNL-"
-
-
-@pytest.mark.parametrize(
-    ("body", "match"),
-    [
-        (
-            '[[enrichments]]\ndomain = "x"\n',
-            "missing required",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "bad"
-name = "Bad"
-source_type = "wfs"
-source = "https://example.com/wfs"
-raw_parquet = "a.parquet"
-cache_parquet = "c.parquet"
-code_column = "code"
-name_column = "name"
-""",
-            "unsupported source_type",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "dup"
-name = "One"
-source_type = "parquet"
-source = "a.parquet"
-cache_parquet = "c1.parquet"
-code_column = "code"
-name_column = "name"
-
-[[enrichments]]
-domain = "dup"
-name = "Two"
-source_type = "parquet"
-source = "b.parquet"
-cache_parquet = "c2.parquet"
-code_column = "code"
-name_column = "name"
-""",
-            "duplicate domain",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "gpkg_no_layer"
-name = "Missing layer"
-source_type = "gpkg"
-source = "a.gpkg"
-raw_parquet = "a.parquet"
-cache_parquet = "c.parquet"
-code_column = "code"
-name_column = "name"
-""",
-            "requires exactly one of 'layer' or 'layers'",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "gpkg_both_layers"
-name = "Both layer and layers"
-source_type = "gpkg"
-source = "a.gpkg"
-layer = "l1"
-layers = ["l1", "l2"]
-raw_parquet = "a.parquet"
-cache_parquet = "c.parquet"
-code_column = "code"
-name_column = "name"
-""",
-            "requires exactly one of 'layer' or 'layers'",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "fs_no_raw"
-name = "Missing raw_parquet"
-source_type = "featureserver"
-source = "https://services1.arcgis.com/example/FeatureServer/0/query"
-cache_parquet = "c.parquet"
-code_column = "code"
-name_column = "name"
-""",
-            "requires 'raw_parquet'",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "fs_bad_url"
-name = "Bad URL"
-source_type = "featureserver"
-source = "data/raw/local.json"
-raw_parquet = "a.parquet"
-cache_parquet = "c.parquet"
-code_column = "code"
-name_column = "name"
-""",
-            r"http\(s\)://",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "comp_no_sources"
-name = "Empty Composite"
-source_type = "composite"
-raw_parquet = "a.parquet"
-cache_parquet = "c.parquet"
-""",
-            "requires non-empty 'sources'",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "comp_bad_sub"
-name = "Bad Sub-source"
-source_type = "composite"
-raw_parquet = "a.parquet"
-cache_parquet = "c.parquet"
-
-[[enrichments.sources]]
-source = "local.json"
-code_column = "CODE"
-name_column = "NAME"
-""",
-            r"http\(s\)://",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "comp_missing_col"
-name = "Missing Sub-source Field"
-source_type = "composite"
-raw_parquet = "a.parquet"
-cache_parquet = "c.parquet"
-
-[[enrichments.sources]]
-source = "https://services.arcgis.com/example/FeatureServer/0/query"
-code_column = "CODE"
-""",
-            "missing required fields",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "comp_top_where"
-name = "Top-level Where"
-source_type = "composite"
-raw_parquet = "a.parquet"
-cache_parquet = "c.parquet"
-where = "CODE = '1'"
-
-[[enrichments.sources]]
-source = "https://services.arcgis.com/example/FeatureServer/0/query"
-code_column = "CODE"
-name_column = "NAME"
-""",
-            "does not support top-level 'where'",
-        ),
-    ],
-)
-def test_load_enrichments_rejects_invalid_configs(tmp_path: Path, body: str, match: str):
-    toml_path = tmp_path / "enrichments.toml"
-    toml_path.write_text(body.strip() + "\n")
-    with pytest.raises(ValueError, match=match):
-        build_bridge.load_enrichments(toml_path)
 
 
 def _write_subdivided_snapshot(con, path: Path, select_sql: str) -> None:
@@ -334,8 +36,8 @@ def _make_enrichment(
     name: str = "Test Domain",
     *,
     licence: str = "OGL v3.0",
-) -> build_bridge.Enrichment:
-    return build_bridge.Enrichment(
+) -> Enrichment:
+    return Enrichment(
         domain=domain,
         name=name,
         source_type="parquet",
@@ -349,7 +51,9 @@ def _make_enrichment(
 
 
 def test_build_domain_bridge_sliver_filter_coverage_and_offshore(con, tmp_path: Path):
-    grids_dir = tmp_path / "dist"
+    workspace = WorkspacePaths(tmp_path)
+    store = BoundarySnapshotStore(workspace)
+    grids_dir = workspace.dist_dir
     grids_dir.mkdir()
     cache_pq = tmp_path / "cache_entities.parquet"
 
@@ -402,12 +106,12 @@ def test_build_domain_bridge_sliver_filter_coverage_and_offshore(con, tmp_path: 
 
     enrichment = _make_enrichment("test_admin", cache_pq, "Test Admin")
 
-    out_pq = tmp_path / "bridge.parquet"
+    out_pq = workspace.bridge_parquet
     build_bridge.build_bridge_parquet(
         con,
         [enrichment],
-        grids_dir=grids_dir,
-        output_path=out_pq,
+        workspace=workspace,
+        store=store,
         resolutions=[("1km", 1_000)],
     )
 
@@ -438,9 +142,11 @@ def test_build_domain_bridge_sliver_filter_coverage_and_offshore(con, tmp_path: 
 
 
 def test_build_bridge_parquet_reuses_per_domain_cache(con, tmp_path: Path):
-    grids_dir = tmp_path / "dist"
+    workspace = WorkspacePaths(tmp_path)
+    store = BoundarySnapshotStore(workspace)
+    grids_dir = workspace.dist_dir
     grids_dir.mkdir()
-    bridge_cache = tmp_path / "bridge_cache"
+    bridge_cache = workspace.bridge_cache_dir
     cache_a = tmp_path / "cache_a.parquet"
     cache_b = tmp_path / "cache_b.parquet"
     grid_1km = grids_dir / "bng_grid_1km.parquet"
@@ -471,12 +177,11 @@ def test_build_bridge_parquet_reuses_per_domain_cache(con, tmp_path: Path):
     dom_a = _make_enrichment("dom_a", cache_a, "Domain A")
     dom_b = _make_enrichment("dom_b", cache_b, "Domain B")
 
-    out_pq = tmp_path / "bridge.parquet"
     t1 = build_bridge.build_bridge_parquet(
         con,
         [dom_a],
-        grids_dir=grids_dir,
-        output_path=out_pq,
+        workspace=workspace,
+        store=store,
         resolutions=[("1km", 1_000)],
         bridge_cache_dir=bridge_cache,
     )
@@ -489,8 +194,8 @@ def test_build_bridge_parquet_reuses_per_domain_cache(con, tmp_path: Path):
     t2 = build_bridge.build_bridge_parquet(
         con,
         [dom_a, dom_b],
-        grids_dir=grids_dir,
-        output_path=out_pq,
+        workspace=workspace,
+        store=store,
         resolutions=[("1km", 1_000)],
         bridge_cache_dir=bridge_cache,
     )
@@ -502,8 +207,8 @@ def test_build_bridge_parquet_reuses_per_domain_cache(con, tmp_path: Path):
     t3 = build_bridge.build_bridge_parquet(
         con,
         [dom_a, dom_b],
-        grids_dir=grids_dir,
-        output_path=out_pq,
+        workspace=workspace,
+        store=store,
         resolutions=[("1km", 1_000)],
         bridge_cache_dir=bridge_cache,
         force=True,
@@ -513,7 +218,9 @@ def test_build_bridge_parquet_reuses_per_domain_cache(con, tmp_path: Path):
 
 
 def test_build_bridge_splits_vice_county_and_writes_entities_lookup(con, tmp_path: Path):
-    grids_dir = _setup_grid_1km(con, tmp_path)
+    workspace = WorkspacePaths(tmp_path)
+    store = BoundarySnapshotStore(workspace)
+    _setup_grid_1km(con, tmp_path)
     country_cache = tmp_path / "country_subdivided.parquet"
     vice_cache = tmp_path / "vice_county_subdivided.parquet"
     _write_subdivided_snapshot(
@@ -541,14 +248,14 @@ def test_build_bridge_splits_vice_county_and_writes_entities_lookup(con, tmp_pat
     country = _make_enrichment("country", country_cache, "Country")
     vice_county = _make_enrichment("vice_county", vice_cache, "Vice County", licence="GPL-3.0")
 
-    primary_pq = tmp_path / "bng_admin_bridge.parquet"
-    vice_pq = tmp_path / "bng_admin_bridge_vice_county.parquet"
-    entities_pq = tmp_path / "bng_entities.parquet"
+    primary_pq = workspace.bridge_parquet
+    vice_pq = workspace.vice_county_bridge_parquet
+    entities_pq = workspace.entities_parquet
     telemetry = build_bridge.build_bridge_parquet(
         con,
         [country, vice_county],
-        grids_dir=grids_dir,
-        output_path=primary_pq,
+        workspace=workspace,
+        store=store,
         vice_county_output_path=vice_pq,
         entities_output_path=entities_pq,
         resolutions=[("1km", 1_000)],
@@ -625,8 +332,9 @@ def test_build_bridge_splits_vice_county_and_writes_entities_lookup(con, tmp_pat
     assert "OGL-UK-3.0" in entities_kv["attribution"]
 
 
-def test_main_cli_splits_vice_county_and_keeps_gpkg_permissive(con, tmp_path: Path, monkeypatch):
-    grids_dir = tmp_path / "dist"
+def test_main_cli_splits_vice_county_and_keeps_gpkg_permissive(con, tmp_path: Path):
+    workspace = WorkspacePaths(tmp_path)
+    grids_dir = workspace.dist_dir
     grids_dir.mkdir()
     for res_label, size in build_bridge.RESOLUTIONS:
         con.execute(f"""
@@ -685,7 +393,7 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
     snapshots_index_path.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "schema_version": "1.0",
                 "domains": {
                     "cli_dom": {
                         "fragments": 1,
@@ -707,23 +415,6 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
             }
         )
     )
-    manifest_path = tmp_path / "manifest.json"
-    manifest_path.write_text("{}\n")
-
-    monkeypatch.setattr(build_bridge, "DIST_DIR", grids_dir)
-    monkeypatch.setattr(build_bridge, "BRIDGE_CACHE_DIR", tmp_path / "bridge_cache")
-    monkeypatch.setattr(build_bridge, "BRIDGE_PARQUET", grids_dir / "bng_admin_bridge.parquet")
-    monkeypatch.setattr(
-        build_bridge,
-        "VICE_COUNTY_BRIDGE_PARQUET",
-        grids_dir / "bng_admin_bridge_vice_county.parquet",
-    )
-    monkeypatch.setattr(build_bridge, "ENTITIES_PARQUET", grids_dir / "bng_entities.parquet")
-    monkeypatch.setattr(build_bridge, "GPKG_PATH", gpkg_path)
-    monkeypatch.setattr(
-        build_bridge, "VICE_COUNTY_GPKG_PATH", grids_dir / "osgb_vice_counties.gpkg"
-    )
-    monkeypatch.setattr(build_bridge, "MANIFEST_PATH", manifest_path)
     vice_intact_pq = tmp_path / "vice_county.parquet"
     con.execute(f"""
         COPY (
@@ -738,19 +429,17 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
         "sha256": build_bridge.sha256_file(vice_intact_pq),
     }
     snapshots_index_path.write_text(json.dumps(snap_data))
-    monkeypatch.setattr(
-        sys,
-        "argv",
+    workspace.manifest_path.write_text("{}\n")
+
+    build_bridge.main(
         [
-            "build_bridge.py",
             "--registry",
             str(registry_path),
             "--snapshots-index",
             str(snapshots_index_path),
         ],
+        workspace=workspace,
     )
-
-    build_bridge.main()
 
     with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
         gpkg_contents = dict(
@@ -764,7 +453,7 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
         ).fetchall()
         assert gpkg_rows == [("cli_dom", len(build_bridge.RESOLUTIONS))]
 
-    vc_gpkg = build_bridge.VICE_COUNTY_GPKG_PATH
+    vc_gpkg = workspace.vice_county_gpkg_path
     assert vc_gpkg.exists()
     with contextlib.closing(sqlite3.connect(vc_gpkg)) as vcon:
         vc_contents = dict(
@@ -780,20 +469,19 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
         ] == len(build_bridge.RESOLUTIONS)
 
     primary_rows = con.execute(
-        f"SELECT domain, COUNT(*) FROM read_parquet('{build_bridge.BRIDGE_PARQUET}') "
-        "GROUP BY domain"
+        f"SELECT domain, COUNT(*) FROM read_parquet('{workspace.bridge_parquet}') GROUP BY domain"
     ).fetchall()
     assert primary_rows == [("cli_dom", len(build_bridge.RESOLUTIONS))]
 
     vice_rows = con.execute(
-        f"SELECT domain, COUNT(*) FROM read_parquet('{build_bridge.VICE_COUNTY_BRIDGE_PARQUET}') "
+        f"SELECT domain, COUNT(*) FROM read_parquet('{workspace.vice_county_bridge_parquet}') "
         "GROUP BY domain"
     ).fetchall()
     assert vice_rows == [("vice_county", len(build_bridge.RESOLUTIONS))]
 
     entity_rows = con.execute(f"""
         SELECT domain, entity_code, entity_name, licence, target_bridge_file
-        FROM read_parquet('{build_bridge.ENTITIES_PARQUET}')
+        FROM read_parquet('{workspace.entities_parquet}')
         ORDER BY domain
     """).fetchall()
     assert entity_rows == [
@@ -807,7 +495,7 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
         ),
     ]
 
-    manifest = json.loads(manifest_path.read_text())
+    manifest = json.loads(workspace.manifest_path.read_text())
     assert manifest["outputs"]["bng_admin_bridge"]["rows"] == len(build_bridge.RESOLUTIONS)
     assert manifest["outputs"]["bng_admin_bridge_vice_county"]["rows"] == len(
         build_bridge.RESOLUTIONS
@@ -936,22 +624,9 @@ def test_benchmark_subdivide_verifies_parity_and_computes_speedup(con, tmp_path:
     assert result.speedup is not None and result.speedup > 0
 
 
-class _FakeResponse:
-    def __init__(self, payload: bytes):
-        self._stream = io.BytesIO(payload)
-
-    def read(self, size: int = -1) -> bytes:
-        return self._stream.read(size)
-
-    def __enter__(self) -> _FakeResponse:
-        return self
-
-    def __exit__(self, *args: object) -> None:
-        return None
-
-
-def _setup_grid_1km(con, tmp_path: Path) -> Path:
-    grids_dir = tmp_path / "dist"
+def _setup_grid_1km(con, tmp_path: Path) -> WorkspacePaths:
+    workspace = WorkspacePaths(tmp_path)
+    grids_dir = workspace.dist_dir
     grids_dir.mkdir(exist_ok=True)
     grid_1km = grids_dir / "bng_grid_1km.parquet"
     con.execute(f"""
@@ -960,13 +635,11 @@ def _setup_grid_1km(con, tmp_path: Path) -> Path:
                    ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geometry
         ) TO '{grid_1km}' (FORMAT PARQUET)
     """)
-    return grids_dir
+    return workspace
 
 
-def test_build_bridge_offline_from_local_snapshots_makes_no_network_calls(
-    con, tmp_path: Path, monkeypatch
-):
-    grids_dir = _setup_grid_1km(con, tmp_path)
+def test_build_bridge_offline_from_local_snapshots_makes_no_network_calls(con, tmp_path: Path):
+    workspace = _setup_grid_1km(con, tmp_path)
     cache_pq = tmp_path / "cache" / "local_dom_subdivided.parquet"
     _write_subdivided_snapshot(
         con,
@@ -977,7 +650,7 @@ def test_build_bridge_offline_from_local_snapshots_makes_no_network_calls(
         """,
     )
     snapshot_index = {
-        "schema_version": 1,
+        "schema_version": "1.0",
         "domains": {
             "local_dom": {
                 "fragments": 1,
@@ -990,17 +663,15 @@ def test_build_bridge_offline_from_local_snapshots_makes_no_network_calls(
         },
     }
 
-    def _fail_urlopen(*args, **kwargs):
+    def _fail_download(url: str, dest: Path):
         raise AssertionError("unexpected network call during offline local build")
 
-    monkeypatch.setattr(build_bridge.urllib.request, "urlopen", _fail_urlopen)
-
-    out_pq = tmp_path / "bridge.parquet"
+    store = BoundarySnapshotStore(workspace, downloader=_fail_download)
     telemetry = build_bridge.build_bridge_parquet(
         con,
         [_make_enrichment("local_dom", cache_pq)],
-        grids_dir=grids_dir,
-        output_path=out_pq,
+        workspace=workspace,
+        store=store,
         resolutions=[("1km", 1_000)],
         snapshot_index=snapshot_index,
     )
@@ -1012,9 +683,9 @@ def test_build_bridge_offline_from_local_snapshots_makes_no_network_calls(
 
 
 def test_build_bridge_hydrates_missing_snapshot_from_release_and_verifies_sha256(
-    con, tmp_path: Path, monkeypatch
+    con, tmp_path: Path
 ):
-    grids_dir = _setup_grid_1km(con, tmp_path)
+    workspace = _setup_grid_1km(con, tmp_path)
     upstream_pq = tmp_path / "upstream_hyd_dom_subdivided.parquet"
     _write_subdivided_snapshot(
         con,
@@ -1029,7 +700,7 @@ def test_build_bridge_hydrates_missing_snapshot_from_release_and_verifies_sha256
 
     cache_pq = tmp_path / "cache" / "hyd_dom_subdivided.parquet"
     snapshot_index = {
-        "schema_version": 1,
+        "schema_version": "1.0",
         "domains": {
             "hyd_dom": {
                 "fragments": 1,
@@ -1045,22 +716,20 @@ def test_build_bridge_hydrates_missing_snapshot_from_release_and_verifies_sha256
     requested_urls: list[str] = []
     base_url = "https://example.test/releases/download/boundaries-cache"
 
-    def _fake_urlopen(url: str, timeout: int = 300):
+    def _fake_download(url: str, dest: Path):
         requested_urls.append(url)
         assert url == f"{base_url}/hyd_dom_subdivided.parquet"
-        return _FakeResponse(payload)
+        dest.write_bytes(payload)
 
-    monkeypatch.setattr(build_bridge.urllib.request, "urlopen", _fake_urlopen)
-
-    out_pq = tmp_path / "bridge.parquet"
+    store = BoundarySnapshotStore(workspace, release_base_url=base_url, downloader=_fake_download)
+    out_pq = workspace.bridge_parquet
     telemetry = build_bridge.build_bridge_parquet(
         con,
         [_make_enrichment("hyd_dom", cache_pq)],
-        grids_dir=grids_dir,
-        output_path=out_pq,
+        workspace=workspace,
+        store=store,
         resolutions=[("1km", 1_000)],
         snapshot_index=snapshot_index,
-        release_base_url=base_url,
     )
 
     assert requested_urls == [f"{base_url}/hyd_dom_subdivided.parquet"]
@@ -1076,8 +745,8 @@ def test_build_bridge_hydrates_missing_snapshot_from_release_and_verifies_sha256
     assert rows == [("T1", "H01", 50.0)]
 
 
-def test_build_bridge_rejects_sha256_mismatch_hydrated_and_local(con, tmp_path: Path, monkeypatch):
-    grids_dir = _setup_grid_1km(con, tmp_path)
+def test_build_bridge_rejects_sha256_mismatch_hydrated_and_local(con, tmp_path: Path):
+    workspace = _setup_grid_1km(con, tmp_path)
     src_pq = tmp_path / "valid.parquet"
     _write_subdivided_snapshot(
         con,
@@ -1093,7 +762,7 @@ def test_build_bridge_rejects_sha256_mismatch_hydrated_and_local(con, tmp_path: 
     # 1. Hydrated mismatch fails fast and cleans up temp/target files before join
     hyd_cache = tmp_path / "cache" / "bad_hyd_subdivided.parquet"
     hyd_index = {
-        "schema_version": 1,
+        "schema_version": "1.0",
         "domains": {
             "bad_hyd": {
                 "fragments": 1,
@@ -1102,16 +771,18 @@ def test_build_bridge_rejects_sha256_mismatch_hydrated_and_local(con, tmp_path: 
             }
         },
     }
-    monkeypatch.setattr(
-        build_bridge.urllib.request, "urlopen", lambda url, timeout=300: _FakeResponse(payload)
-    )
-    out_pq = tmp_path / "bridge.parquet"
+
+    def _write_payload(url: str, dest: Path) -> None:
+        dest.write_bytes(payload)
+
+    store = BoundarySnapshotStore(workspace, downloader=_write_payload)
+    out_pq = workspace.bridge_parquet
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         build_bridge.build_bridge_parquet(
             con,
             [_make_enrichment("bad_hyd", hyd_cache)],
-            grids_dir=grids_dir,
-            output_path=out_pq,
+            workspace=workspace,
+            store=store,
             resolutions=[("1km", 1_000)],
             snapshot_index=hyd_index,
         )
@@ -1124,7 +795,7 @@ def test_build_bridge_rejects_sha256_mismatch_hydrated_and_local(con, tmp_path: 
     local_cache.parent.mkdir(parents=True, exist_ok=True)
     local_cache.write_bytes(payload)
     local_index = {
-        "schema_version": 1,
+        "schema_version": "1.0",
         "domains": {
             "bad_local": {
                 "fragments": 1,
@@ -1133,17 +804,16 @@ def test_build_bridge_rejects_sha256_mismatch_hydrated_and_local(con, tmp_path: 
             }
         },
     }
-    monkeypatch.setattr(
-        build_bridge.urllib.request,
-        "urlopen",
-        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("unexpected network call")),
-    )
+
+    def _fail_download(url: str, dest: Path):
+        raise AssertionError("unexpected network call")
+
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         build_bridge.build_bridge_parquet(
             con,
             [_make_enrichment("bad_local", local_cache)],
-            grids_dir=grids_dir,
-            output_path=out_pq,
+            workspace=workspace,
+            store=BoundarySnapshotStore(workspace, downloader=_fail_download),
             resolutions=[("1km", 1_000)],
             snapshot_index=local_index,
         )
@@ -1151,8 +821,9 @@ def test_build_bridge_rejects_sha256_mismatch_hydrated_and_local(con, tmp_path: 
 
 
 def test_build_bridge_selective_domain_force_and_unknown_domain_validation(con, tmp_path: Path):
-    grids_dir = _setup_grid_1km(con, tmp_path)
-    bridge_cache = tmp_path / "bridge_cache"
+    workspace = _setup_grid_1km(con, tmp_path)
+    store = BoundarySnapshotStore(workspace)
+    bridge_cache = workspace.bridge_cache_dir
     cache_a = tmp_path / "cache_a.parquet"
     cache_b = tmp_path / "cache_b.parquet"
     _write_subdivided_snapshot(
@@ -1173,13 +844,12 @@ def test_build_bridge_selective_domain_force_and_unknown_domain_validation(con, 
     )
     dom_a = _make_enrichment("dom_a", cache_a, "Domain A")
     dom_b = _make_enrichment("dom_b", cache_b, "Domain B")
-    out_pq = tmp_path / "bridge.parquet"
 
     t1 = build_bridge.build_bridge_parquet(
         con,
         [dom_a, dom_b],
-        grids_dir=grids_dir,
-        output_path=out_pq,
+        workspace=workspace,
+        store=store,
         resolutions=[("1km", 1_000)],
         bridge_cache_dir=bridge_cache,
     )
@@ -1190,8 +860,8 @@ def test_build_bridge_selective_domain_force_and_unknown_domain_validation(con, 
     t2 = build_bridge.build_bridge_parquet(
         con,
         [dom_a, dom_b],
-        grids_dir=grids_dir,
-        output_path=out_pq,
+        workspace=workspace,
+        store=store,
         resolutions=[("1km", 1_000)],
         bridge_cache_dir=bridge_cache,
         domains=["dom_a"],
@@ -1206,8 +876,8 @@ def test_build_bridge_selective_domain_force_and_unknown_domain_validation(con, 
         build_bridge.build_bridge_parquet(
             con,
             [dom_a, dom_b],
-            grids_dir=grids_dir,
-            output_path=out_pq,
+            workspace=workspace,
+            store=store,
             resolutions=[("1km", 1_000)],
             bridge_cache_dir=bridge_cache,
             domains=["nonexistent"],
@@ -1216,8 +886,9 @@ def test_build_bridge_selective_domain_force_and_unknown_domain_validation(con, 
 
 
 def test_build_bridge_rejects_coverage_over_100_and_cached_slivers(con, tmp_path: Path):
-    grids_dir = _setup_grid_1km(con, tmp_path)
-    bridge_cache = tmp_path / "bridge_cache"
+    workspace = _setup_grid_1km(con, tmp_path)
+    store = BoundarySnapshotStore(workspace)
+    bridge_cache = workspace.bridge_cache_dir
     bridge_cache.mkdir(parents=True)
 
     # 1. Duplicate full-tile snapshot fragments produce coverage_pct = 200.0 -> fail fast
@@ -1243,13 +914,13 @@ def test_build_bridge_rejects_coverage_over_100_and_cached_slivers(con, tmp_path
     """)
     sentinel_mtime = sentinel_pq.stat().st_mtime_ns
 
-    out_pq = tmp_path / "bridge.parquet"
+    out_pq = workspace.bridge_parquet
     with pytest.raises(ValueError, match="coverage_pct"):
         build_bridge.build_bridge_parquet(
             con,
             [_make_enrichment("dup_dom", dup_cache)],
-            grids_dir=grids_dir,
-            output_path=out_pq,
+            workspace=workspace,
+            store=store,
             resolutions=[("1km", 1_000)],
             bridge_cache_dir=bridge_cache,
             force=True,
@@ -1279,8 +950,8 @@ def test_build_bridge_rejects_coverage_over_100_and_cached_slivers(con, tmp_path
         build_bridge.build_bridge_parquet(
             con,
             [_make_enrichment("sliver_dom", sliver_sub)],
-            grids_dir=grids_dir,
-            output_path=out_pq,
+            workspace=workspace,
+            store=store,
             resolutions=[("1km", 1_000)],
             bridge_cache_dir=bridge_cache,
             force=False,
@@ -1288,8 +959,9 @@ def test_build_bridge_rejects_coverage_over_100_and_cached_slivers(con, tmp_path
     assert not out_pq.exists()
 
 
-def test_main_cli_parses_repeatable_domain_and_snapshots_index(con, tmp_path: Path, monkeypatch):
-    grids_dir = tmp_path / "dist"
+def test_main_cli_parses_repeatable_domain_and_snapshots_index(con, tmp_path: Path):
+    workspace = WorkspacePaths(tmp_path)
+    grids_dir = workspace.dist_dir
     grids_dir.mkdir()
     for res_label, size in build_bridge.RESOLUTIONS:
         con.execute(f"""
@@ -1329,7 +1001,7 @@ name_column = "entity_name"
     snapshots_index_path.write_text(
         json.dumps(
             {
-                "schema_version": 1,
+                "schema_version": "1.0",
                 "domains": {
                     "cli_dom": {
                         "fragments": 1,
@@ -1343,25 +1015,10 @@ name_column = "entity_name"
             }
         )
     )
-    manifest_path = tmp_path / "manifest.json"
-    manifest_path.write_text("{}\n")
+    workspace.manifest_path.write_text("{}\n")
 
-    monkeypatch.setattr(build_bridge, "DIST_DIR", grids_dir)
-    monkeypatch.setattr(build_bridge, "BRIDGE_CACHE_DIR", tmp_path / "bridge_cache")
-    monkeypatch.setattr(build_bridge, "BRIDGE_PARQUET", grids_dir / "bng_admin_bridge.parquet")
-    monkeypatch.setattr(
-        build_bridge,
-        "VICE_COUNTY_BRIDGE_PARQUET",
-        grids_dir / "bng_admin_bridge_vice_county.parquet",
-    )
-    monkeypatch.setattr(build_bridge, "ENTITIES_PARQUET", grids_dir / "bng_entities.parquet")
-    monkeypatch.setattr(build_bridge, "GPKG_PATH", gpkg_path)
-    monkeypatch.setattr(build_bridge, "MANIFEST_PATH", manifest_path)
-    monkeypatch.setattr(
-        sys,
-        "argv",
+    build_bridge.main(
         [
-            "build_bridge.py",
             "--registry",
             str(registry_path),
             "--snapshots-index",
@@ -1372,11 +1029,10 @@ name_column = "entity_name"
             "cli_dom",
             "--force",
         ],
+        workspace=workspace,
     )
 
-    build_bridge.main()
-
-    manifest = json.loads(manifest_path.read_text())
+    manifest = json.loads(workspace.manifest_path.read_text())
     assert manifest["schema_version"] == "1.0"
     assert manifest["release_tag"] == "latest"
     assert (
@@ -1506,69 +1162,12 @@ def test_build_vice_county_gpkg_builds_layers_indexes_and_metadata(con, tmp_path
         assert md["crs"] == "EPSG:27700"
 
 
-def test_ensure_intact_snapshot_verifies_local_and_hydrates(tmp_path: Path, monkeypatch):
-    payload = b"intact-parquet-bytes"
-    expected_sha = build_bridge.hashlib.sha256(payload).hexdigest()
-    local_intact = tmp_path / "vice_county.parquet"
-    sub_pq = tmp_path / "vice_county_subdivided.parquet"
-    enrichment = _make_enrichment("vice_county", sub_pq, "Vice County", licence="GPL-3.0")
-    snapshot_index = {
-        "schema_version": "1.0",
-        "domains": {
-            "vice_county": {
-                "intact": {
-                    "filename": "vice_county.parquet",
-                    "path": str(local_intact),
-                    "sha256": expected_sha,
-                }
-            }
-        },
-    }
-
-    # Remote hydration when missing locally
-    seen_urls: list[str] = []
-
-    def _fake_urlopen(url: str, timeout: int = 300):
-        seen_urls.append(url)
-        return contextlib.closing(io.BytesIO(payload))
-
-    monkeypatch.setattr(build_bridge.urllib.request, "urlopen", _fake_urlopen)
-    resolved = build_bridge.ensure_intact_snapshot(
-        enrichment,
-        snapshot_index=snapshot_index,
-        release_base_url="https://example.test/boundaries-cache",
-    )
-    assert resolved == local_intact
-    assert local_intact.read_bytes() == payload
-    assert seen_urls == ["https://example.test/boundaries-cache/vice_county.parquet"]
-
-    # Local SHA-256 verification succeeds without network call
-    seen_urls.clear()
-    resolved2 = build_bridge.ensure_intact_snapshot(
-        enrichment,
-        snapshot_index=snapshot_index,
-        release_base_url="https://example.test/boundaries-cache",
-    )
-    assert resolved2 == local_intact
-    assert seen_urls == []
-
-    # Corrupted local file raises ValueError
-    local_intact.write_bytes(b"corrupted")
-    with pytest.raises(ValueError, match="SHA-256 mismatch"):
-        build_bridge.ensure_intact_snapshot(
-            enrichment,
-            snapshot_index=snapshot_index,
-            release_base_url="https://example.test/boundaries-cache",
-        )
-
-
-def test_update_manifest_preserves_join_seconds_on_cache_reuse(tmp_path: Path, monkeypatch):
-    bridge_pq = tmp_path / "bng_admin_bridge.parquet"
-    bridge_pq.write_bytes(b"bridge")
-    reg_toml = tmp_path / "enrichments.toml"
-    reg_toml.write_text("enrichments = []\n")
-    manifest_path = tmp_path / "manifest.json"
-    manifest_path.write_text(
+def test_update_manifest_preserves_join_seconds_on_cache_reuse(tmp_path: Path):
+    workspace = WorkspacePaths(tmp_path)
+    workspace.dist_dir.mkdir(parents=True)
+    workspace.bridge_parquet.write_bytes(b"bridge")
+    workspace.enrichments_path.write_text("enrichments = []\n")
+    workspace.manifest_path.write_text(
         json.dumps(
             {
                 "enrichments": {
@@ -1582,12 +1181,6 @@ def test_update_manifest_preserves_join_seconds_on_cache_reuse(tmp_path: Path, m
             }
         )
     )
-    monkeypatch.setattr(build_bridge, "BRIDGE_PARQUET", bridge_pq)
-    monkeypatch.setattr(build_bridge, "VICE_COUNTY_BRIDGE_PARQUET", tmp_path / "missing_vc.parquet")
-    monkeypatch.setattr(build_bridge, "ENTITIES_PARQUET", tmp_path / "missing_ent.parquet")
-    monkeypatch.setattr(build_bridge, "GPKG_PATH", tmp_path / "missing.gpkg")
-    monkeypatch.setattr(build_bridge, "VICE_COUNTY_GPKG_PATH", tmp_path / "missing_vc.gpkg")
-    monkeypatch.setattr(build_bridge, "MANIFEST_PATH", manifest_path)
 
     build_bridge.update_manifest(
         {
@@ -1603,8 +1196,9 @@ def test_update_manifest_preserves_join_seconds_on_cache_reuse(tmp_path: Path, m
         },
         "terrio",
         0.5,
-        registry_path=reg_toml,
-        snapshots_index_path=tmp_path / "missing_snap.json",
+        workspace=workspace,
+        registry_path=workspace.enrichments_path,
+        snapshots_index_path=workspace.snapshots_index_path,
     )
-    updated = json.loads(manifest_path.read_text())
+    updated = json.loads(workspace.manifest_path.read_text())
     assert updated["enrichments"]["domains"]["country"]["join_seconds"] == 32.251

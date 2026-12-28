@@ -14,7 +14,13 @@ import pytest
 import terrio
 
 import fetch_enrichments
+from boundary_snapshots import DEFAULT_OGL_ATTRIBUTION, BoundarySnapshotStore, Enrichment
+from pipeline_common import WorkspacePaths
 from tests.github_fake import FakeGitHubAdapter
+
+
+def _store() -> BoundarySnapshotStore:
+    return BoundarySnapshotStore(WorkspacePaths())
 
 
 @pytest.fixture(scope="module")
@@ -36,218 +42,6 @@ def _assert_epsg_27700_crs(con, path: Path) -> None:
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def test_real_enrichments_toml_passes_strict_validation():
-    repo_toml = Path(__file__).resolve().parent.parent / "enrichments.toml"
-    entries = fetch_enrichments.load_enrichments(repo_toml)
-    assert [e.domain for e in entries] == [
-        "country",
-        "county_unitary",
-        "itl1",
-        "westminster_const",
-        "national_park",
-        "national_landscape",
-        "vice_county",
-    ]
-    for entry in entries:
-        if entry.licence == "OGL v3.0":
-            assert entry.attribution == fetch_enrichments.DEFAULT_OGL_ATTRIBUTION
-        else:
-            assert entry.attribution
-        assert entry.intact_parquet == entry.cache_parquet.parent / f"{entry.domain}.parquet"
-
-
-def test_load_enrichments_parses_custom_attribution(tmp_path: Path):
-    toml_path = tmp_path / "enrichments.toml"
-    toml_path.write_text(
-        """
-[[enrichments]]
-domain = "custom"
-name = "Custom Domain"
-source_type = "parquet"
-source = "data/raw/custom.parquet"
-cache_parquet = "data/cache/enrichments/custom_subdivided.parquet"
-code_column = "code"
-name_column = "name"
-licence = "OGL v3.0"
-attribution = "Contains Ordnance Survey data (c) Crown copyright."
-""".strip()
-        + "\n"
-    )
-    entries = fetch_enrichments.load_enrichments(toml_path)
-    assert len(entries) == 1
-    assert entries[0].attribution == "Contains Ordnance Survey data (c) Crown copyright."
-    assert entries[0].intact_parquet == Path("data/cache/enrichments/custom.parquet")
-
-
-def test_load_enrichments_parses_shapefile_entry(tmp_path: Path):
-    toml_path = tmp_path / "enrichments.toml"
-    toml_path.write_text(
-        """
-[[enrichments]]
-domain = "vice_county"
-name = "Watsonian Vice-Counties (BRC / NBN MLWM)"
-source_type = "shapefile"
-source = "https://raw.githubusercontent.com/BiologicalRecordsCentre/vice-counties/7f5da04052ea5179e8b24bec896eebe7dd368db3/MLWM/County_Coastal_Terrestrial_region.shp"
-raw_parquet = "data/raw/vice_county.parquet"
-cache_parquet = "data/cache/enrichments/vice_county_subdivided.parquet"
-code_column = "VCNUMBER"
-name_column = "VCNAME"
-where = "VCNUMBER <> 71"
-licence = "GPL-3.0"
-attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
-""".strip()
-        + "\n"
-    )
-    entries = fetch_enrichments.load_enrichments(toml_path)
-    assert len(entries) == 1
-    vc = entries[0]
-    assert vc.domain == "vice_county"
-    assert vc.source_type == "shapefile"
-    assert vc.source.endswith(".shp")
-    assert vc.raw_parquet == Path("data/raw/vice_county.parquet")
-    assert vc.cache_parquet == Path("data/cache/enrichments/vice_county_subdivided.parquet")
-    assert vc.code_column == "VCNUMBER"
-    assert vc.name_column == "VCNAME"
-    assert vc.where == "VCNUMBER <> 71"
-    assert vc.licence == "GPL-3.0"
-    assert vc.attribution == "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
-
-
-@pytest.mark.parametrize(
-    ("body", "match"),
-    [
-        (
-            """
-[[enrichments]]
-domain = "bad_gpkg_key"
-name = "Bad GPKG Key"
-source_type = "gpkg"
-source = "a.gpkg"
-layer = "l1"
-raw_parquet = "a.parquet"
-cache_parquet = "c.parquet"
-code_column = "code"
-name_column = "name"
-code_prefix = "BAD-"
-""",
-            "unsupported keys: \\['code_prefix'\\]",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "bad_fs_layer"
-name = "FeatureServer With Layer"
-source_type = "featureserver"
-source = "https://services1.arcgis.com/example/FeatureServer/0/query"
-layer = "should_not_exist"
-raw_parquet = "a.parquet"
-cache_parquet = "c.parquet"
-code_column = "code"
-name_column = "name"
-""",
-            "unsupported keys: \\['layer'\\]",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "bad_pq_layers"
-name = "Parquet With Layers"
-source_type = "parquet"
-source = "a.parquet"
-cache_parquet = "c.parquet"
-code_column = "code"
-name_column = "name"
-layers = ["l1"]
-""",
-            "unsupported keys: \\['layers'\\]",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "bad_comp_source"
-name = "Composite With Top Source"
-source_type = "composite"
-source = "https://example.com"
-raw_parquet = "a.parquet"
-cache_parquet = "c.parquet"
-
-[[enrichments.sources]]
-source = "https://services.arcgis.com/example/FeatureServer/0/query"
-code_column = "CODE"
-name_column = "NAME"
-""",
-            "unsupported keys: \\['source'\\]",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "bad_sub_key"
-name = "Composite Sub-source Unsupported Key"
-source_type = "composite"
-raw_parquet = "a.parquet"
-cache_parquet = "c.parquet"
-
-[[enrichments.sources]]
-source = "https://services.arcgis.com/example/FeatureServer/0/query"
-code_column = "CODE"
-name_column = "NAME"
-licence = "OGL v3.0"
-""",
-            "sources\\[0\\] has unsupported keys: \\['licence'\\]",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "bad_shp_key"
-name = "Shapefile With Layer"
-source_type = "shapefile"
-source = "https://example.com/layer.shp"
-layer = "should_not_exist"
-raw_parquet = "a.parquet"
-cache_parquet = "c.parquet"
-code_column = "code"
-name_column = "name"
-""",
-            "unsupported keys: \\['layer'\\]",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "bad_shp_ext"
-name = "Shapefile Without .shp"
-source_type = "shapefile"
-source = "https://example.com/layer.geojson"
-raw_parquet = "a.parquet"
-cache_parquet = "c.parquet"
-code_column = "code"
-name_column = "name"
-""",
-            "source_type='shapefile' requires a \\.shp path or URL",
-        ),
-        (
-            """
-[[enrichments]]
-domain = "bad_shp_raw"
-name = "Shapefile Without raw_parquet"
-source_type = "shapefile"
-source = "https://example.com/layer.shp"
-cache_parquet = "c.parquet"
-code_column = "code"
-name_column = "name"
-""",
-            "source_type='shapefile' requires 'raw_parquet'",
-        ),
-    ],
-)
-def test_load_enrichments_rejects_unsupported_or_mismatched_keys(
-    tmp_path: Path, body: str, match: str
-):
-    toml_path = tmp_path / "enrichments.toml"
-    toml_path.write_text(body.strip() + "\n")
-    with pytest.raises(ValueError, match=match):
-        fetch_enrichments.load_enrichments(toml_path)
 
 
 def test_ingest_single_and_multilayer_gpkg_builds_dual_snapshots_and_index(con, tmp_path: Path):
@@ -331,7 +125,7 @@ licence = "OGL v3.0"
         + "\n"
     )
 
-    enrichments = fetch_enrichments.load_enrichments(toml_path)
+    enrichments = _store().load_enrichments(toml_path)
     index = fetch_enrichments.ingest_enrichments(enrichments, snapshots_index_path=index_path)
 
     assert index_path.exists()
@@ -372,7 +166,7 @@ licence = "OGL v3.0"
 
         entry = index["domains"][domain]
         assert entry["licence"] == "OGL v3.0"
-        assert entry["attribution"] == fetch_enrichments.DEFAULT_OGL_ATTRIBUTION
+        assert entry["attribution"] == DEFAULT_OGL_ATTRIBUTION
         assert entry["entity_count"] == len(expected_entities)
         assert entry["fragments"] == frags
         assert entry["max_vertices"] == max_verts
@@ -525,7 +319,7 @@ code_prefix = "SNSA-"
         + "\n"
     )
 
-    enrichments = fetch_enrichments.load_enrichments(toml_path)
+    enrichments = _store().load_enrichments(toml_path)
     index = fetch_enrichments.ingest_enrichments(enrichments, snapshots_index_path=index_path)
 
     assert seen_wheres == [
@@ -611,7 +405,7 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
         + "\n"
     )
 
-    enrichments = fetch_enrichments.load_enrichments(toml_path)
+    enrichments = _store().load_enrichments(toml_path)
     index = fetch_enrichments.ingest_enrichments(enrichments, snapshots_index_path=index_path)
 
     assert fetched_urls == [f"{base_url}{ext}" for ext in (".shp", ".shx", ".dbf", ".prj")]
@@ -650,7 +444,7 @@ def test_ingest_repairs_invalid_multipolygon_enclave_before_dump(con, tmp_path: 
         ) TO '{raw_pq}' (FORMAT PARQUET)
     """)
 
-    enrichment = fetch_enrichments.Enrichment(
+    enrichment = Enrichment(
         domain="enclave_park",
         name="Enclave Park",
         source_type="parquet",
@@ -834,7 +628,7 @@ def test_validation_failure_preserves_prior_snapshots_and_index(con, tmp_path: P
         ) TO '{raw_pq}' (FORMAT PARQUET)
     """)
 
-    enrichment = fetch_enrichments.Enrichment(
+    enrichment = Enrichment(
         domain="dom_guard",
         name="Guard Domain",
         source_type="parquet",
@@ -863,7 +657,7 @@ def test_validation_failure_preserves_prior_snapshots_and_index(con, tmp_path: P
     """)
 
     with pytest.raises(ValueError, match="empty|0"):
-        fetch_enrichments.build_domain_snapshots(con, enrichment, force=True)
+        fetch_enrichments.build_domain_snapshots(con, enrichment, force=True, store=_store())
 
     assert _sha256(intact_pq) == prior_intact_sha
     assert _sha256(sub_pq) == prior_sub_sha
@@ -885,7 +679,7 @@ def test_validate_domain_snapshots_rejects_bad_crs_empty_and_over_256_vertices(c
                    ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
         ) TO '{sub_ok}' (FORMAT PARQUET)
     """)
-    assert fetch_enrichments.validate_domain_snapshots(con, intact_ok, sub_ok) == (1, 1, 5)
+    assert _store().validate_domain_snapshots(con, intact_ok, sub_ok) == (1, 1, 5)
 
     # Missing EPSG:27700 CRS
     bad_crs = tmp_path / "bad_crs.parquet"
@@ -896,7 +690,7 @@ def test_validate_domain_snapshots_rejects_bad_crs_empty_and_over_256_vertices(c
         ) TO '{bad_crs}' (FORMAT PARQUET)
     """)
     with pytest.raises(ValueError, match="27700|CRS"):
-        fetch_enrichments.validate_domain_snapshots(con, bad_crs, sub_ok)
+        _store().validate_domain_snapshots(con, bad_crs, sub_ok)
 
     # Empty table (0 rows)
     empty_pq = tmp_path / "empty.parquet"
@@ -908,7 +702,7 @@ def test_validate_domain_snapshots_rejects_bad_crs_empty_and_over_256_vertices(c
         ) TO '{empty_pq}' (FORMAT PARQUET)
     """)
     with pytest.raises(ValueError, match="empty|0"):
-        fetch_enrichments.validate_domain_snapshots(con, empty_pq, sub_ok)
+        _store().validate_domain_snapshots(con, empty_pq, sub_ok)
 
     # >256 vertices in subdivided parquet
     pts = ", ".join(
@@ -925,7 +719,7 @@ def test_validate_domain_snapshots_rejects_bad_crs_empty_and_over_256_vertices(c
         ) TO '{over_256}' (FORMAT PARQUET)
     """)
     with pytest.raises(ValueError, match="256"):
-        fetch_enrichments.validate_domain_snapshots(con, intact_ok, over_256)
+        _store().validate_domain_snapshots(con, intact_ok, over_256)
 
 
 def test_partial_failure_isolation_preserves_prior_snapshot_and_emits_failure_summary(
@@ -1123,7 +917,7 @@ def test_build_domain_snapshots_prunes_stale_stage_dirs(con, tmp_path: Path):
         ) TO '{raw_pq}' (FORMAT PARQUET)
     """)
 
-    enrichment = fetch_enrichments.Enrichment(
+    enrichment = Enrichment(
         domain="dom_a",
         name="Domain A",
         source_type="parquet",
@@ -1133,7 +927,7 @@ def test_build_domain_snapshots_prunes_stale_stage_dirs(con, tmp_path: Path):
         code_column="code",
         name_column="name",
     )
-    fetch_enrichments.build_domain_snapshots(con, enrichment)
+    fetch_enrichments.build_domain_snapshots(con, enrichment, store=_store())
     assert not stale_dir.exists()
 
 
@@ -1199,10 +993,10 @@ name_column = "NAME"
 
 def test_snapshot_index_uses_string_schema_version_and_authoritative_os_url(tmp_path: Path):
     missing_index = tmp_path / "enrichment_snapshots.json"
-    loaded = fetch_enrichments.load_snapshot_index(missing_index)
+    loaded = _store().load_index(missing_index, create=True)
     assert loaded["schema_version"] == "1.0"
 
-    enrichment = fetch_enrichments.Enrichment(
+    enrichment = Enrichment(
         domain="country",
         name="GB Countries",
         source_type="gpkg",

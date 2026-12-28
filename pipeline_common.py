@@ -108,6 +108,81 @@ OS_BDLINE_API = (
 )
 ATTRIBUTION_PREFIX = f"OSGB Grids Plus by Charles Roper (https://github.com/{DEFAULT_REPO})."
 
+
+@dataclass(frozen=True, slots=True)
+class WorkspacePaths:
+    """Canonical workspace file paths rooted at one directory."""
+
+    base_dir: Path = Path(".")
+
+    @property
+    def enrichments_path(self) -> Path:
+        return self.base_dir / "enrichments.toml"
+
+    @property
+    def snapshots_index_path(self) -> Path:
+        return self.base_dir / ENRICHMENT_SNAPSHOTS_ASSET_NAME
+
+    @property
+    def boundary_cache(self) -> Path:
+        return self.base_dir / "data/cache/gb_12nm_subdivided.parquet"
+
+    @property
+    def raw_meta_path(self) -> Path:
+        return self.base_dir / "data/cache/boundary_sources.json"
+
+    @property
+    def country_boundaries_cache(self) -> Path:
+        return self.base_dir / "data/cache/enrichments/country.parquet"
+
+    @property
+    def vice_county_boundaries_cache(self) -> Path:
+        return self.base_dir / "data/cache/enrichments/vice_county.parquet"
+
+    @property
+    def dist_dir(self) -> Path:
+        return self.base_dir / "dist"
+
+    @property
+    def bridge_cache_dir(self) -> Path:
+        return self.base_dir / "data/cache/bridge"
+
+    @property
+    def bridge_parquet(self) -> Path:
+        return self.dist_dir / BRIDGE_ASSET_NAME
+
+    @property
+    def vice_county_bridge_parquet(self) -> Path:
+        return self.dist_dir / VICE_COUNTY_BRIDGE_ASSET_NAME
+
+    @property
+    def entities_parquet(self) -> Path:
+        return self.dist_dir / ENTITIES_ASSET_NAME
+
+    @property
+    def gpkg_path(self) -> Path:
+        return self.dist_dir / "osgb_grids.gpkg"
+
+    @property
+    def vice_county_gpkg_path(self) -> Path:
+        return self.dist_dir / VICE_COUNTY_GPKG_ASSET_NAME
+
+    @property
+    def manifest_path(self) -> Path:
+        return self.base_dir / MANIFEST_ASSET_NAME
+
+    @property
+    def datapackage_path(self) -> Path:
+        return self.base_dir / "datapackage.json"
+
+    @property
+    def sha256sums_path(self) -> Path:
+        return self.dist_dir / "SHA256SUMS"
+
+    def resolve_path(self, path: Path) -> Path:
+        return path if path.is_absolute() else self.base_dir / path
+
+
 GRID_RESOLUTIONS: tuple[GridResolutionSpec, ...] = (
     GridResolutionSpec(
         "100km", "bng_grid_100km", 100_000, "bng_100km", "100km", "Two-letter 100km prefix", "TQ"

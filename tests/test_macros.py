@@ -20,6 +20,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CI_HELPER_MODULES = sorted((REPO_ROOT / "ci_helpers").glob("*.py"))
 SHARED_HELPERS = (
     REPO_ROOT / "pipeline_common.py",
+    REPO_ROOT / "boundary_snapshots.py",
     REPO_ROOT / "github_adapter.py",
     *CI_HELPER_MODULES,
 )

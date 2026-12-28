@@ -9,16 +9,16 @@ import pytest
 
 import build_grids
 import verify_pipeline
+from boundary_snapshots import BoundarySnapshotStore
+from pipeline_common import WorkspacePaths
 
 
 @pytest.fixture
-def synthetic_grid_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def synthetic_grid_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> WorkspacePaths:
     """Create a minimal synthetic EPSG:27700 boundary cache in TQ and isolate outputs."""
-    cache_path = tmp_path / "gb_12nm_subdivided.parquet"
-    dist_dir = tmp_path / "dist"
-    gpkg_path = dist_dir / "osgb_grids.gpkg"
-    manifest_path = tmp_path / "manifest.json"
-    raw_meta_path = tmp_path / "boundary_sources.json"
+    workspace = WorkspacePaths(tmp_path)
+    cache_path = workspace.boundary_cache
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
 
     con = build_grids.open_duckdb()
     try:
@@ -32,11 +32,6 @@ def synthetic_grid_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     finally:
         con.close()
 
-    monkeypatch.setattr(build_grids, "BOUNDARY_CACHE", cache_path)
-    monkeypatch.setattr(build_grids, "RAW_META_PATH", raw_meta_path)
-    monkeypatch.setattr(build_grids, "DIST_DIR", dist_dir)
-    monkeypatch.setattr(build_grids, "GPKG_PATH", gpkg_path)
-    monkeypatch.setattr(build_grids, "MANIFEST_PATH", manifest_path)
     monkeypatch.setattr(
         build_grids,
         "LAYERS",
@@ -45,11 +40,11 @@ def synthetic_grid_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             ("bng_grid_50km", 50_000, "bng_50km"),
         ],
     )
-    return tmp_path
+    return workspace
 
 
 def _assert_crs_and_schema(con, parquet_path: Path) -> None:
-    verify_pipeline.check_geoparquet_crs(con, parquet_path)
+    BoundarySnapshotStore(WorkspacePaths()).validate_geoparquet_crs(con, parquet_path)
     cols = [
         r[0]
         for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{parquet_path}')").fetchall()
@@ -63,11 +58,14 @@ def _read_kv_metadata(con, parquet_path: Path) -> list[tuple[str, str]]:
     ).fetchall()
 
 
-def test_build_grids_default_filters_to_gb_12nm_extent(synthetic_grid_env: Path) -> None:
-    build_grids.main([])
+def test_build_grids_default_filters_to_gb_12nm_extent(
+    synthetic_grid_env: WorkspacePaths,
+) -> None:
+    workspace = synthetic_grid_env
+    build_grids.main([], workspace=workspace)
 
-    dist_dir = synthetic_grid_env / "dist"
-    manifest = json.loads((synthetic_grid_env / "manifest.json").read_text())
+    dist_dir = workspace.dist_dir
+    manifest = json.loads(workspace.manifest_path.read_text())
     assert manifest["schema_version"] == "1.0"
     assert manifest["extent"] == "gb_12nm"
     assert manifest["release_tag"] == "latest"
@@ -126,12 +124,13 @@ def test_build_grids_default_filters_to_gb_12nm_extent(synthetic_grid_env: Path)
 
 
 def test_build_grids_full_extent_emits_unfiltered_bng_rectangle(
-    synthetic_grid_env: Path,
+    synthetic_grid_env: WorkspacePaths,
 ) -> None:
-    build_grids.main(["--full-extent"])
+    workspace = synthetic_grid_env
+    build_grids.main(["--full-extent"], workspace=workspace)
 
-    dist_dir = synthetic_grid_env / "dist"
-    manifest = json.loads((synthetic_grid_env / "manifest.json").read_text())
+    dist_dir = workspace.dist_dir
+    manifest = json.loads(workspace.manifest_path.read_text())
     assert manifest["extent"] == "full"
 
     con = build_grids.open_duckdb()

@@ -9,7 +9,6 @@ import json
 import shutil
 import sys
 import tempfile
-import tomllib
 import urllib.parse
 import urllib.request
 from dataclasses import asdict, dataclass
@@ -17,12 +16,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from boundary_snapshots import BoundarySnapshotStore, Enrichment
 from github_adapter import GitHubAdapter, GitHubCLIAdapter
 from pipeline_common import (
     DEFAULT_REPO,
     OS_BDLINE_API,
     RELEASE_TAG,
-    atomic_write_text,
+    WorkspacePaths,
     open_duckdb,
     sha256_file,
 )
@@ -30,203 +30,8 @@ from pipeline_common import (
 if TYPE_CHECKING:
     import duckdb
 
-ENRICHMENTS_PATH = Path("enrichments.toml")
-SNAPSHOTS_INDEX_PATH = Path("enrichment_snapshots.json")
 BNG_BOUNDS_SQL = "ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000))"
-DEFAULT_OGL_ATTRIBUTION = (
-    "Contains public sector information licensed under the Open Government Licence v3.0."
-)
 SHAPEFILE_SIDECAR_EXTS = (".shp", ".shx", ".dbf", ".prj")
-
-VALID_SOURCE_TYPES = frozenset({"gpkg", "parquet", "featureserver", "composite", "shapefile"})
-BASE_REQUIRED_FIELDS = ("domain", "name", "source_type", "cache_parquet")
-SOURCE_REQUIRED_FIELDS = ("source", "code_column", "name_column")
-
-BASE_ALLOWED_KEYS = frozenset(
-    {"domain", "name", "source_type", "cache_parquet", "licence", "attribution"}
-)
-ALLOWED_KEYS_BY_SOURCE_TYPE: dict[str, frozenset[str]] = {
-    "gpkg": BASE_ALLOWED_KEYS
-    | {"source", "raw_parquet", "code_column", "name_column", "layer", "layers", "where"},
-    "featureserver": BASE_ALLOWED_KEYS
-    | {"source", "raw_parquet", "code_column", "name_column", "where"},
-    "shapefile": BASE_ALLOWED_KEYS
-    | {"source", "raw_parquet", "code_column", "name_column", "where"},
-    "parquet": BASE_ALLOWED_KEYS | {"source", "code_column", "name_column", "where"},
-    "composite": BASE_ALLOWED_KEYS | {"raw_parquet", "sources"},
-}
-ALLOWED_COMPOSITE_SOURCE_KEYS = frozenset(
-    {"source", "code_column", "name_column", "where", "code_prefix"}
-)
-
-
-@dataclass(frozen=True)
-class CompositeSource:
-    source: str
-    code_column: str
-    name_column: str
-    where: str | None = None
-    code_prefix: str = ""
-
-
-@dataclass(frozen=True)
-class Enrichment:
-    domain: str
-    name: str
-    source_type: str
-    source: str
-    raw_parquet: Path
-    cache_parquet: Path
-    code_column: str
-    name_column: str
-    layer: str | None = None
-    layers: tuple[str, ...] = ()
-    where: str | None = None
-    licence: str = "OGL v3.0"
-    attribution: str = DEFAULT_OGL_ATTRIBUTION
-    sources: tuple[CompositeSource, ...] = ()
-
-    @property
-    def gpkg_layers(self) -> tuple[str, ...]:
-        if self.layers:
-            return self.layers
-        return (self.layer,) if self.layer else ()
-
-    @property
-    def intact_parquet(self) -> Path:
-        return self.cache_parquet.parent / f"{self.domain}.parquet"
-
-
-def load_enrichments(path: Path) -> list[Enrichment]:
-    data = tomllib.loads(path.read_text())
-    raw_entries = data.get("enrichments", [])
-    if not isinstance(raw_entries, list) or not raw_entries:
-        raise ValueError(f"{path}: expected non-empty [[enrichments]] list")
-
-    entries: list[Enrichment] = []
-    seen_domains: set[str] = set()
-    for idx, item in enumerate(raw_entries):
-        missing = [k for k in BASE_REQUIRED_FIELDS if k not in item]
-        if missing:
-            raise ValueError(f"{path}: enrichment[{idx}] missing required fields: {missing}")
-
-        source_type = item["source_type"]
-        if source_type not in VALID_SOURCE_TYPES:
-            raise ValueError(
-                f"{path}: enrichment[{idx}] unsupported source_type={source_type!r} "
-                f"(expected one of {sorted(VALID_SOURCE_TYPES)})"
-            )
-        if source_type == "composite" and item.get("where"):
-            raise ValueError(
-                f"{path}: enrichment[{idx}] source_type='composite' does not support top-level 'where'; "
-                "set 'where' on each [[enrichments.sources]] entry"
-            )
-        unknown_keys = sorted(set(item) - ALLOWED_KEYS_BY_SOURCE_TYPE[source_type])
-        if unknown_keys:
-            raise ValueError(
-                f"{path}: enrichment[{idx}] source_type={source_type!r} "
-                f"has unsupported keys: {unknown_keys}"
-            )
-        if source_type != "composite":
-            missing_single = [k for k in SOURCE_REQUIRED_FIELDS if k not in item]
-            if missing_single:
-                raise ValueError(
-                    f"{path}: enrichment[{idx}] missing required fields: {missing_single}"
-                )
-        if source_type in ("gpkg", "featureserver", "composite", "shapefile") and not item.get(
-            "raw_parquet"
-        ):
-            raise ValueError(
-                f"{path}: enrichment[{idx}] source_type={source_type!r} requires 'raw_parquet'"
-            )
-
-        layers: tuple[str, ...] = ()
-        sources: tuple[CompositeSource, ...] = ()
-        if source_type == "gpkg":
-            has_layer = bool(item.get("layer"))
-            raw_layers = item.get("layers")
-            has_layers = isinstance(raw_layers, list) and len(raw_layers) > 0 and all(raw_layers)
-            if has_layer == has_layers:
-                raise ValueError(
-                    f"{path}: enrichment[{idx}] source_type='gpkg' requires exactly one of 'layer' or 'layers'"
-                )
-            layers = tuple(raw_layers) if has_layers else ()
-        elif source_type == "shapefile":
-            if not str(item["source"]).lower().endswith(".shp"):
-                raise ValueError(
-                    f"{path}: enrichment[{idx}] source_type='shapefile' requires a .shp path or URL"
-                )
-        elif source_type == "featureserver":
-            if not str(item["source"]).startswith(("http://", "https://")):
-                raise ValueError(
-                    f"{path}: enrichment[{idx}] source_type='featureserver' requires an http(s):// URL"
-                )
-        elif source_type == "composite":
-            raw_sources = item.get("sources")
-            if not isinstance(raw_sources, list) or not raw_sources:
-                raise ValueError(
-                    f"{path}: enrichment[{idx}] source_type='composite' requires non-empty 'sources'"
-                )
-            parsed_sources: list[CompositeSource] = []
-            for sub_idx, sub in enumerate(raw_sources):
-                if not isinstance(sub, dict):
-                    raise ValueError(
-                        f"{path}: enrichment[{idx}].sources[{sub_idx}] must be a table"
-                    )
-                unknown_sub = sorted(set(sub) - ALLOWED_COMPOSITE_SOURCE_KEYS)
-                if unknown_sub:
-                    raise ValueError(
-                        f"{path}: enrichment[{idx}].sources[{sub_idx}] "
-                        f"has unsupported keys: {unknown_sub}"
-                    )
-                missing_sub = [k for k in SOURCE_REQUIRED_FIELDS if k not in sub]
-                if missing_sub:
-                    raise ValueError(
-                        f"{path}: enrichment[{idx}].sources[{sub_idx}] missing required fields: {missing_sub}"
-                    )
-                sub_url = str(sub["source"])
-                if not sub_url.startswith(("http://", "https://")):
-                    raise ValueError(
-                        f"{path}: enrichment[{idx}].sources[{sub_idx}] requires an http(s):// URL"
-                    )
-                parsed_sources.append(
-                    CompositeSource(
-                        source=sub_url,
-                        code_column=sub["code_column"],
-                        name_column=sub["name_column"],
-                        where=sub.get("where"),
-                        code_prefix=sub.get("code_prefix", ""),
-                    )
-                )
-            sources = tuple(parsed_sources)
-
-        domain = item["domain"]
-        if domain in seen_domains:
-            raise ValueError(f"{path}: duplicate domain {domain!r}")
-        seen_domains.add(domain)
-
-        source_str = str(item.get("source", ""))
-        entries.append(
-            Enrichment(
-                domain=domain,
-                name=item["name"],
-                source_type=source_type,
-                source=source_str,
-                raw_parquet=Path(item["raw_parquet"])
-                if "raw_parquet" in item
-                else Path(source_str),
-                cache_parquet=Path(item["cache_parquet"]),
-                code_column="entity_code" if source_type == "composite" else item["code_column"],
-                name_column="entity_name" if source_type == "composite" else item["name_column"],
-                layer=item.get("layer"),
-                layers=layers,
-                where=item.get("where"),
-                licence=item.get("licence", "OGL v3.0"),
-                attribution=item.get("attribution", DEFAULT_OGL_ATTRIBUTION),
-                sources=sources,
-            )
-        )
-    return entries
 
 
 def _atomic_replace(src: Path, dst: Path) -> None:
@@ -238,47 +43,6 @@ def _atomic_replace(src: Path, dst: Path) -> None:
     shutil.copy2(src, tmp_dst)
     tmp_dst.replace(dst)
     src.unlink()
-
-
-def _validate_epsg_27700_crs(con: duckdb.DuckDBPyConnection, path: Path) -> None:
-    geo_row = con.execute(
-        f"SELECT decode(value) FROM parquet_kv_metadata('{path}') WHERE decode(key) = 'geo'"
-    ).fetchone()
-    if geo_row is None:
-        raise ValueError(f"{path}: missing GeoParquet 'geo' metadata")
-    geo_meta = json.loads(geo_row[0])
-    primary = geo_meta.get("primary_column")
-    crs = geo_meta.get("columns", {}).get(primary, {}).get("crs", {})
-    if crs.get("id") != {"authority": "EPSG", "code": 27700}:
-        raise ValueError(f"{path}: expected EPSG:27700 CRS metadata, got {crs.get('id')!r}")
-
-
-def validate_domain_snapshots(
-    con: duckdb.DuckDBPyConnection, intact_pq: Path, sub_pq: Path
-) -> tuple[int, int, int]:
-    for label, pq_path in (("intact", intact_pq), ("subdivided", sub_pq)):
-        if not pq_path.exists() or pq_path.stat().st_size <= 0:
-            raise ValueError(f"{pq_path}: {label} snapshot is missing or empty")
-        _validate_epsg_27700_crs(con, pq_path)
-
-    intact_row = con.execute(
-        f"SELECT COUNT(*), COUNT(DISTINCT entity_code) FROM read_parquet('{intact_pq}')"
-    ).fetchone()
-    assert intact_row is not None
-    total_intact, entity_count = intact_row
-    if total_intact <= 0 or entity_count <= 0:
-        raise ValueError(f"{intact_pq}: intact snapshot is empty ({entity_count} entities)")
-
-    stats_row = con.execute(
-        f"SELECT COUNT(*), MAX(ST_NPoints(geom)) FROM read_parquet('{sub_pq}')"
-    ).fetchone()
-    assert stats_row is not None
-    fragments, max_verts = stats_row
-    if fragments <= 0 or max_verts is None:
-        raise ValueError(f"{sub_pq}: subdivided snapshot is empty (0 fragments)")
-    if max_verts > 256:
-        raise ValueError(f"{sub_pq}: max_vertices={max_verts} exceeds 256 limit")
-    return entity_count, fragments, max_verts
 
 
 def _write_parquet(con: duckdb.DuckDBPyConnection, select_sql: str, output_path: Path) -> None:
@@ -525,6 +289,7 @@ def build_domain_snapshots(
     enrichment: Enrichment,
     force: bool = False,
     *,
+    store: BoundarySnapshotStore,
     intact_path: Path | None = None,
     existing_fetched_at: str | None = None,
 ) -> dict[str, Any]:
@@ -625,7 +390,7 @@ def build_domain_snapshots(
                 staged_sub,
             )
 
-        entity_count, fragments, max_verts = validate_domain_snapshots(
+        entity_count, fragments, max_verts = store.validate_domain_snapshots(
             con, candidate_intact, candidate_sub
         )
         if needs_intact:
@@ -676,16 +441,6 @@ def select_enrichments(
     return [e for e in enrichments if e.domain in selected]
 
 
-def load_snapshot_index(path: Path) -> dict[str, Any]:
-    if not path.exists():
-        return {"schema_version": "1.0", "updated_at": None, "domains": {}}
-    return json.loads(path.read_text())
-
-
-def save_snapshot_index(path: Path, index: dict[str, Any]) -> None:
-    atomic_write_text(path, json.dumps(index, indent=2) + "\n")
-
-
 @dataclass(frozen=True)
 class DomainFailure:
     domain: str
@@ -703,7 +458,8 @@ class IngestionReport:
 def run_ingestion(
     enrichments: list[Enrichment],
     *,
-    snapshots_index_path: Path = SNAPSHOTS_INDEX_PATH,
+    snapshots_index_path: Path | None = None,
+    store: BoundarySnapshotStore | None = None,
     domains: list[str] | None = None,
     force: bool = False,
     publish: bool = False,
@@ -712,8 +468,14 @@ def run_ingestion(
     large_asset_threshold: int | None = None,
     adapter: GitHubAdapter | None = None,
 ) -> IngestionReport:
+    store = store if store is not None else BoundarySnapshotStore(WorkspacePaths())
+    index_path = (
+        snapshots_index_path
+        if snapshots_index_path is not None
+        else store.workspace.snapshots_index_path
+    )
     selected = select_enrichments(enrichments, domains)
-    index = load_snapshot_index(snapshots_index_path)
+    index = store.load_index(index_path, create=True)
     domains_map = index.setdefault("domains", {})
     github = adapter if adapter is not None else GitHubCLIAdapter(repo=repo)
     succeeded: list[str] = []
@@ -725,7 +487,11 @@ def run_ingestion(
             try:
                 existing_fetched_at = domains_map.get(enrichment.domain, {}).get("fetched_at")
                 meta = build_domain_snapshots(
-                    con, enrichment, force=force, existing_fetched_at=existing_fetched_at
+                    con,
+                    enrichment,
+                    force=force,
+                    store=store,
+                    existing_fetched_at=existing_fetched_at,
                 )
                 if publish:
                     stage = "publish"
@@ -749,11 +515,11 @@ def run_ingestion(
     if succeeded:
         index["schema_version"] = "1.0"
         index["updated_at"] = datetime.now(timezone.utc).isoformat()
-        save_snapshot_index(snapshots_index_path, index)
+        store.save_index(index, index_path)
         if publish:
             try:
                 github.upload_release_assets(
-                    [snapshots_index_path],
+                    [index_path],
                     release_tag=release_tag,
                     large_asset_threshold=large_asset_threshold,
                     create_if_missing=(release_tag != RELEASE_TAG),
@@ -773,13 +539,15 @@ def run_ingestion(
 def ingest_enrichments(
     enrichments: list[Enrichment],
     *,
-    snapshots_index_path: Path = SNAPSHOTS_INDEX_PATH,
+    snapshots_index_path: Path | None = None,
+    store: BoundarySnapshotStore | None = None,
     domains: list[str] | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
     return run_ingestion(
         enrichments,
         snapshots_index_path=snapshots_index_path,
+        store=store,
         domains=domains,
         force=force,
     ).index
@@ -789,13 +557,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Fetch, repair, and subdivide registered enrichment Domains into dual EPSG:27700 Boundary Snapshots."
     )
-    parser.add_argument(
-        "--registry", type=Path, default=ENRICHMENTS_PATH, help="Path to enrichments.toml"
-    )
+    parser.add_argument("--registry", type=Path, default=None, help="Path to enrichments.toml")
     parser.add_argument(
         "--snapshots-index",
         type=Path,
-        default=SNAPSHOTS_INDEX_PATH,
+        default=None,
         help="Path to enrichment_snapshots.json",
     )
     parser.add_argument(
@@ -826,11 +592,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    enrichments = load_enrichments(args.registry)
+    store = BoundarySnapshotStore(WorkspacePaths())
+    registry_path = args.registry if args.registry is not None else store.workspace.enrichments_path
+    index_path = (
+        args.snapshots_index
+        if args.snapshots_index is not None
+        else store.workspace.snapshots_index_path
+    )
+    enrichments = store.load_enrichments(registry_path)
     selected = select_enrichments(enrichments, args.domains)
     report = run_ingestion(
         enrichments,
-        snapshots_index_path=args.snapshots_index,
+        snapshots_index_path=index_path,
+        store=store,
         domains=args.domains,
         force=args.force,
         publish=args.publish,
@@ -846,7 +620,7 @@ def main(argv: list[str] | None = None) -> int:
             f"subdivided={meta['subdivided']['size_bytes'] / (1024 * 1024):.2f} MB"
         )
     if report.succeeded:
-        print(f"Updated {args.snapshots_index}")
+        print(f"Updated {index_path}")
 
     if report.failed:
         failed_domains = [f for f in report.failed if f.domain != "__index__"]

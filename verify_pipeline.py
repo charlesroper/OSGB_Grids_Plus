@@ -9,7 +9,6 @@ import json
 import sqlite3
 import sys
 import tempfile
-import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -18,6 +17,7 @@ import duckdb
 import osbng
 
 import build_cartography
+from boundary_snapshots import BoundarySnapshotStore
 from pipeline_common import (
     BRIDGE_INDEX_COLUMNS,
     BRIDGE_SCHEMA,
@@ -27,10 +27,9 @@ from pipeline_common import (
     GRID_SCHEMA,
     RELEASE_ASSETS,
     RELEASE_ASSETS_BY_NAME,
-    VICE_COUNTY_BRIDGE_ASSET_NAME,
     VICE_COUNTY_BRIDGE_INDEX_COLUMNS,
-    VICE_COUNTY_GPKG_ASSET_NAME,
     VICE_COUNTY_LICENCE,
+    WorkspacePaths,
     collect_upstream_sources,
     core_release_assets,
     open_duckdb,
@@ -39,19 +38,6 @@ from pipeline_common import (
     target_bridge_file,
 )
 
-ENRICHMENTS_PATH = Path("enrichments.toml")
-SNAPSHOTS_INDEX_PATH = Path("enrichment_snapshots.json")
-BOUNDARY_CACHE = Path("data/cache/gb_12nm_subdivided.parquet")
-VICE_COUNTY_BOUNDARIES_CACHE = Path("data/cache/enrichments/vice_county.parquet")
-DIST_DIR = Path("dist")
-BRIDGE_PARQUET = DIST_DIR / "bng_admin_bridge.parquet"
-VICE_COUNTY_BRIDGE_PARQUET = DIST_DIR / VICE_COUNTY_BRIDGE_ASSET_NAME
-ENTITIES_PARQUET = DIST_DIR / "bng_entities.parquet"
-GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
-VICE_COUNTY_GPKG_PATH = DIST_DIR / VICE_COUNTY_GPKG_ASSET_NAME
-MANIFEST_PATH = Path("manifest.json")
-DATAPACKAGE_PATH = Path("datapackage.json")
-SHA256SUMS_PATH = DIST_DIR / "SHA256SUMS"
 REQUIRED_MANIFEST_FIELDS = (
     "schema_version",
     "extent",
@@ -184,10 +170,11 @@ def _assert_sha256(path: Path, expected_sha256: str, label: str) -> None:
     )
 
 
-def check_manifest_hashes() -> None:
-    if not MANIFEST_PATH.exists():
+def check_manifest_hashes(*, workspace: WorkspacePaths) -> None:
+    manifest_path = workspace.manifest_path
+    if not manifest_path.exists():
         return
-    manifest = json.loads(MANIFEST_PATH.read_text())
+    manifest = json.loads(manifest_path.read_text())
     missing_fields = [
         key
         for key in REQUIRED_MANIFEST_FIELDS
@@ -217,84 +204,98 @@ def check_manifest_hashes() -> None:
                 f"manifest.json outputs.{gpl_out} licence must be {VICE_COUNTY_LICENCE!r}"
             )
     for name, entry in outputs.items():
-        _assert_sha256(Path(entry["path"]), entry["sha256"], f"manifest.json output {name}")
+        _assert_sha256(
+            workspace.resolve_path(Path(entry["path"])),
+            entry["sha256"],
+            f"manifest.json output {name}",
+        )
     if "enrichments" in manifest:
         enrichments_meta = manifest["enrichments"]
         assert "snapshot_index_sha256" in enrichments_meta, (
             "manifest.json enrichments missing snapshot_index_sha256"
         )
         _assert_sha256(
-            Path(enrichments_meta["snapshot_index"]),
+            workspace.resolve_path(Path(enrichments_meta["snapshot_index"])),
             enrichments_meta["snapshot_index_sha256"],
             "manifest.json snapshot_index",
         )
         if "registry_sha256" in enrichments_meta:
             _assert_sha256(
-                Path(enrichments_meta["registry"]),
+                workspace.resolve_path(Path(enrichments_meta["registry"])),
                 enrichments_meta["registry_sha256"],
                 "manifest.json enrichments.registry",
             )
 
 
-def _expected_release_asset_paths() -> dict[str, Path]:
-    return {p.name: p for p in core_release_assets(DIST_DIR, MANIFEST_PATH, SNAPSHOTS_INDEX_PATH)}
+def _expected_release_asset_paths(workspace: WorkspacePaths) -> dict[str, Path]:
+    return {
+        p.name: p
+        for p in core_release_assets(
+            workspace.dist_dir,
+            workspace.manifest_path,
+            workspace.snapshots_index_path,
+        )
+    }
 
 
-def check_datapackage(con: duckdb.DuckDBPyConnection | None = None) -> None:
-    assert DATAPACKAGE_PATH.exists(), f"Missing {DATAPACKAGE_PATH}"
-    dp = json.loads(DATAPACKAGE_PATH.read_text())
-    assert dp.get("$schema"), f"{DATAPACKAGE_PATH}: missing $schema"
+def check_datapackage(
+    con: duckdb.DuckDBPyConnection | None = None, *, workspace: WorkspacePaths
+) -> None:
+    datapackage_path = workspace.datapackage_path
+    assert datapackage_path.exists(), f"Missing {datapackage_path}"
+    dp = json.loads(datapackage_path.read_text())
+    assert dp.get("$schema"), f"{datapackage_path}: missing $schema"
     for pkg_key in ("name", "version", "licenses", "sources"):
-        assert dp.get(pkg_key), f"{DATAPACKAGE_PATH}: missing or empty package field {pkg_key!r}"
-    if MANIFEST_PATH.exists() and SNAPSHOTS_INDEX_PATH.exists():
-        manifest = json.loads(MANIFEST_PATH.read_text())
-        snapshots = json.loads(SNAPSHOTS_INDEX_PATH.read_text())
+        assert dp.get(pkg_key), f"{datapackage_path}: missing or empty package field {pkg_key!r}"
+    if workspace.manifest_path.exists() and workspace.snapshots_index_path.exists():
+        manifest = json.loads(workspace.manifest_path.read_text())
+        snapshots = json.loads(workspace.snapshots_index_path.read_text())
         expected_source_urls = {s["path"] for s in collect_upstream_sources(manifest, snapshots)}
         dp_source_urls = {s.get("path") for s in dp["sources"] if isinstance(s, dict)}
         missing_sources = sorted(expected_source_urls - dp_source_urls)
         assert not missing_sources, (
-            f"{DATAPACKAGE_PATH}: missing upstream source URL(s): {missing_sources}"
+            f"{datapackage_path}: missing upstream source URL(s): {missing_sources}"
         )
     resources = dp.get("resources")
-    assert isinstance(resources, list) and resources, f"{DATAPACKAGE_PATH}: empty resources"
-    expected_paths = _expected_release_asset_paths()
+    assert isinstance(resources, list) and resources, f"{datapackage_path}: empty resources"
+    expected_paths = _expected_release_asset_paths(workspace)
     seen_files: set[str] = set()
     for res in resources:
         path_url = str(res.get("path", ""))
         assert path_url.startswith("https://"), (
-            f"{DATAPACKAGE_PATH}: resource {res.get('name')!r} path must be https:// URL"
+            f"{datapackage_path}: resource {res.get('name')!r} path must be https:// URL"
         )
         filename = path_url.rsplit("/", 1)[-1]
-        assert filename in expected_paths, f"{DATAPACKAGE_PATH}: unexpected resource {filename!r}"
-        assert filename not in seen_files, f"{DATAPACKAGE_PATH}: duplicate resource {filename!r}"
+        assert filename in expected_paths, f"{datapackage_path}: unexpected resource {filename!r}"
+        assert filename not in seen_files, f"{datapackage_path}: duplicate resource {filename!r}"
         seen_files.add(filename)
         disk_path = expected_paths[filename]
-        assert disk_path.exists(), f"{DATAPACKAGE_PATH}: asset missing on disk: {disk_path}"
+        assert disk_path.exists(), f"{datapackage_path}: asset missing on disk: {disk_path}"
         assert res.get("bytes") == disk_path.stat().st_size, (
-            f"{DATAPACKAGE_PATH}: byte size mismatch for {filename}"
+            f"{datapackage_path}: byte size mismatch for {filename}"
         )
         hash_val = str(res.get("hash", ""))
         assert hash_val.startswith("sha256:"), (
-            f"{DATAPACKAGE_PATH}: hash for {filename} must use 'sha256:' prefix"
+            f"{datapackage_path}: hash for {filename} must use 'sha256:' prefix"
         )
         _assert_sha256(
-            disk_path, hash_val.removeprefix("sha256:"), f"{DATAPACKAGE_PATH} {filename}"
+            disk_path, hash_val.removeprefix("sha256:"), f"{datapackage_path} {filename}"
         )
         licences = [lic.get("name") for lic in res.get("licenses", [])]
-        assert licences, f"{DATAPACKAGE_PATH}: resource {filename!r} missing licenses"
+        assert licences, f"{datapackage_path}: resource {filename!r} missing licenses"
         expected_spec = RELEASE_ASSETS_BY_NAME[filename]
         if expected_spec.licences == (VICE_COUNTY_LICENCE,):
             assert licences == [VICE_COUNTY_LICENCE], (
-                f"{DATAPACKAGE_PATH}: {filename} must declare {VICE_COUNTY_LICENCE}, got {licences}"
+                f"{datapackage_path}: {filename} must declare {VICE_COUNTY_LICENCE}, got {licences}"
             )
         else:
             assert VICE_COUNTY_LICENCE not in licences, (
-                f"{DATAPACKAGE_PATH}: permissive resource {filename!r} must not declare {VICE_COUNTY_LICENCE}"
+                f"{datapackage_path}: permissive resource {filename!r} must not declare {VICE_COUNTY_LICENCE}"
             )
         if filename.endswith(".parquet"):
             fields = res.get("schema", {}).get("fields")
             assert fields, (
-                f"{DATAPACKAGE_PATH}: Parquet resource {filename!r} missing schema.fields"
+                f"{datapackage_path}: Parquet resource {filename!r} missing schema.fields"
             )
             if con is not None:
                 field_names = [f["name"] for f in fields]
@@ -305,96 +306,84 @@ def check_datapackage(con: duckdb.DuckDBPyConnection | None = None) -> None:
                     ).fetchall()
                 ]
                 assert field_names == actual_cols, (
-                    f"{DATAPACKAGE_PATH}: {filename} schema.fields {field_names} != Parquet columns {actual_cols}"
+                    f"{datapackage_path}: {filename} schema.fields {field_names} != Parquet columns {actual_cols}"
                 )
     missing = sorted(set(expected_paths) - seen_files)
-    assert not missing, f"{DATAPACKAGE_PATH}: missing resource(s): {missing}"
+    assert not missing, f"{datapackage_path}: missing resource(s): {missing}"
 
 
-def check_sha256sums() -> None:
-    assert SHA256SUMS_PATH.exists(), f"Missing {SHA256SUMS_PATH}"
+def check_sha256sums(*, workspace: WorkspacePaths) -> None:
+    sha256sums_path = workspace.sha256sums_path
+    assert sha256sums_path.exists(), f"Missing {sha256sums_path}"
     expected_paths = {
-        **_expected_release_asset_paths(),
-        "datapackage.json": DATAPACKAGE_PATH,
+        **_expected_release_asset_paths(workspace),
+        "datapackage.json": workspace.datapackage_path,
     }
     sums: dict[str, str] = {}
-    for lineno, line in enumerate(SHA256SUMS_PATH.read_text().splitlines(), start=1):
+    for lineno, line in enumerate(sha256sums_path.read_text().splitlines(), start=1):
         if not line.strip():
             continue
         parts = line.split("  ", 1)
         assert len(parts) == 2 and len(parts[0]) == 64, (
-            f"{SHA256SUMS_PATH}:{lineno}: invalid checksum line {line!r}"
+            f"{sha256sums_path}:{lineno}: invalid checksum line {line!r}"
         )
         assert parts[1] not in sums, (
-            f"{SHA256SUMS_PATH}:{lineno}: duplicate checksum entry {parts[1]!r}"
+            f"{sha256sums_path}:{lineno}: duplicate checksum entry {parts[1]!r}"
         )
         assert parts[1] in expected_paths, (
-            f"{SHA256SUMS_PATH}:{lineno}: unexpected checksum entry {parts[1]!r}"
+            f"{sha256sums_path}:{lineno}: unexpected checksum entry {parts[1]!r}"
         )
         sums[parts[1]] = parts[0]
     missing = sorted(set(expected_paths) - set(sums))
-    assert not missing, f"{SHA256SUMS_PATH}: missing checksum entry/entries: {missing}"
+    assert not missing, f"{sha256sums_path}: missing checksum entry/entries: {missing}"
     for filename, disk_path in expected_paths.items():
-        _assert_sha256(disk_path, sums[filename], f"{SHA256SUMS_PATH} {filename}")
+        _assert_sha256(disk_path, sums[filename], f"{sha256sums_path} {filename}")
 
 
-def check_boundary_snapshots(con: duckdb.DuckDBPyConnection, configured_domains: list[str]) -> None:
-    assert SNAPSHOTS_INDEX_PATH.exists(), f"Missing {SNAPSHOTS_INDEX_PATH}"
-    index = json.loads(SNAPSHOTS_INDEX_PATH.read_text())
-    assert index.get("schema_version") == "1.0", (
-        f"{SNAPSHOTS_INDEX_PATH}: schema_version={index.get('schema_version')!r}; expected '1.0'"
-    )
+def _assert_store_check(fn: Any, *args: Any) -> Any:
+    try:
+        return fn(*args)
+    except (FileNotFoundError, ValueError) as exc:
+        raise AssertionError(str(exc)) from exc
+
+
+def check_boundary_snapshots(
+    con: duckdb.DuckDBPyConnection,
+    configured_domains: list[str],
+    *,
+    workspace: WorkspacePaths,
+) -> None:
+    store = BoundarySnapshotStore(workspace)
+    index_path = workspace.snapshots_index_path
+    index = _assert_store_check(store.load_index, index_path)
     index_domains = index.get("domains", {})
     for domain_name in configured_domains:
         assert domain_name in index_domains, (
-            f"{SNAPSHOTS_INDEX_PATH}: missing configured domain {domain_name!r}"
+            f"{index_path}: missing configured domain {domain_name!r}"
         )
         entry = index_domains[domain_name]
         sources = entry.get("sources")
         assert isinstance(sources, list) and sources, (
-            f"{SNAPSHOTS_INDEX_PATH}: domain {domain_name!r} missing sources"
+            f"{index_path}: domain {domain_name!r} missing sources"
         )
         for src in sources:
             src_url = str(src.get("source", ""))
             assert src_url.startswith("https://"), (
-                f"{SNAPSHOTS_INDEX_PATH}: domain {domain_name!r} source must be an authoritative https:// URL, got {src_url!r}"
+                f"{index_path}: domain {domain_name!r} source must be an authoritative https:// URL, got {src_url!r}"
             )
-        sub_meta = entry["subdivided"]
-        sub_path = Path(sub_meta["path"])
-        assert sub_path.exists(), f"Missing subdivided Boundary Snapshot: {sub_path}"
-        check_geoparquet_crs(con, sub_path)
-        max_pts = _one(
-            con,
-            f"SELECT MAX(ST_NPoints(geom)) FROM read_parquet('{sub_path}')",
-        )[0]
-        assert max_pts <= 256, f"{sub_path}: fragment exceeds 256 vertices ({max_pts})"
-        _assert_sha256(sub_path, sub_meta["sha256"], str(SNAPSHOTS_INDEX_PATH))
+        sub_meta = _assert_store_check(store.subdivided_meta, index, domain_name)
+        sub_path = workspace.resolve_path(Path(sub_meta["path"]))
+        max_pts = _assert_store_check(store.validate_subdivided_snapshot, con, sub_path)
+        _assert_sha256(sub_path, sub_meta["sha256"], str(index_path))
 
-        intact_meta = entry["intact"]
-        intact_path = Path(intact_meta["path"])
+        intact_meta = _assert_store_check(store.intact_meta, index, domain_name)
+        intact_path = workspace.resolve_path(Path(intact_meta["path"]))
         if intact_path.exists():
-            check_geoparquet_crs(con, intact_path)
-            _assert_sha256(intact_path, intact_meta["sha256"], str(SNAPSHOTS_INDEX_PATH))
+            _assert_store_check(store.validate_geoparquet_crs, con, intact_path)
+            _assert_sha256(intact_path, intact_meta["sha256"], str(index_path))
         print(
             f"  [PASS] {sub_path}: EPSG:27700 | max {max_pts} vertices/fragment | SHA-256 parity OK"
         )
-
-
-def check_geoparquet_crs(con: duckdb.DuckDBPyConnection, path: Path) -> None:
-    rows = con.execute(f"""
-        SELECT decode(value) FROM parquet_kv_metadata('{path}')
-        WHERE decode(key) = 'geo'
-    """).fetchall()
-    assert rows, f"{path}: missing GeoParquet 'geo' metadata footer"
-    geo = json.loads(rows[0][0])
-    geom_col = geo["columns"][geo["primary_column"]]
-    crs = geom_col.get("crs")
-    assert isinstance(crs, dict), (
-        f"{path}: GeoParquet 'geo' metadata has no PROJJSON CRS (defaulted to OGC:CRS84)"
-    )
-    assert crs.get("id") == {"authority": "EPSG", "code": 27700}, (
-        f"{path}: expected EPSG:27700 PROJJSON id, got {crs.get('id')}"
-    )
 
 
 def check_parquet_kv_metadata(
@@ -441,12 +430,22 @@ def check_gpkg_bridge_indexes(
 def check_vice_county_gpkg(
     con: duckdb.DuckDBPyConnection,
     *,
-    gpkg_path: Path = VICE_COUNTY_GPKG_PATH,
-    boundaries_parquet: Path = VICE_COUNTY_BOUNDARIES_CACHE,
-    bridge_parquet: Path = VICE_COUNTY_BRIDGE_PARQUET,
+    workspace: WorkspacePaths,
+    gpkg_path: Path | None = None,
+    boundaries_parquet: Path | None = None,
+    bridge_parquet: Path | None = None,
     expected_boundary_rows: int = 111,
 ) -> tuple[int, int]:
     """Verify osgb_vice_counties.gpkg CRS, layers, row parity, indexes, and GPL metadata."""
+    gpkg_path = gpkg_path if gpkg_path is not None else workspace.vice_county_gpkg_path
+    boundaries_parquet = (
+        boundaries_parquet
+        if boundaries_parquet is not None
+        else workspace.vice_county_boundaries_cache
+    )
+    bridge_parquet = (
+        bridge_parquet if bridge_parquet is not None else workspace.vice_county_bridge_parquet
+    )
     assert gpkg_path.exists(), f"Missing {gpkg_path}"
     with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
         srs_ids = {r[0] for r in gcon.execute("SELECT srs_id FROM gpkg_spatial_ref_sys").fetchall()}
@@ -565,7 +564,9 @@ def check_vice_county_gpkg(
     return vc_rows, br_rows
 
 
-def check_dinty_and_20km_unit_tests(con: duckdb.DuckDBPyConnection) -> None:
+def check_dinty_and_20km_unit_tests(
+    con: duckdb.DuckDBPyConnection, workspace: WorkspacePaths
+) -> None:
     # 2km DINTY known vectors
     dinty_checks = [
         ("TQ38A", 530_000, 180_000),
@@ -576,7 +577,7 @@ def check_dinty_and_20km_unit_tests(con: duckdb.DuckDBPyConnection) -> None:
         ("TQ38Y", 538_000, 186_000),
         ("TQ38Z", 538_000, 188_000),
     ]
-    p2 = DIST_DIR / "bng_grid_2km.parquet"
+    p2 = workspace.dist_dir / "bng_grid_2km.parquet"
     for ref, ex, ny in dinty_checks:
         row = con.execute(
             f"""
@@ -595,7 +596,7 @@ def check_dinty_and_20km_unit_tests(con: duckdb.DuckDBPyConnection) -> None:
     assert o_count == 0, f"Found {o_count} invalid DINTY refs ending in 'O'"
 
     # 20km SW-corner even-digit hectad checks
-    p20 = DIST_DIR / "bng_grid_20km.parquet"
+    p20 = workspace.dist_dir / "bng_grid_20km.parquet"
     row20 = con.execute(f"""
         SELECT ST_XMin(geometry), ST_YMin(geometry), ST_XMax(geometry), ST_YMax(geometry)
         FROM read_parquet('{p20}') WHERE bng_ref = 'TQ28'
@@ -614,9 +615,14 @@ def check_dinty_and_20km_unit_tests(con: duckdb.DuckDBPyConnection) -> None:
 
 
 def check_osbng_parity(
-    con: duckdb.DuckDBPyConnection, layer_name: str, size: int, res_str: str
+    con: duckdb.DuckDBPyConnection,
+    layer_name: str,
+    size: int,
+    res_str: str,
+    *,
+    workspace: WorkspacePaths,
 ) -> int:
-    path = DIST_DIR / f"{layer_name}.parquet"
+    path = workspace.dist_dir / f"{layer_name}.parquet"
     rows = con.execute(f"""
         SELECT bng_ref, CAST(ST_XMin(geometry) AS BIGINT), CAST(ST_YMin(geometry) AS BIGINT)
         FROM read_parquet('{path}')
@@ -629,32 +635,31 @@ def check_osbng_parity(
     return len(rows)
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = None) -> None:
     parser = argparse.ArgumentParser(
         description="Verify OSGB Grids Plus CRS, schemas, parity, snapshots, and manifest hashes."
     )
     parser.parse_args(argv)
+    workspace = workspace if workspace is not None else WorkspacePaths()
     with contextlib.closing(open_duckdb()) as con:
-        _run_checks(con)
+        _run_checks(con, workspace)
 
 
-def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
+def _run_checks(con: duckdb.DuckDBPyConnection, workspace: WorkspacePaths) -> None:
+    store = BoundarySnapshotStore(workspace)
     # 0. Subdivided boundary cache checks (CRS + ST_Subdivide(256) cap)
-    if BOUNDARY_CACHE.exists():
-        check_geoparquet_crs(con, BOUNDARY_CACHE)
-        max_pts = _one(
-            con,
-            f"SELECT MAX(ST_NPoints(geom)) FROM read_parquet('{BOUNDARY_CACHE}')",
-        )[0]
-        assert max_pts <= 256, f"{BOUNDARY_CACHE}: fragment exceeds 256 vertices ({max_pts})"
-        print(f"  [PASS] {BOUNDARY_CACHE}: EPSG:27700 | max {max_pts} vertices/fragment")
+    if workspace.boundary_cache.exists():
+        max_pts = _assert_store_check(
+            store.validate_subdivided_snapshot, con, workspace.boundary_cache
+        )
+        print(f"  [PASS] {workspace.boundary_cache}: EPSG:27700 | max {max_pts} vertices/fragment")
 
     for layer_name, size, osbng_res in LAYERS:
-        path = DIST_DIR / f"{layer_name}.parquet"
+        path = workspace.dist_dir / f"{layer_name}.parquet"
         assert path.exists(), f"Missing {path}"
 
         # 1. GeoParquet CRS & embedded Parquet key-value metadata checks
-        check_geoparquet_crs(con, path)
+        _assert_store_check(store.validate_geoparquet_crs, con, path)
         check_parquet_kv_metadata(con, path, expected_licence="CC-BY-4.0")
 
         # 2. Schema uniformity
@@ -695,7 +700,7 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
 
         # 4. 100% mathematical parity against OS osbng
         if osbng_res is not None:
-            checked = check_osbng_parity(con, layer_name, size, osbng_res)
+            checked = check_osbng_parity(con, layer_name, size, osbng_res, workspace=workspace)
             print(
                 f"  [PASS] {layer_name:<16} {checked:>8,} tiles | 100% osbng parity | EPSG:27700 | schema OK"
             )
@@ -703,14 +708,14 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
             print(f"  [PASS] {layer_name:<16} {total:>8,} tiles | EPSG:27700 | schema OK")
 
     # 5. DINTY 2km & 20km explicit unit tests
-    check_dinty_and_20km_unit_tests(con)
+    check_dinty_and_20km_unit_tests(con, workspace)
     print("  [PASS] 2km DINTY & 20km unit tests")
 
     # 6. Isle of Man exclusion spot-check (Douglas SC3875 is in Isle of Man, must NOT be in 1km grid)
     iom = _one(
         con,
         f"""
-        SELECT COUNT(*) FROM read_parquet('{DIST_DIR / "bng_grid_1km.parquet"}')
+        SELECT COUNT(*) FROM read_parquet('{workspace.dist_dir / "bng_grid_1km.parquet"}')
         WHERE bng_ref IN ('SC3875', 'SC3775', 'SC3876')
     """,
     )[0]
@@ -718,8 +723,8 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     print("  [PASS] Isle of Man exclusion spot-check")
 
     # 7. GeoPackage multi-layer & CRS verification
-    assert GPKG_PATH.exists(), f"Missing {GPKG_PATH}"
-    with contextlib.closing(sqlite3.connect(GPKG_PATH)) as gcon:
+    assert workspace.gpkg_path.exists(), f"Missing {workspace.gpkg_path}"
+    with contextlib.closing(sqlite3.connect(workspace.gpkg_path)) as gcon:
         gpkg_layers = {
             row[0]: (row[1], row[2])
             for row in gcon.execute(
@@ -727,45 +732,48 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
             ).fetchall()
         }
         for layer_name, _, _ in LAYERS:
-            assert layer_name in gpkg_layers, f"{GPKG_PATH}: missing layer {layer_name}"
+            assert layer_name in gpkg_layers, f"{workspace.gpkg_path}: missing layer {layer_name}"
             dtype, srs_id = gpkg_layers[layer_name]
             assert dtype == "features", f"{layer_name}: unexpected gpkg_contents.data_type={dtype}"
             assert srs_id == 27700, f"{layer_name}: unexpected gpkg_contents.srs_id={srs_id}"
             g_count = gcon.execute(f'SELECT COUNT(*) FROM "{layer_name}"').fetchone()[0]
             p_count = _one(
                 con,
-                f"SELECT COUNT(*) FROM read_parquet('{DIST_DIR / (layer_name + '.parquet')}')",
+                f"SELECT COUNT(*) FROM read_parquet('{workspace.dist_dir / (layer_name + '.parquet')}')",
             )[0]
             assert g_count == p_count, (
                 f"{layer_name}: GPKG rows ({g_count}) != Parquet rows ({p_count})"
             )
-    print(f"  [PASS] {GPKG_PATH}: all 7 layers verified (EPSG:27700, exact row parity)")
+    print(f"  [PASS] {workspace.gpkg_path}: all 7 layers verified (EPSG:27700, exact row parity)")
 
     # 8. Star Schema bridge verification (Boundary Snapshots + Parquet + GPKG attributes table)
-    configured_domains = [
-        entry["domain"] for entry in tomllib.loads(ENRICHMENTS_PATH.read_text())["enrichments"]
-    ]
-    check_boundary_snapshots(con, configured_domains)
+    try:
+        configured_domains = [e.domain for e in store.load_enrichments(workspace.enrichments_path)]
+    except (FileNotFoundError, ValueError) as exc:
+        raise AssertionError(str(exc)) from exc
+    check_boundary_snapshots(con, configured_domains, workspace=workspace)
 
     b_total = _check_bridge_parquet(
         con,
-        BRIDGE_PARQUET,
+        workspace.bridge_parquet,
         forbidden_domain_sql="domain = 'vice_county'",
         forbidden_label="vice_county rows leaked into permissive bridge",
     )
-    check_parquet_kv_metadata(con, BRIDGE_PARQUET, expected_licence="CC-BY-4.0")
+    check_parquet_kv_metadata(con, workspace.bridge_parquet, expected_licence="CC-BY-4.0")
     vc_total = _check_bridge_parquet(
         con,
-        VICE_COUNTY_BRIDGE_PARQUET,
+        workspace.vice_county_bridge_parquet,
         forbidden_domain_sql="domain <> 'vice_county'",
         forbidden_label="non-vice_county rows",
     )
-    check_parquet_kv_metadata(con, VICE_COUNTY_BRIDGE_PARQUET, expected_licence="GPL-3.0-only")
+    check_parquet_kv_metadata(
+        con, workspace.vice_county_bridge_parquet, expected_licence="GPL-3.0-only"
+    )
 
     # Referential integrity: every (bng_ref, resolution) exists in its core grid layer
-    for bridge_pq in (BRIDGE_PARQUET, VICE_COUNTY_BRIDGE_PARQUET):
+    for bridge_pq in (workspace.bridge_parquet, workspace.vice_county_bridge_parquet):
         for res_label in RESOLUTION_AREAS:
-            grid_pq = DIST_DIR / f"bng_grid_{res_label}.parquet"
+            grid_pq = workspace.dist_dir / f"bng_grid_{res_label}.parquet"
             orphans = _one(
                 con,
                 f"""
@@ -783,9 +791,9 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
     offshore_1km = _one(
         con,
         f"""
-        SELECT COUNT(*) FROM read_parquet('{DIST_DIR / "bng_grid_1km.parquet"}') g
+        SELECT COUNT(*) FROM read_parquet('{workspace.dist_dir / "bng_grid_1km.parquet"}') g
         LEFT JOIN (
-            SELECT DISTINCT bng_ref FROM read_parquet('{BRIDGE_PARQUET}')
+            SELECT DISTINCT bng_ref FROM read_parquet('{workspace.bridge_parquet}')
             WHERE resolution = '1km' AND domain = 'country'
         ) b ON g.bng_ref = b.bng_ref
         WHERE b.bng_ref IS NULL
@@ -795,7 +803,7 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
 
     # Domain coverage & spot-check invariants
     for domain_name in configured_domains:
-        domain_bridge = DIST_DIR / target_bridge_file(domain_name)
+        domain_bridge = workspace.dist_dir / target_bridge_file(domain_name)
         res_cnt = _one(
             con,
             f"""
@@ -809,7 +817,7 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
         )
 
     for domain_name, expected_count, excluded_sql, spot_checks in DOMAIN_INVARIANTS:
-        domain_bridge = DIST_DIR / target_bridge_file(domain_name)
+        domain_bridge = workspace.dist_dir / target_bridge_file(domain_name)
         stats = _one(
             con,
             f"""
@@ -839,16 +847,16 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
                 f"{domain_bridge}: {ref_10km} 10km missing {expected_code} for {domain_name} ({tile_codes})"
             )
 
-    assert ENTITIES_PARQUET.exists(), f"Missing {ENTITIES_PARQUET}"
-    check_parquet_kv_metadata(con, ENTITIES_PARQUET, expected_licence="CC-BY-4.0")
+    assert workspace.entities_parquet.exists(), f"Missing {workspace.entities_parquet}"
+    check_parquet_kv_metadata(con, workspace.entities_parquet, expected_licence="CC-BY-4.0")
     entity_cols = [
         r[0]
         for r in con.execute(
-            f"DESCRIBE SELECT * FROM read_parquet('{ENTITIES_PARQUET}')"
+            f"DESCRIBE SELECT * FROM read_parquet('{workspace.entities_parquet}')"
         ).fetchall()
     ]
     assert entity_cols == EXPECTED_ENTITIES_COLUMNS, (
-        f"{ENTITIES_PARQUET}: schema {entity_cols} != {EXPECTED_ENTITIES_COLUMNS}"
+        f"{workspace.entities_parquet}: schema {entity_cols} != {EXPECTED_ENTITIES_COLUMNS}"
     )
     e_stats = _one(
         con,
@@ -871,47 +879,47 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
                   AND (licence <> 'OGL-UK-3.0'
                        OR target_bridge_file <> 'bng_admin_bridge.parquet')
             )
-        FROM read_parquet('{ENTITIES_PARQUET}')
+        FROM read_parquet('{workspace.entities_parquet}')
     """,
     )
     e_total, e_distinct, e_nulls, e_domains, e_bad_vice, e_bad_bridge = e_stats
-    snapshots = json.loads(SNAPSHOTS_INDEX_PATH.read_text())
+    snapshots = _assert_store_check(store.load_index, workspace.snapshots_index_path)
     expected_entities = sum(
         int(snapshots["domains"][domain_name]["entity_count"]) for domain_name in configured_domains
     )
     assert e_total == expected_entities, (
-        f"{ENTITIES_PARQUET}: {e_total} rows != snapshot entity total {expected_entities}"
+        f"{workspace.entities_parquet}: {e_total} rows != snapshot entity total {expected_entities}"
     )
     assert e_total == e_distinct, (
-        f"{ENTITIES_PARQUET}: duplicate (domain, entity_code, entity_name) rows "
+        f"{workspace.entities_parquet}: duplicate (domain, entity_code, entity_name) rows "
         f"({e_total} != {e_distinct})"
     )
-    assert e_nulls == 0, f"{ENTITIES_PARQUET}: {e_nulls} unexpected NULLs"
+    assert e_nulls == 0, f"{workspace.entities_parquet}: {e_nulls} unexpected NULLs"
     assert e_domains == len(configured_domains), (
-        f"{ENTITIES_PARQUET}: {e_domains} domains != {len(configured_domains)} configured"
+        f"{workspace.entities_parquet}: {e_domains} domains != {len(configured_domains)} configured"
     )
-    assert e_bad_vice == 0, f"{ENTITIES_PARQUET}: {e_bad_vice} bad vice_county hints"
+    assert e_bad_vice == 0, f"{workspace.entities_parquet}: {e_bad_vice} bad vice_county hints"
     assert e_bad_bridge == 0, (
-        f"{ENTITIES_PARQUET}: {e_bad_bridge} bad licence or target_bridge_file hints"
+        f"{workspace.entities_parquet}: {e_bad_bridge} bad licence or target_bridge_file hints"
     )
     for domain_name in configured_domains:
         expected_count = int(snapshots["domains"][domain_name]["entity_count"])
         actual_count = _one(
             con,
-            f"SELECT COUNT(*) FROM read_parquet('{ENTITIES_PARQUET}') WHERE domain = ?",
+            f"SELECT COUNT(*) FROM read_parquet('{workspace.entities_parquet}') WHERE domain = ?",
             [domain_name],
         )[0]
         assert actual_count == expected_count, (
-            f"{ENTITIES_PARQUET}: domain={domain_name} has {actual_count} entities, "
+            f"{workspace.entities_parquet}: domain={domain_name} has {actual_count} entities, "
             f"expected {expected_count}"
         )
 
-    with contextlib.closing(sqlite3.connect(GPKG_PATH)) as gcon:
+    with contextlib.closing(sqlite3.connect(workspace.gpkg_path)) as gcon:
         row = gcon.execute(
             "SELECT data_type FROM gpkg_contents WHERE table_name = 'bng_admin_bridge'"
         ).fetchone()
         assert row and row[0] == "attributes", (
-            f"{GPKG_PATH}: bng_admin_bridge missing or not data_type='attributes' ({row})"
+            f"{workspace.gpkg_path}: bng_admin_bridge missing or not data_type='attributes' ({row})"
         )
         g_bridge_count = gcon.execute('SELECT COUNT(*) FROM "bng_admin_bridge"').fetchone()[0]
         assert g_bridge_count == b_total, (
@@ -921,47 +929,49 @@ def _run_checks(con: duckdb.DuckDBPyConnection) -> None:
             "SELECT COUNT(*) FROM \"bng_admin_bridge\" WHERE domain = 'vice_county'"
         ).fetchone()[0]
         assert g_vice_count == 0, (
-            f"{GPKG_PATH}: bng_admin_bridge has {g_vice_count} leaked vice_county rows"
+            f"{workspace.gpkg_path}: bng_admin_bridge has {g_vice_count} leaked vice_county rows"
         )
         assert not gcon.execute(
             "SELECT 1 FROM gpkg_contents WHERE table_name IN ('bng_admin_bridge_vice_county', 'vice_county')"
-        ).fetchone(), f"{GPKG_PATH}: vice_county layers must not be bundled in osgb_grids.gpkg"
+        ).fetchone(), (
+            f"{workspace.gpkg_path}: vice_county layers must not be bundled in osgb_grids.gpkg"
+        )
         check_gpkg_bridge_indexes(gcon, "bng_admin_bridge")
-    vc_gpkg_boundaries, vc_gpkg_bridge = check_vice_county_gpkg(con)
+    vc_gpkg_boundaries, vc_gpkg_bridge = check_vice_county_gpkg(con, workspace=workspace)
     print(
-        f"  [PASS] {BRIDGE_PARQUET}: {b_total:,} rows | schema/sliver/coverage/FK OK | "
+        f"  [PASS] {workspace.bridge_parquet}: {b_total:,} rows | schema/sliver/coverage/FK OK | "
         f"{offshore_1km:,} offshore 1km tiles | GPKG attributes parity OK"
     )
     print(
-        f"  [PASS] {VICE_COUNTY_BRIDGE_PARQUET}: {vc_total:,} rows | standalone GPL bridge OK | "
-        f"{ENTITIES_PARQUET}: {e_total:,} entities with licence/bridge hints"
+        f"  [PASS] {workspace.vice_county_bridge_parquet}: {vc_total:,} rows | standalone GPL bridge OK | "
+        f"{workspace.entities_parquet}: {e_total:,} entities with licence/bridge hints"
     )
     print(
-        f"  [PASS] {VICE_COUNTY_GPKG_PATH}: {vc_gpkg_boundaries:,} polygons | "
+        f"  [PASS] {workspace.vice_county_gpkg_path}: {vc_gpkg_boundaries:,} polygons | "
         f"{vc_gpkg_bridge:,} bridge rows | EPSG:27700, R-tree, indexes & GPL-3.0-only metadata OK"
     )
-    check_manifest_hashes()
+    check_manifest_hashes(workspace=workspace)
     print("  [PASS] manifest.json: schema 1.0, enriched fields, and SHA-256 hashes verified")
-    check_datapackage(con)
+    check_datapackage(con, workspace=workspace)
     print("  [PASS] datapackage.json: Frictionless schema, licences, URLs, and hashes verified")
-    check_sha256sums()
+    check_sha256sums(workspace=workspace)
     print("  [PASS] dist/SHA256SUMS: all release artifact checksums verified")
-    check_cartography_outputs(con)
+    check_cartography_outputs(con, workspace)
     print("ALL VERIFICATION CHECKS PASSED.")
 
 
-def check_cartography_outputs(con: duckdb.DuckDBPyConnection) -> None:
-    country_pq = Path("data/cache/enrichments/country.parquet")
+def check_cartography_outputs(con: duckdb.DuckDBPyConnection, workspace: WorkspacePaths) -> None:
+    country_pq = workspace.country_boundaries_cache
     if not country_pq.exists():
         return
     sizes: dict[str, int] = {}
     with tempfile.TemporaryDirectory() as tmpdir:
         tmp = Path(tmpdir)
         overview = build_cartography.generate_national_overview(
-            con, DIST_DIR, country_pq, tmp / "gb_overview.svg"
+            con, workspace.dist_dir, country_pq, tmp / "gb_overview.svg"
         )
         inset = build_cartography.generate_coastal_hectad_inset(
-            con, DIST_DIR, country_pq, tmp / "coastal_hectad_inset.svg"
+            con, workspace.dist_dir, country_pq, tmp / "coastal_hectad_inset.svg"
         )
         for svg_path in (overview, inset):
             size_bytes = svg_path.stat().st_size

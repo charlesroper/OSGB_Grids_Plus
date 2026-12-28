@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 import verify_pipeline
+from pipeline_common import WorkspacePaths
 
 
 @pytest.fixture(scope="module")
@@ -64,29 +65,29 @@ def test_check_boundary_snapshots_passes_and_rejects_hash_mismatch(
         },
     }
     index_path.write_text(json.dumps(index_data))
-    monkeypatch.setattr(verify_pipeline, "SNAPSHOTS_INDEX_PATH", index_path)
+    workspace = WorkspacePaths(tmp_path)
 
-    verify_pipeline.check_boundary_snapshots(con, ["dom_a"])
+    verify_pipeline.check_boundary_snapshots(con, ["dom_a"], workspace=workspace)
 
     # Mismatched subdivided hash fails fast
     index_data["domains"]["dom_a"]["subdivided"]["sha256"] = "0" * 64
     index_path.write_text(json.dumps(index_data))
     with pytest.raises(AssertionError, match="SHA-256 mismatch"):
-        verify_pipeline.check_boundary_snapshots(con, ["dom_a"])
+        verify_pipeline.check_boundary_snapshots(con, ["dom_a"], workspace=workspace)
 
     # Integer schema_version must fail
     index_data["domains"]["dom_a"]["subdivided"]["sha256"] = _sha256(sub_pq)
     index_data["schema_version"] = 1
     index_path.write_text(json.dumps(index_data))
     with pytest.raises(AssertionError, match="schema_version"):
-        verify_pipeline.check_boundary_snapshots(con, ["dom_a"])
+        verify_pipeline.check_boundary_snapshots(con, ["dom_a"], workspace=workspace)
 
     # Local scratch path source must fail
     index_data["schema_version"] = "1.0"
     index_data["domains"]["dom_a"]["sources"] = [{"source": "data/raw/bdline_gb.gpkg"}]
     index_path.write_text(json.dumps(index_data))
     with pytest.raises(AssertionError, match="authoritative"):
-        verify_pipeline.check_boundary_snapshots(con, ["dom_a"])
+        verify_pipeline.check_boundary_snapshots(con, ["dom_a"], workspace=workspace)
 
 
 def test_check_boundary_snapshots_rejects_missing_domain_and_bad_crs(
@@ -110,13 +111,13 @@ def test_check_boundary_snapshots_rejects_missing_domain_and_bad_crs(
             }
         )
     )
-    monkeypatch.setattr(verify_pipeline, "SNAPSHOTS_INDEX_PATH", index_path)
+    workspace = WorkspacePaths(tmp_path)
 
     with pytest.raises(AssertionError, match="missing configured domain"):
-        verify_pipeline.check_boundary_snapshots(con, ["unindexed"])
+        verify_pipeline.check_boundary_snapshots(con, ["unindexed"], workspace=workspace)
 
     with pytest.raises(AssertionError, match="no PROJJSON CRS"):
-        verify_pipeline.check_boundary_snapshots(con, ["bad_crs"])
+        verify_pipeline.check_boundary_snapshots(con, ["bad_crs"], workspace=workspace)
 
 
 def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha256(
@@ -153,9 +154,9 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
     }
     manifest_data["outputs"]["osgb_vice_counties_gpkg"]["licence"] = "GPL-3.0-only"
     manifest_path.write_text(json.dumps(manifest_data))
-    monkeypatch.setattr(verify_pipeline, "MANIFEST_PATH", manifest_path)
+    workspace = WorkspacePaths(tmp_path)
 
-    verify_pipeline.check_manifest_hashes()
+    verify_pipeline.check_manifest_hashes(workspace=workspace)
 
     # Missing or invalid enriched fields must fail
     for field, bad_value, match in (
@@ -168,33 +169,33 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
         bad_manifest = {**manifest_data, field: bad_value}
         manifest_path.write_text(json.dumps(bad_manifest))
         with pytest.raises(AssertionError, match=match):
-            verify_pipeline.check_manifest_hashes()
+            verify_pipeline.check_manifest_hashes(workspace=workspace)
 
     # Missing required outputs in manifest must fail
     missing_outputs = json.loads(json.dumps(manifest_data))
     del missing_outputs["outputs"]["bng_admin_bridge_vice_county"]
     manifest_path.write_text(json.dumps(missing_outputs))
     with pytest.raises(AssertionError, match="bng_admin_bridge_vice_county"):
-        verify_pipeline.check_manifest_hashes()
+        verify_pipeline.check_manifest_hashes(workspace=workspace)
 
     # Bad vice_county output licence must fail
     bad_vc_licence = json.loads(json.dumps(manifest_data))
     bad_vc_licence["outputs"]["bng_admin_bridge_vice_county"]["licence"] = "CC-BY-4.0"
     manifest_path.write_text(json.dumps(bad_vc_licence))
     with pytest.raises(AssertionError, match="GPL-3.0-only"):
-        verify_pipeline.check_manifest_hashes()
+        verify_pipeline.check_manifest_hashes(workspace=workspace)
 
     bad_vc_gpkg_licence = json.loads(json.dumps(manifest_data))
     bad_vc_gpkg_licence["outputs"]["osgb_vice_counties_gpkg"]["licence"] = "CC-BY-4.0"
     manifest_path.write_text(json.dumps(bad_vc_gpkg_licence))
     with pytest.raises(AssertionError, match="GPL-3.0-only"):
-        verify_pipeline.check_manifest_hashes()
+        verify_pipeline.check_manifest_hashes(workspace=workspace)
 
     # Missing snapshot_index_sha256 must fail
     del manifest_data["enrichments"]["snapshot_index_sha256"]
     manifest_path.write_text(json.dumps(manifest_data))
     with pytest.raises(AssertionError, match="missing snapshot_index_sha256"):
-        verify_pipeline.check_manifest_hashes()
+        verify_pipeline.check_manifest_hashes(workspace=workspace)
 
 
 def test_configured_domains_indexed_and_covered_by_verify_invariants():
@@ -216,10 +217,11 @@ def test_configured_domains_indexed_and_covered_by_verify_invariants():
 
 
 def test_check_bridge_parquet_and_domain_routing(con, tmp_path: Path):
-    assert verify_pipeline.target_bridge_file("country") == verify_pipeline.BRIDGE_PARQUET.name
+    default_workspace = WorkspacePaths()
+    assert verify_pipeline.target_bridge_file("country") == default_workspace.bridge_parquet.name
     assert (
         verify_pipeline.target_bridge_file("vice_county")
-        == verify_pipeline.VICE_COUNTY_BRIDGE_PARQUET.name
+        == default_workspace.vice_county_bridge_parquet.name
     )
 
     clean_pq = tmp_path / "bridge_clean.parquet"
@@ -353,11 +355,7 @@ def test_check_datapackage_and_sha256sums_consistency(tmp_path: Path, monkeypatc
     core_assets = core_release_assets(dist_dir, manifest_path, snapshots_path)
     generate_sha256sums([*core_assets, dp_path], sums_path)
 
-    monkeypatch.setattr(verify_pipeline, "DIST_DIR", dist_dir)
-    monkeypatch.setattr(verify_pipeline, "MANIFEST_PATH", manifest_path)
-    monkeypatch.setattr(verify_pipeline, "SNAPSHOTS_INDEX_PATH", snapshots_path)
-    monkeypatch.setattr(verify_pipeline, "DATAPACKAGE_PATH", dp_path)
-    monkeypatch.setattr(verify_pipeline, "SHA256SUMS_PATH", sums_path)
+    workspace = WorkspacePaths(tmp_path)
 
     # Empty manifest/snapshots lack upstream_sources/domains, so add one source to pass package check
     dp_obj = json.loads(dp_path.read_text())
@@ -365,38 +363,38 @@ def test_check_datapackage_and_sha256sums_consistency(tmp_path: Path, monkeypatc
     dp_path.write_text(json.dumps(dp_obj))
     generate_sha256sums([*core_assets, dp_path], sums_path)
 
-    verify_pipeline.check_datapackage()
-    verify_pipeline.check_sha256sums()
+    verify_pipeline.check_datapackage(workspace=workspace)
+    verify_pipeline.check_sha256sums(workspace=workspace)
 
     # GPL-3.0-only on permissive resource fails check_datapackage
     dp_bad_lic = json.loads(dp_path.read_text())
     dp_bad_lic["resources"][0]["licenses"].append({"name": "GPL-3.0-only"})
     dp_path.write_text(json.dumps(dp_bad_lic))
     with pytest.raises(AssertionError, match="must not declare GPL-3.0-only"):
-        verify_pipeline.check_datapackage()
+        verify_pipeline.check_datapackage(workspace=workspace)
 
     # Tampering with a resource hash fails check_datapackage
     dp = json.loads(dp_path.read_text())
     dp["resources"][0]["hash"] = "sha256:" + "0" * 64
     dp_path.write_text(json.dumps(dp))
     with pytest.raises(AssertionError, match="SHA-256 mismatch"):
-        verify_pipeline.check_datapackage()
+        verify_pipeline.check_datapackage(workspace=workspace)
 
     # Duplicate or unexpected entries fail check_sha256sums
     orig_sums = sums_path.read_text()
     sums_path.write_text(orig_sums + f"{'a' * 64}  SHA256SUMS\n")
     with pytest.raises(AssertionError, match="unexpected checksum entry"):
-        verify_pipeline.check_sha256sums()
+        verify_pipeline.check_sha256sums(workspace=workspace)
 
     first_line = orig_sums.splitlines()[0]
     sums_path.write_text(orig_sums + first_line + "\n")
     with pytest.raises(AssertionError, match="duplicate checksum entry"):
-        verify_pipeline.check_sha256sums()
+        verify_pipeline.check_sha256sums(workspace=workspace)
 
     # Tampering with SHA256SUMS fails check_sha256sums
     sums_path.write_text(orig_sums.replace(_sha256(dp_path), "f" * 64))
     with pytest.raises(AssertionError, match="SHA-256 mismatch"):
-        verify_pipeline.check_sha256sums()
+        verify_pipeline.check_sha256sums(workspace=workspace)
 
     # Missing upstream source URL in datapackage.json fails check_datapackage
     manifest_path.write_text(
@@ -411,7 +409,7 @@ def test_check_datapackage_and_sha256sums_consistency(tmp_path: Path, monkeypatc
     )
     dp_path.write_text(json.dumps(dp_obj))
     with pytest.raises(AssertionError, match="missing upstream source URL"):
-        verify_pipeline.check_datapackage()
+        verify_pipeline.check_datapackage(workspace=workspace)
 
     # Mismatched Parquet columns vs schema.fields fails check_datapackage(con)
     manifest_path.write_text('{"schema_version": "1.0"}\n')
@@ -428,7 +426,7 @@ def test_check_datapackage_and_sha256sums_consistency(tmp_path: Path, monkeypatc
                 res["hash"] = f"sha256:{_sha256(grid_path)}"
         dp_path.write_text(json.dumps(dp_cols))
         with pytest.raises(AssertionError, match="schema.fields"):
-            verify_pipeline.check_datapackage(con_pq)
+            verify_pipeline.check_datapackage(con_pq, workspace=workspace)
     finally:
         con_pq.close()
 
@@ -524,6 +522,7 @@ def test_check_vice_county_gpkg_validates_layers_indexes_and_metadata(con, tmp_p
 
     b_rows, br_rows = verify_pipeline.check_vice_county_gpkg(
         con,
+        workspace=WorkspacePaths(tmp_path),
         gpkg_path=gpkg_path,
         boundaries_parquet=boundaries_pq,
         bridge_parquet=bridge_pq,
@@ -535,6 +534,7 @@ def test_check_vice_county_gpkg_validates_layers_indexes_and_metadata(con, tmp_p
     with pytest.raises(AssertionError, match="expected 2"):
         verify_pipeline.check_vice_county_gpkg(
             con,
+            workspace=WorkspacePaths(tmp_path),
             gpkg_path=gpkg_path,
             boundaries_parquet=boundaries_pq,
             bridge_parquet=bridge_pq,
@@ -548,6 +548,7 @@ def test_check_vice_county_gpkg_validates_layers_indexes_and_metadata(con, tmp_p
     with pytest.raises(AssertionError, match="missing SQLite index"):
         verify_pipeline.check_vice_county_gpkg(
             con,
+            workspace=WorkspacePaths(tmp_path),
             gpkg_path=gpkg_path,
             boundaries_parquet=boundaries_pq,
             bridge_parquet=bridge_pq,
@@ -562,6 +563,7 @@ def test_check_vice_county_gpkg_validates_layers_indexes_and_metadata(con, tmp_p
     with pytest.raises(AssertionError, match="gpkg_metadata"):
         verify_pipeline.check_vice_county_gpkg(
             con,
+            workspace=WorkspacePaths(tmp_path),
             gpkg_path=gpkg_path,
             boundaries_parquet=boundaries_pq,
             bridge_parquet=bridge_pq,
@@ -576,6 +578,7 @@ def test_check_vice_county_gpkg_validates_layers_indexes_and_metadata(con, tmp_p
     with pytest.raises(AssertionError, match="gpkg_rtree_index"):
         verify_pipeline.check_vice_county_gpkg(
             con,
+            workspace=WorkspacePaths(tmp_path),
             gpkg_path=gpkg_path,
             boundaries_parquet=boundaries_pq,
             bridge_parquet=bridge_pq,

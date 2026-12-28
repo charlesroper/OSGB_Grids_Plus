@@ -22,7 +22,8 @@ British National Grid (`EPSG:27700`) dataset generator and geospatial pipeline b
 - **Geography & Licence:** Great Britain (`england`, `wales`, `scotland`) in `EPSG:27700` across the **Great Britain 12NM Extent**. Pipeline code is `MIT`, compiled and derived datasets are `CC-BY-4.0`, and upstream boundary data retains its upstream licence (`OGL-UK-3.0` or `GPL-3.0-only`) declared per entry in `enrichments.toml` (see `README.md` and `NOTICE`).
 
 ## Runnable Scripts
-- `pipeline_common.py` — non-runnable shared helper holding DuckDB pragmas, SHA-256 hashing, SPDX/bridge-target/formatting helpers, and the canonical **Release Asset**, **Grid Tile** resolution, schema, and GeoPackage index catalogue.
+- `pipeline_common.py` — non-runnable shared helper holding `WorkspacePaths`, DuckDB pragmas, SHA-256 hashing, SPDX/bridge-target/formatting helpers, and the canonical **Release Asset**, **Grid Tile** resolution, schema, and GeoPackage index catalogue.
+- `boundary_snapshots.py` — non-runnable shared helper owning the **Boundary Snapshot** registry parser, snapshot index, hydration store with its downloader seam, and CRS/vertex validation.
 - `github_adapter.py` — non-runnable shared GitHub Releases & Issues adapter used by the pipeline scripts.
 - `ci_helpers/` — non-runnable internal package behind `ci_sync.py`, with `ci_reporting.py` (STE-80 reports and diffs), `release_packaging.py` (metadata and **CalVer** releases), and `hf_mirror.py` (Hugging Face mirror sync). Workflow inline Python imports `ci_helpers.ci_reporting`; update it with module API changes.
 - `fetch_boundaries.py` — fetch GB 12NM boundaries and build the subdivided GeoParquet cache.

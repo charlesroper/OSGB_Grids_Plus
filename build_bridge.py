@@ -5,28 +5,24 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import hashlib
 import json
 import sqlite3
 import subprocess
 import tempfile
 import time
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import duckdb
 
-from fetch_enrichments import (
-    ENRICHMENTS_PATH,
-    SNAPSHOTS_INDEX_PATH,
+from boundary_snapshots import (
+    DEFAULT_RELEASE_BASE_URL,
+    BoundarySnapshotStore,
     Enrichment,
-    load_enrichments,
 )
 from pipeline_common import (
     ATTRIBUTION_PREFIX,
-    BRIDGE_ASSET_NAME,
     BRIDGE_INDEX_COLUMNS,
     DATASET_CRS,
     DEFAULT_DATA_LICENCE,
@@ -35,12 +31,10 @@ from pipeline_common import (
     LATEST_DOWNLOAD_URL,
     LATEST_RELEASE_TAG,
     LICENCE_DEFS,
-    RELEASE_TAG,
-    VICE_COUNTY_BRIDGE_ASSET_NAME,
     VICE_COUNTY_BRIDGE_INDEX_COLUMNS,
     VICE_COUNTY_DOMAIN,
-    VICE_COUNTY_GPKG_ASSET_NAME,
     VICE_COUNTY_LICENCE,
+    WorkspacePaths,
     dataset_version,
     open_duckdb,
     parquet_kv_metadata_sql,
@@ -49,15 +43,6 @@ from pipeline_common import (
     target_bridge_file,
 )
 
-DIST_DIR = Path("dist")
-BRIDGE_CACHE_DIR = Path("data/cache/bridge")
-BRIDGE_PARQUET = DIST_DIR / BRIDGE_ASSET_NAME
-VICE_COUNTY_BRIDGE_PARQUET = DIST_DIR / VICE_COUNTY_BRIDGE_ASSET_NAME
-ENTITIES_PARQUET = DIST_DIR / "bng_entities.parquet"
-GPKG_PATH = DIST_DIR / "osgb_grids.gpkg"
-VICE_COUNTY_GPKG_PATH = DIST_DIR / VICE_COUNTY_GPKG_ASSET_NAME
-MANIFEST_PATH = Path("manifest.json")
-DEFAULT_RELEASE_BASE_URL = f"https://github.com/{DEFAULT_REPO}/releases/download/{RELEASE_TAG}"
 VICE_COUNTY_GPKG_BRIDGE_TABLE = "bng_admin_bridge_vice_county"
 PRIMARY_BRIDGE_TITLE = (
     "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) "
@@ -90,162 +75,6 @@ ENTITIES_ATTRIBUTION = (
 )
 
 RESOLUTIONS: list[tuple[str, int]] = [(spec.label, spec.size_m) for spec in GRID_RESOLUTIONS]
-
-
-def load_snapshot_index(path: Path = SNAPSHOTS_INDEX_PATH) -> dict[str, Any]:
-    """Load and validate the checked-in Boundary Snapshot index JSON."""
-    if not path.exists():
-        raise FileNotFoundError(f"Missing snapshot index: {path} (run fetch_enrichments.py first)")
-    data = json.loads(path.read_text())
-    if not isinstance(data, dict) or not isinstance(data.get("domains"), dict):
-        raise ValueError(f"Invalid snapshot index format in {path}: expected 'domains' object")
-    return data
-
-
-def _ensure_snapshot_file(
-    path: Path,
-    *,
-    expected_sha: str,
-    filename: str,
-    domain: str,
-    release_base_url: str,
-) -> tuple[str, bool, float]:
-    """Verify a local snapshot file against expected_sha or hydrate it from release_base_url."""
-    hydrated = False
-    hydrate_seconds = 0.0
-    if not path.exists():
-        t0 = time.perf_counter()
-        url = f"{release_base_url.rstrip('/')}/{filename}"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path = path.with_suffix(".tmp.parquet")
-        print(f"  Hydrating {domain} snapshot ({filename}) from {url}...", flush=True)
-        h = hashlib.sha256()
-        try:
-            with (
-                urllib.request.urlopen(url, timeout=300) as resp,
-                tmp_path.open("wb") as dst,
-            ):
-                while chunk := resp.read(1 << 20):
-                    h.update(chunk)
-                    dst.write(chunk)
-            actual_sha = h.hexdigest()
-            if actual_sha != expected_sha:
-                raise ValueError(
-                    f"SHA-256 mismatch for hydrated {domain} ({filename}): "
-                    f"expected {expected_sha}, got {actual_sha}"
-                )
-            tmp_path.replace(path)
-        except Exception:
-            tmp_path.unlink(missing_ok=True)
-            raise
-        hydrated = True
-        hydrate_seconds = round(time.perf_counter() - t0, 3)
-    else:
-        actual_sha = sha256_file(path)
-        if actual_sha != expected_sha:
-            raise ValueError(
-                f"SHA-256 mismatch for local {domain} ({path}): "
-                f"expected {expected_sha}, got {actual_sha}"
-            )
-    return actual_sha, hydrated, hydrate_seconds
-
-
-def ensure_intact_snapshot(
-    enrichment: Enrichment,
-    *,
-    snapshot_index: dict[str, Any] | None = None,
-    release_base_url: str = DEFAULT_RELEASE_BASE_URL,
-) -> Path:
-    """Verify a local intact Boundary Snapshot or hydrate it from boundaries-cache."""
-    default_path = enrichment.cache_parquet.with_name(f"{enrichment.domain}.parquet")
-    if snapshot_index is None:
-        if not default_path.exists():
-            raise FileNotFoundError(
-                f"Missing intact Boundary Snapshot: {default_path} "
-                "(provide snapshot_index to hydrate)"
-            )
-        return default_path
-
-    entry = snapshot_index.get("domains", {}).get(enrichment.domain)
-    if not isinstance(entry, dict) or not isinstance(entry.get("intact"), dict):
-        raise ValueError(f"Domain {enrichment.domain!r} missing intact entry in snapshot index")
-    intact_meta = entry["intact"]
-    expected_sha = intact_meta.get("sha256")
-    if not isinstance(expected_sha, str) or not expected_sha:
-        raise ValueError(f"Domain {enrichment.domain!r} snapshot entry missing intact.sha256")
-    filename = intact_meta.get("filename") or default_path.name
-    intact_path = Path(intact_meta["path"]) if intact_meta.get("path") else default_path
-    _ensure_snapshot_file(
-        intact_path,
-        expected_sha=expected_sha,
-        filename=filename,
-        domain=enrichment.domain,
-        release_base_url=release_base_url,
-    )
-    return intact_path
-
-
-def ensure_subdivided_snapshot(
-    con: duckdb.DuckDBPyConnection,
-    enrichment: Enrichment,
-    *,
-    snapshot_index: dict[str, Any] | None = None,
-    release_base_url: str = DEFAULT_RELEASE_BASE_URL,
-) -> dict[str, Any]:
-    """Verify a local subdivided Boundary Snapshot or hydrate it from boundaries-cache."""
-    fragments: int | None = None
-    max_vertices: int | None = None
-    hydrated = False
-    hydrate_seconds = 0.0
-
-    if snapshot_index is not None:
-        entry = snapshot_index.get("domains", {}).get(enrichment.domain)
-        if not isinstance(entry, dict) or not isinstance(entry.get("subdivided"), dict):
-            raise ValueError(f"Domain {enrichment.domain!r} missing from snapshot index")
-        sub_meta = entry["subdivided"]
-        expected_sha = sub_meta.get("sha256")
-        if not isinstance(expected_sha, str) or not expected_sha:
-            raise ValueError(
-                f"Domain {enrichment.domain!r} snapshot entry missing subdivided.sha256"
-            )
-        filename = sub_meta.get("filename") or enrichment.cache_parquet.name
-        actual_sha, hydrated, hydrate_seconds = _ensure_snapshot_file(
-            enrichment.cache_parquet,
-            expected_sha=expected_sha,
-            filename=filename,
-            domain=enrichment.domain,
-            release_base_url=release_base_url,
-        )
-
-        fragments = entry.get("fragments")
-        max_vertices = entry.get("max_vertices")
-    else:
-        if not enrichment.cache_parquet.exists():
-            raise FileNotFoundError(
-                f"Missing subdivided Boundary Snapshot: {enrichment.cache_parquet} "
-                "(provide snapshot_index to hydrate)"
-            )
-        actual_sha = sha256_file(enrichment.cache_parquet)
-
-    if fragments is None or max_vertices is None:
-        stats = con.execute(
-            f"""
-            SELECT COUNT(*), COALESCE(MAX(ST_NPoints(geom)), 0)
-            FROM read_parquet('{enrichment.cache_parquet}')
-            """
-        ).fetchone()
-        assert stats is not None
-        fragments, max_vertices = stats
-
-    return {
-        "domain": enrichment.domain,
-        "cache_parquet": str(enrichment.cache_parquet),
-        "cache_sha256": actual_sha,
-        "fragments": int(fragments),
-        "max_vertices": int(max_vertices),
-        "hydrated": hydrated,
-        "hydrate_seconds": hydrate_seconds,
-    }
 
 
 def _copy_parquet_atomic(
@@ -459,17 +288,17 @@ def build_bridge_parquet(
     con: duckdb.DuckDBPyConnection,
     enrichments: list[Enrichment],
     *,
-    grids_dir: Path,
-    output_path: Path,
+    workspace: WorkspacePaths,
+    store: BoundarySnapshotStore,
     vice_county_output_path: Path | None = None,
     entities_output_path: Path | None = None,
     resolutions: list[tuple[str, int]] = RESOLUTIONS,
     bridge_cache_dir: Path | None = None,
     domains: list[str] | set[str] | None = None,
     snapshot_index: dict[str, Any] | None = None,
-    release_base_url: str = DEFAULT_RELEASE_BASE_URL,
     force: bool = False,
 ) -> dict:
+    output_path = workspace.bridge_parquet
     selected_domains = set(domains) if domains else None
     if selected_domains is not None:
         unknown = sorted(selected_domains - {e.domain for e in enrichments})
@@ -478,7 +307,7 @@ def build_bridge_parquet(
 
     grid_paths: list[tuple[str, int, Path]] = []
     for res_label, size in resolutions:
-        grid_pq = grids_dir / f"bng_grid_{res_label}.parquet"
+        grid_pq = workspace.dist_dir / f"bng_grid_{res_label}.parquet"
         if not grid_pq.exists():
             raise FileNotFoundError(f"Missing grid layer: {grid_pq}")
         grid_paths.append((res_label, size, grid_pq))
@@ -486,11 +315,10 @@ def build_bridge_parquet(
     # Hydrate and SHA-256 verify every snapshot up front so mismatches fail before any join runs.
     cache_metas: dict[str, dict[str, Any]] = {}
     for enrichment in enrichments:
-        cache_metas[enrichment.domain] = ensure_subdivided_snapshot(
+        cache_metas[enrichment.domain] = store.ensure_subdivided_snapshot(
             con,
             enrichment,
             snapshot_index=snapshot_index,
-            release_base_url=release_base_url,
         )
 
     max_grid_mtime = max(p.stat().st_mtime for _, _, p in grid_paths)
@@ -826,16 +654,22 @@ def update_manifest(
     telemetry: dict,
     gpkg_method: str,
     gpkg_seconds: float,
-    registry_path: Path = ENRICHMENTS_PATH,
-    snapshots_index_path: Path = SNAPSHOTS_INDEX_PATH,
     *,
+    workspace: WorkspacePaths,
+    registry_path: Path | None = None,
+    snapshots_index_path: Path | None = None,
     vice_gpkg_method: str | None = None,
     vice_gpkg_seconds: float | None = None,
     vice_boundary_rows: int | None = None,
 ) -> None:
-    if not MANIFEST_PATH.exists():
+    manifest_path = workspace.manifest_path
+    if not manifest_path.exists():
         return
-    manifest = json.loads(MANIFEST_PATH.read_text())
+    registry_path = registry_path if registry_path is not None else workspace.enrichments_path
+    snapshots_index_path = (
+        snapshots_index_path if snapshots_index_path is not None else workspace.snapshots_index_path
+    )
+    manifest = json.loads(manifest_path.read_text())
     manifest["schema_version"] = "1.0"
     manifest.setdefault("release_tag", LATEST_RELEASE_TAG)
     manifest.setdefault("download_url", LATEST_DOWNLOAD_URL)
@@ -865,43 +699,43 @@ def update_manifest(
         enrichments_meta["snapshot_index_sha256"] = sha256_file(snapshots_index_path)
     manifest["enrichments"] = enrichments_meta
     manifest.setdefault("outputs", {})["bng_admin_bridge"] = {
-        "path": str(BRIDGE_PARQUET),
+        "path": str(workspace.bridge_parquet),
         "rows": telemetry["total_rows"],
-        "size_bytes": BRIDGE_PARQUET.stat().st_size,
-        "sha256": sha256_file(BRIDGE_PARQUET),
+        "size_bytes": workspace.bridge_parquet.stat().st_size,
+        "sha256": sha256_file(workspace.bridge_parquet),
         "licence": DEFAULT_DATA_LICENCE,
         "gpkg_registration_method": gpkg_method,
         "gpkg_registration_seconds": round(gpkg_seconds, 3),
     }
-    if VICE_COUNTY_BRIDGE_PARQUET.exists():
+    if workspace.vice_county_bridge_parquet.exists():
         manifest["outputs"]["bng_admin_bridge_vice_county"] = {
-            "path": str(VICE_COUNTY_BRIDGE_PARQUET),
+            "path": str(workspace.vice_county_bridge_parquet),
             "rows": telemetry["vice_county_rows"],
-            "size_bytes": VICE_COUNTY_BRIDGE_PARQUET.stat().st_size,
-            "sha256": sha256_file(VICE_COUNTY_BRIDGE_PARQUET),
+            "size_bytes": workspace.vice_county_bridge_parquet.stat().st_size,
+            "sha256": sha256_file(workspace.vice_county_bridge_parquet),
             "licence": VICE_COUNTY_LICENCE,
         }
-    if ENTITIES_PARQUET.exists():
+    if workspace.entities_parquet.exists():
         manifest["outputs"]["bng_entities"] = {
-            "path": str(ENTITIES_PARQUET),
+            "path": str(workspace.entities_parquet),
             "rows": telemetry["entities_rows"],
-            "size_bytes": ENTITIES_PARQUET.stat().st_size,
-            "sha256": sha256_file(ENTITIES_PARQUET),
+            "size_bytes": workspace.entities_parquet.stat().st_size,
+            "sha256": sha256_file(workspace.entities_parquet),
             "licence": DEFAULT_DATA_LICENCE,
         }
-    if GPKG_PATH.exists():
+    if workspace.gpkg_path.exists():
         manifest["outputs"]["osgb_grids_gpkg"] = {
-            "path": str(GPKG_PATH),
-            "size_bytes": GPKG_PATH.stat().st_size,
-            "sha256": sha256_file(GPKG_PATH),
+            "path": str(workspace.gpkg_path),
+            "size_bytes": workspace.gpkg_path.stat().st_size,
+            "sha256": sha256_file(workspace.gpkg_path),
             "licence": DEFAULT_DATA_LICENCE,
         }
-    if VICE_COUNTY_GPKG_PATH.exists():
+    if workspace.vice_county_gpkg_path.exists():
         vc_entry: dict[str, Any] = {
-            "path": str(VICE_COUNTY_GPKG_PATH),
+            "path": str(workspace.vice_county_gpkg_path),
             "bridge_rows": telemetry["vice_county_rows"],
-            "size_bytes": VICE_COUNTY_GPKG_PATH.stat().st_size,
-            "sha256": sha256_file(VICE_COUNTY_GPKG_PATH),
+            "size_bytes": workspace.vice_county_gpkg_path.stat().st_size,
+            "sha256": sha256_file(workspace.vice_county_gpkg_path),
             "licence": VICE_COUNTY_LICENCE,
         }
         if vice_boundary_rows is not None:
@@ -911,20 +745,18 @@ def update_manifest(
         if vice_gpkg_seconds is not None:
             vc_entry["gpkg_build_seconds"] = round(vice_gpkg_seconds, 3)
         manifest["outputs"]["osgb_vice_counties_gpkg"] = vc_entry
-    MANIFEST_PATH.write_text(json.dumps(manifest, indent=2) + "\n")
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 
 
-def main() -> None:
+def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = None) -> None:
     parser = argparse.ArgumentParser(
         description="Build Star Schema administrative bridge Parquet and register GPKG attributes table."
     )
-    parser.add_argument(
-        "--registry", type=Path, default=ENRICHMENTS_PATH, help="Path to enrichments.toml"
-    )
+    parser.add_argument("--registry", type=Path, default=None, help="Path to enrichments.toml")
     parser.add_argument(
         "--snapshots-index",
         type=Path,
-        default=SNAPSHOTS_INDEX_PATH,
+        default=None,
         help="Path to checked-in Boundary Snapshot SHA-256 index JSON.",
     )
     parser.add_argument(
@@ -944,23 +776,28 @@ def main() -> None:
         action="store_true",
         help="Force rebuild of Star Schema bridge joins (all Domains, or only --domain targets).",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    workspace = workspace if workspace is not None else WorkspacePaths()
+    registry_path = args.registry if args.registry is not None else workspace.enrichments_path
+    snapshots_index_path = (
+        args.snapshots_index if args.snapshots_index is not None else workspace.snapshots_index_path
+    )
+    store = BoundarySnapshotStore(workspace, release_base_url=args.release_base_url)
 
     t_total = time.perf_counter()
-    enrichments = load_enrichments(args.registry)
-    snapshot_index = load_snapshot_index(args.snapshots_index)
+    enrichments = store.load_enrichments(registry_path)
+    snapshot_index = store.load_index(snapshots_index_path)
     with contextlib.closing(open_duckdb()) as con:
         telemetry = build_bridge_parquet(
             con,
             enrichments,
-            grids_dir=DIST_DIR,
-            output_path=BRIDGE_PARQUET,
-            vice_county_output_path=VICE_COUNTY_BRIDGE_PARQUET,
-            entities_output_path=ENTITIES_PARQUET,
-            bridge_cache_dir=BRIDGE_CACHE_DIR,
+            workspace=workspace,
+            store=store,
+            vice_county_output_path=workspace.vice_county_bridge_parquet,
+            entities_output_path=workspace.entities_parquet,
+            bridge_cache_dir=workspace.bridge_cache_dir,
             domains=args.domains,
             snapshot_index=snapshot_index,
-            release_base_url=args.release_base_url,
             force=args.force,
         )
 
@@ -973,12 +810,14 @@ def main() -> None:
         )
 
     t_gpkg = time.perf_counter()
-    prev_manifest = json.loads(MANIFEST_PATH.read_text()) if MANIFEST_PATH.exists() else {}
+    prev_manifest = (
+        json.loads(workspace.manifest_path.read_text()) if workspace.manifest_path.exists() else {}
+    )
     prev_bridge_sha = prev_manifest.get("outputs", {}).get("bng_admin_bridge", {}).get("sha256")
-    current_bridge_sha = sha256_file(BRIDGE_PARQUET)
+    current_bridge_sha = sha256_file(workspace.bridge_parquet)
     has_gpkg_bridge = False
-    if GPKG_PATH.exists():
-        with contextlib.closing(sqlite3.connect(GPKG_PATH)) as gcon:
+    if workspace.gpkg_path.exists():
+        with contextlib.closing(sqlite3.connect(workspace.gpkg_path)) as gcon:
             has_gpkg_bridge = (
                 gcon.execute(
                     "SELECT 1 FROM gpkg_contents WHERE table_name = 'bng_admin_bridge' "
@@ -997,9 +836,9 @@ def main() -> None:
             .get("bng_admin_bridge", {})
             .get("gpkg_registration_seconds", 0.0)
         )
-        print(f"  Reusing unchanged bng_admin_bridge in {GPKG_PATH}", flush=True)
+        print(f"  Reusing unchanged bng_admin_bridge in {workspace.gpkg_path}", flush=True)
     else:
-        method = register_gpkg_attributes(BRIDGE_PARQUET, GPKG_PATH)
+        method = register_gpkg_attributes(workspace.bridge_parquet, workspace.gpkg_path)
         gpkg_elapsed = time.perf_counter() - t_gpkg
 
     vice_gpkg_method: str | None = None
@@ -1008,10 +847,9 @@ def main() -> None:
     vice_enrichment = next((e for e in enrichments if e.domain == VICE_COUNTY_DOMAIN), None)
     if vice_enrichment is not None:
         t_vice_gpkg = time.perf_counter()
-        vice_intact_pq = ensure_intact_snapshot(
+        vice_intact_pq = store.ensure_intact_snapshot(
             vice_enrichment,
             snapshot_index=snapshot_index,
-            release_base_url=args.release_base_url,
         )
         vice_sources = (
             snapshot_index.get("domains", {}).get(VICE_COUNTY_DOMAIN, {}).get("sources", [])
@@ -1023,28 +861,28 @@ def main() -> None:
         )
         vice_gpkg_method, vice_boundary_rows = build_vice_county_gpkg(
             vice_intact_pq,
-            VICE_COUNTY_BRIDGE_PARQUET,
-            VICE_COUNTY_GPKG_PATH,
+            workspace.vice_county_bridge_parquet,
+            workspace.vice_county_gpkg_path,
             source_url=vice_source_url,
         )
         vice_gpkg_elapsed = time.perf_counter() - t_vice_gpkg
-        vice_gpkg_mb = VICE_COUNTY_GPKG_PATH.stat().st_size / (1024 * 1024)
+        vice_gpkg_mb = workspace.vice_county_gpkg_path.stat().st_size / (1024 * 1024)
         print(
-            f"Wrote {VICE_COUNTY_GPKG_PATH} ({vice_boundary_rows:,} polygons, "
+            f"Wrote {workspace.vice_county_gpkg_path} ({vice_boundary_rows:,} polygons, "
             f"{telemetry['vice_county_rows']:,} bridge rows, {vice_gpkg_mb:.2f} MB) "
             f"via {vice_gpkg_method} ({vice_gpkg_elapsed:.2f}s)",
             flush=True,
         )
 
-    size_mb = BRIDGE_PARQUET.stat().st_size / (1024 * 1024)
-    vice_size_mb = VICE_COUNTY_BRIDGE_PARQUET.stat().st_size / (1024 * 1024)
-    entities_size_mb = ENTITIES_PARQUET.stat().st_size / (1024 * 1024)
+    size_mb = workspace.bridge_parquet.stat().st_size / (1024 * 1024)
+    vice_size_mb = workspace.vice_county_bridge_parquet.stat().st_size / (1024 * 1024)
+    entities_size_mb = workspace.entities_parquet.stat().st_size / (1024 * 1024)
     print(
-        f"Wrote {BRIDGE_PARQUET} ({telemetry['total_rows']:,} rows, {size_mb:.2f} MB) | "
-        f"{VICE_COUNTY_BRIDGE_PARQUET} ({telemetry['vice_county_rows']:,} rows, "
-        f"{vice_size_mb:.2f} MB) | {ENTITIES_PARQUET} ({telemetry['entities_rows']:,} rows, "
+        f"Wrote {workspace.bridge_parquet} ({telemetry['total_rows']:,} rows, {size_mb:.2f} MB) | "
+        f"{workspace.vice_county_bridge_parquet} ({telemetry['vice_county_rows']:,} rows, "
+        f"{vice_size_mb:.2f} MB) | {workspace.entities_parquet} ({telemetry['entities_rows']:,} rows, "
         f"{entities_size_mb:.2f} MB) | "
-        f"registered in {GPKG_PATH} via {method} ({gpkg_elapsed:.2f}s) | "
+        f"registered in {workspace.gpkg_path} via {method} ({gpkg_elapsed:.2f}s) | "
         f"total={time.perf_counter() - t_total:.2f}s"
     )
 
@@ -1052,13 +890,14 @@ def main() -> None:
         telemetry,
         method,
         gpkg_elapsed,
-        registry_path=args.registry,
-        snapshots_index_path=args.snapshots_index,
+        workspace=workspace,
+        registry_path=registry_path,
+        snapshots_index_path=snapshots_index_path,
         vice_gpkg_method=vice_gpkg_method,
         vice_gpkg_seconds=vice_gpkg_elapsed,
         vice_boundary_rows=vice_boundary_rows,
     )
-    print(f"Updated {MANIFEST_PATH}")
+    print(f"Updated {workspace.manifest_path}")
 
 
 if __name__ == "__main__":
