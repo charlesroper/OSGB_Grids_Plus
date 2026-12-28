@@ -12,6 +12,7 @@ from pathlib import Path
 
 import osbng
 import pytest
+import terrio
 import yaml
 
 import build_grids
@@ -26,6 +27,7 @@ SHARED_HELPERS = (
     *CI_HELPER_MODULES,
 )
 CLI_SCRIPTS = sorted(p for p in REPO_ROOT.glob("*.py") if p not in SHARED_HELPERS)
+AUDITED_TERRIO_VERSION = "0.15.0"
 
 
 @pytest.fixture(scope="module")
@@ -100,6 +102,14 @@ def test_bng_2km_dinty_full_25_cell_layout(con):
         for c in range(5)
     ]
     assert "".join(dinty_row) == "DINTY"
+
+
+def test_mechanical_guardrail_terrio_version_reassessed():
+    assert terrio.__version__ == AUDITED_TERRIO_VERSION, (
+        f"Terrio changed from {AUDITED_TERRIO_VERSION} to {terrio.__version__}. "
+        "Run the Terrio upgrade checklist in docs/RUNBOOK.md, then update "
+        "AUDITED_TERRIO_VERSION."
+    )
 
 
 def test_mechanical_guardrails_no_gdal_and_required_pragmas():

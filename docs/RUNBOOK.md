@@ -26,6 +26,21 @@ Operational gotchas, verified commands, and authoritative UK geospatial endpoint
 - This sets `gpkg_contents.data_type = 'attributes'` and is idempotent on re-run.
 - In consumer DuckDB exports of non-spatial Parquet tables, `COPY (...) TO '...gpkg' (FORMAT GDAL, DRIVER 'GPKG')` writes `data_type = 'features'` (no geometry) named after the file stem unless `LAYER_NAME '<name>'` is passed.
 
+### Terrio Upgrade Checklist
+
+`tests/test_macros.py` compares `terrio.__version__` with the audited version. If the check fails, reassess the GeoPackage workarounds before you update the audited version.
+
+1. Read the Terrio release notes for GeoPackage changes.
+2. Compare the new CLI and Python API with the audited capabilities.
+3. Check these questions:
+   - Can Terrio create attribute indexes for `bng_admin_bridge` and `bng_admin_bridge_vice_county`?
+   - Can Terrio write the JSON `gpkg_metadata` row that `docs/DATA_MODEL.md` requires?
+   - Can Terrio assemble multi-layer packages with atomic replacement?
+4. Remove the `sqlite3` or copy-and-replace workarounds in `geopackage.py` if Terrio now supports them.
+5. Run `uv run pytest tests/test_geopackage.py`.
+6. Update the audited version in `tests/test_macros.py`.
+7. Update the GeoPackage Packaging Contract in `docs/DATA_MODEL.md` if behaviour changes.
+
 ## HTTP Transfers & Large GitHub Release Uploads
 
 - **Silent `curl`:** Always use `curl -fsSL` (suppresses progress-bar `\r` floods while preserving errors).
