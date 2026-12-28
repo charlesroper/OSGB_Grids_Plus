@@ -13,9 +13,11 @@ import yaml
 import build_grids
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+CI_HELPER_MODULES = sorted((REPO_ROOT / "ci_helpers").glob("*.py"))
 SHARED_HELPERS = (
     REPO_ROOT / "pipeline_common.py",
     REPO_ROOT / "github_adapter.py",
+    *CI_HELPER_MODULES,
 )
 CLI_SCRIPTS = sorted(p for p in REPO_ROOT.glob("*.py") if p not in SHARED_HELPERS)
 
@@ -367,25 +369,76 @@ def _private_cross_script_imports(source: str, cli_modules: set[str]) -> list[st
     tree = ast.parse(source)
     found: list[str] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module in cli_modules:
-            for alias in node.names:
-                if alias.name.startswith("_"):
-                    found.append(f"{node.module}.{alias.name}")
+        if isinstance(node, ast.ImportFrom) and node.module:
+            leaf = node.module.rsplit(".", 1)[-1]
+            if leaf in cli_modules:
+                for alias in node.names:
+                    if alias.name.startswith("_"):
+                        found.append(f"{node.module}.{alias.name}")
     return sorted(set(found))
 
 
 def test_mechanical_guardrail_no_private_cross_script_imports():
-    cli_modules = {p.stem for p in CLI_SCRIPTS}
-    assert _private_cross_script_imports("from ci_sync import _fmt_int\n", cli_modules) == [
+    known_modules = {p.stem for p in (*CLI_SCRIPTS, *SHARED_HELPERS)}
+    assert _private_cross_script_imports("from ci_sync import _fmt_int\n", known_modules) == [
         "ci_sync._fmt_int"
     ]
-    assert _private_cross_script_imports("from pipeline_common import fmt_int\n", cli_modules) == []
+    assert (
+        _private_cross_script_imports("from pipeline_common import fmt_int\n", known_modules) == []
+    )
 
     for script in (*CLI_SCRIPTS, *SHARED_HELPERS):
-        bad = _private_cross_script_imports(script.read_text(), cli_modules - {script.stem})
+        bad = _private_cross_script_imports(script.read_text(), known_modules - {script.stem})
         assert not bad, (
-            f"{script.name}: do not import private helpers from sibling CLI scripts ({bad}); "
+            f"{script.name}: do not import private helpers from sibling scripts ({bad}); "
             "move shared helpers to pipeline_common.py"
+        )
+
+
+def _ci_helper_sibling_imports(source: str) -> set[str]:
+    tree = ast.parse(source)
+    siblings: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom) and node.module:
+            if node.level == 1:
+                siblings.add(node.module.split(".", 1)[0])
+            elif node.module == "ci_helpers":
+                siblings.update(alias.name for alias in node.names)
+            elif node.module.startswith("ci_helpers."):
+                siblings.add(node.module.removeprefix("ci_helpers.").split(".", 1)[0])
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("ci_helpers."):
+                    siblings.add(alias.name.removeprefix("ci_helpers.").split(".", 1)[0])
+    return siblings
+
+
+def test_mechanical_guardrail_ci_helpers_router_and_dependencies():
+    package_dir = REPO_ROOT / "ci_helpers"
+    assert package_dir.is_dir(), "Expected ci_helpers package directory"
+    expected_modules = {"__init__.py", "ci_reporting.py", "hf_mirror.py", "release_packaging.py"}
+    assert expected_modules <= {p.name for p in CI_HELPER_MODULES}
+
+    router_tree = ast.parse((REPO_ROOT / "ci_sync.py").read_text())
+    router_defs = {
+        node.name
+        for node in router_tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    assert router_defs == {"main"}, (
+        "ci_sync.py must stay a thin CLI router and define only main(); "
+        f"found {sorted(router_defs)}"
+    )
+
+    allowed_siblings = {
+        "ci_reporting.py": set(),
+        "hf_mirror.py": set(),
+        "release_packaging.py": {"ci_reporting"},
+    }
+    for filename, allowed in allowed_siblings.items():
+        siblings = _ci_helper_sibling_imports((package_dir / filename).read_text())
+        assert siblings <= allowed, (
+            f"ci_helpers/{filename}: disallowed sibling imports {sorted(siblings - allowed)}"
         )
 
 
@@ -507,9 +560,11 @@ def test_mechanical_guardrail_single_release_catalogue():
         "verify_pipeline.py",
         "ci_sync.py",
         "build_site.py",
+        "ci_helpers/ci_reporting.py",
+        "ci_helpers/release_packaging.py",
     )
 
-    for script in CLI_SCRIPTS:
+    for script in (*CLI_SCRIPTS, *CI_HELPER_MODULES):
         tree = ast.parse(script.read_text(), filename=str(script))
         defined = (
             {

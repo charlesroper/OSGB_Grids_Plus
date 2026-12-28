@@ -1,0 +1,130 @@
+"""Unit tests for CI Reporting renderers and data-diff helpers."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import ci_helpers.ci_reporting as ci_reporting
+from tests.ci_fixtures import make_manifest, make_snapshots
+
+
+def test_render_data_diff_and_pr_body_ste80_clarity():
+    old_m = make_manifest(tile_100_rows=60, bridge_country_rows=320000, grid_100_sha="22222222bbbb")
+    new_m = make_manifest(tile_100_rows=61, bridge_country_rows=320150, grid_100_sha="ffff99990000")
+    old_m["outputs"]["bng_admin_bridge_vice_county"] = {"rows": 10, "sha256": "aaaa"}
+    new_m["outputs"]["bng_admin_bridge_vice_county"] = {"rows": 12, "sha256": "bbbb"}
+    old_m["outputs"]["bng_entities"] = {"rows": 1057, "sha256": "cccc"}
+    new_m["outputs"]["bng_entities"] = {"rows": 1058, "sha256": "dddd"}
+    old_m["outputs"]["osgb_vice_counties_gpkg"] = {"sha256": "eeee"}
+    new_m["outputs"]["osgb_vice_counties_gpkg"] = {"sha256": "ffff"}
+    old_s = make_snapshots(park_entities=15, park_sha="aaaa00001111")
+    new_s = make_snapshots(park_entities=16, park_sha="bbbb99998888")
+
+    diff_md = ci_reporting.render_data_diff_markdown(old_m, new_m, old_s, new_s)
+    assert "national_park" in diff_md
+    assert "15 -> 16" in diff_md
+    assert "320,000 -> 320,150" in diff_md
+    assert "60 -> 61" in diff_md
+    assert "aaaa0000 -> bbbb9999" in diff_md
+    assert "| `bng_admin_bridge_vice_county` | 10 -> 12 | `aaaa -> bbbb` |" in diff_md
+    assert "| `bng_entities` | 1,057 -> 1,058 | `cccc -> dddd` |" in diff_md
+    assert "| `osgb_vice_counties_gpkg` | — -> — | `eeee -> ffff` |" in diff_md
+
+    # Every non-manifest core release asset must appear in render_data_diff_markdown.
+    from pipeline_common import core_release_assets
+
+    for asset_path in core_release_assets(
+        Path("dist"), Path("manifest.json"), Path("enrichment_snapshots.json")
+    ):
+        if asset_path.suffix == ".json":
+            continue
+        key = (
+            asset_path.stem
+            if asset_path.suffix == ".parquet"
+            else asset_path.name.replace(".", "_")
+        )
+        assert f"| `{key}` |" in diff_md, f"render_data_diff_markdown missing output {key!r}"
+
+    body = ci_reporting.render_pr_body(
+        old_m,
+        new_m,
+        old_s,
+        new_s,
+        failures=[{"domain": "itl1", "stage": "ingest", "error": "HTTP 503"}],
+        repo="charlesroper/OSGB_Grids_Plus",
+    )
+    assert "offline" not in body.lower()
+    for term in ("Domain", "Entity", "Boundary Snapshot", "Administrative Bridge", "Grid Tile"):
+        assert f"**{term}**" in body
+    assert "GLOSSARY.md" in body
+    assert "docs/RUNBOOK.md" in body
+    assert (
+        "--release-base-url https://github.com/charlesroper/OSGB_Grids_Plus/releases/download/boundaries-cache-staging"
+        in body
+    )
+    assert "itl1" in body
+    assert "pipeline-alert" in body
+    assert "YYYY.0M.MICRO" in body
+
+
+def test_render_step_summary_handles_no_change_and_release_modes():
+    no_change = ci_reporting.render_step_summary(
+        mode="monthly-sync",
+        status="no_changes",
+        probe_report={
+            "checked_at": "2026-12-16T06:00:00+00:00",
+            "has_changes": False,
+            "probes": [
+                {
+                    "target": "os_boundary_line",
+                    "changed": False,
+                    "status": "unchanged",
+                    "detail": "md5=abc",
+                }
+            ],
+            "probe_errors": [],
+        },
+    )
+    assert "No upstream changes" in no_change
+    assert "os_boundary_line" in no_change
+    assert "**Domain**" in no_change
+    assert "offline" not in no_change.lower()
+
+    rel_summary = ci_reporting.render_step_summary(
+        mode="release",
+        status="published",
+        promoted_assets=["itl1.parquet", "itl1_subdivided.parquet"],
+        skipped_assets=["country.parquet"],
+        verify_status="passed",
+        release_tag="2026.12.0",
+        release_url="https://github.com/charlesroper/OSGB_Grids_Plus/releases/tag/2026.12.0",
+    )
+    assert "2026.12.0" in rel_summary
+    assert "itl1.parquet" in rel_summary
+    assert "country.parquet" in rel_summary
+    assert "offline" not in rel_summary.lower()
+
+
+def test_has_meaningful_data_diff_and_fetch_boundaries_alert_command():
+    m_old = make_manifest(boundary_sha="1111")
+    m_same_hash = make_manifest(boundary_sha="1111")
+    m_same_hash["built_at"] = "2027-01-01T00:00:00+00:00"
+    s_old = make_snapshots(park_sha="aaaa")
+    s_same_hash = make_snapshots(park_sha="aaaa")
+    s_same_hash["domains"]["national_park"]["fetched_at"] = "2027-01-01T00:00:00+00:00"
+    assert ci_reporting.has_meaningful_data_diff(m_old, m_same_hash, s_old, s_same_hash) is False
+
+    s_new = make_snapshots(park_sha="bbbb")
+    assert ci_reporting.has_meaningful_data_diff(m_old, m_same_hash, s_old, s_new) is True
+
+    alert_md = ci_reporting.render_alert_body(
+        alert_key="stage:fetch_boundaries",
+        title="[pipeline-alert] Core 12NM boundary fetch failed",
+        domain="gb_12nm_boundaries",
+        stage="fetch_boundaries",
+        error="HTTP 502",
+        diff_text="old -> new",
+    )
+    assert "uv run fetch_boundaries.py --force --publish" in alert_md
+    assert "--domain gb_12nm_boundaries" not in alert_md
+    assert "old -> new" in alert_md

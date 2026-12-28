@@ -1,0 +1,331 @@
+"""Release metadata packaging and CalVer release orchestration."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from ci_helpers.ci_reporting import (
+    has_meaningful_data_diff,
+    render_data_diff_markdown,
+    term_key_markdown,
+)
+from github_adapter import GitHubAdapter, GitHubCLIAdapter
+from pipeline_common import (
+    DATASET_CRS,
+    DEFAULT_DATA_LICENCE,
+    DEFAULT_REPO,
+    LICENCE_DEFS,
+    RELEASE_ASSETS,
+    asset_licence_label,
+    atomic_write_text,
+    collect_upstream_sources,
+    core_release_assets,
+    dataset_version,
+    release_asset_path,
+    schema_fields_metadata,
+    sha256_file,
+)
+from pipeline_common import fmt_bytes as _fmt_bytes
+from pipeline_common import fmt_int as _fmt_int
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def compute_next_calver(existing_tags: list[str], now: datetime | None = None) -> str:
+    """Return the next bare CalVer YYYY.0M.MICRO tag for the current UTC month."""
+    dt = (_utc_now() if now is None else now).astimezone(timezone.utc)
+    prefix = f"{dt.year:04d}.{dt.month:02d}."
+    pattern = re.compile(rf"^{re.escape(prefix)}(\d+)$")
+    micros = [int(m.group(1)) for tag in existing_tags if (m := pattern.match(tag))]
+    next_micro = max(micros) + 1 if micros else 0
+    return f"{prefix}{next_micro}"
+
+
+def _asset_row_key(filename: str) -> str | None:
+    if filename.endswith(".parquet"):
+        return filename.removesuffix(".parquet")
+    return None
+
+
+def generate_datapackage(
+    *,
+    dist_dir: Path = Path("dist"),
+    manifest_path: Path = Path("manifest.json"),
+    snapshots_path: Path = Path("enrichment_snapshots.json"),
+    out_path: Path = Path("datapackage.json"),
+    repo: str = DEFAULT_REPO,
+    version: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    """Generate a Frictionless Data Package v2 descriptor from built outputs and manifests."""
+    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+    snapshots = json.loads(snapshots_path.read_text()) if snapshots_path.exists() else {}
+    manifest_dl = str(manifest.get("download_url") or "")
+    resolved_base = (
+        base_url.rstrip("/")
+        if base_url is not None
+        else manifest_dl.rstrip("/")
+        if manifest_dl
+        else f"https://github.com/{repo}/releases/latest/download"
+    )
+    resolved_crs = str(manifest.get("crs") or DATASET_CRS)
+    resolved_licence = str(manifest.get("licence") or DEFAULT_DATA_LICENCE)
+    resolved_version = version if version is not None else dataset_version()
+
+    resources: list[dict[str, Any]] = []
+    for spec in RELEASE_ASSETS:
+        path = release_asset_path(spec, dist_dir, manifest_path, snapshots_path)
+        if not path.exists():
+            raise FileNotFoundError(f"Missing asset for datapackage.json: {path}")
+        licence_ids = [
+            resolved_licence if lid == DEFAULT_DATA_LICENCE else lid for lid in spec.licences
+        ]
+        entry: dict[str, Any] = {
+            "name": spec.key,
+            "path": f"{resolved_base}/{path.name}",
+            "format": spec.fmt,
+            "mediatype": spec.mediatype,
+            "bytes": path.stat().st_size,
+            "hash": f"sha256:{sha256_file(path)}",
+            "description": spec.description.format(crs=resolved_crs),
+            "licenses": [LICENCE_DEFS[lid] for lid in licence_ids],
+        }
+        if spec.schema is not None:
+            schema: dict[str, Any] = {}
+            if spec.primary_key:
+                schema["primaryKey"] = list(spec.primary_key)
+            schema["fields"] = schema_fields_metadata(spec.schema)
+            if spec.include_crs_in_schema:
+                schema["crs"] = resolved_crs
+            entry["schema"] = schema
+        resources.append(entry)
+
+    package: dict[str, Any] = {
+        "$schema": "https://datapackage.org/profiles/2.0/datapackage.json",
+        "name": "osgb-grids-plus",
+        "title": f"OSGB Grids Plus — British National Grid ({resolved_crs}, OSGB36)",
+        "description": (
+            f"Ready-to-use British National Grid ({resolved_crs}, OSGB36) Grid Tiles (100km to 1km) "
+            "and pre-computed Administrative Bridge datasets across the Great Britain 12NM extent. "
+            "Default outputs are permissive (CC-BY-4.0 / OGL-UK-3.0); GPL-3.0-only vice_county "
+            "data ships separately in bng_admin_bridge_vice_county.parquet and "
+            "osgb_vice_counties.gpkg."
+        ),
+        "version": resolved_version,
+        "homepage": f"https://github.com/{repo}",
+        "licenses": [LICENCE_DEFS[resolved_licence]],
+        "contributors": [{"title": "Charles Roper", "roles": ["author", "maintainer"]}],
+        "keywords": [
+            "british-national-grid",
+            "bng",
+            "osgb",
+            "osgb36",
+            "epsg-27700",
+            "geoparquet",
+            "geopackage",
+            "great-britain",
+        ],
+        "sources": collect_upstream_sources(manifest, snapshots),
+        "resources": resources,
+    }
+    atomic_write_text(out_path, json.dumps(package, indent=2) + "\n")
+    return package
+
+
+def generate_sha256sums(paths: list[Path], out_path: Path) -> str:
+    """Write a coreutils sha256sum-compatible checksum file covering paths (sorted by name)."""
+    lines = [f"{sha256_file(path)}  {path.name}" for path in sorted(paths, key=lambda p: p.name)]
+    text = "\n".join(lines) + "\n"
+    atomic_write_text(out_path, text)
+    return text
+
+
+def _read_sha256sums_map(sums_path: Path) -> dict[str, str]:
+    digests: dict[str, str] = {}
+    for line in sums_path.read_text().splitlines():
+        if line.strip():
+            digest, name = line.split("  ", 1)
+            digests[name] = digest
+    return digests
+
+
+def generate_metadata(
+    *,
+    dist_dir: Path = Path("dist"),
+    manifest_path: Path = Path("manifest.json"),
+    snapshots_path: Path = Path("enrichment_snapshots.json"),
+    datapackage_path: Path = Path("datapackage.json"),
+    sha256sums_path: Path | None = None,
+    repo: str = DEFAULT_REPO,
+    version: str | None = None,
+) -> tuple[list[Path], Path]:
+    """Generate datapackage.json and SHA256SUMS and return (all_assets, sha256sums_path)."""
+    sums_out = sha256sums_path if sha256sums_path is not None else dist_dir / "SHA256SUMS"
+    generate_datapackage(
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        out_path=datapackage_path,
+        repo=repo,
+        version=version,
+    )
+    hashed_assets = [
+        *core_release_assets(dist_dir, manifest_path, snapshots_path),
+        datapackage_path,
+    ]
+    generate_sha256sums(hashed_assets, sums_out)
+    return [*hashed_assets, sums_out], sums_out
+
+
+def render_release_notes(
+    *,
+    tag: str,
+    assets: list[Path],
+    manifest: dict[str, Any],
+    repo: str = DEFAULT_REPO,
+    digests: dict[str, str] | None = None,
+    snapshots: dict[str, Any] | None = None,
+    prev_manifest: dict[str, Any] | None = None,
+    prev_snapshots: dict[str, Any] | None = None,
+) -> str:
+    """Render GitHub Release notes listing data changes, assets, digests, URLs, and licences."""
+    outputs = manifest.get("outputs", {})
+    dl_base = f"https://github.com/{repo}/releases/download/{tag}"
+    lines = [
+        f"## OSGB Grids Plus {tag}",
+        "",
+        "British National Grid (`EPSG:27700`, `OSGB36`) datasets across the Great Britain 12NM extent.",
+        "This release follows bare CalVer (`YYYY.0M.MICRO`).",
+        "",
+    ]
+    if prev_manifest is not None and prev_snapshots is not None and snapshots is not None:
+        lines.extend(["### What changed in the data", ""])
+        if has_meaningful_data_diff(prev_manifest, manifest, prev_snapshots, snapshots):
+            lines.extend(
+                [
+                    "- **What changed:** One or more **Boundary Snapshot** or boundary cache SHA-256 hashes changed since the previous **Latest** release.",
+                    "- **Why:** Aligns published **Grid Tiles** and **Administrative Bridge** tables with updated upstream UK boundaries.",
+                    "",
+                    render_data_diff_markdown(prev_manifest, manifest, prev_snapshots, snapshots),
+                    "",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    "- **What changed:** No **Boundary Snapshot** or boundary cache SHA-256 hashes changed since the previous **Latest** release (rebuild or metadata update).",
+                    "- **Why:** Keeps published files, metadata, and checksums current with this repository state.",
+                    "",
+                ]
+            )
+    lines.extend(
+        [
+            "| Asset | Rows | Size | SHA-256 | Licence | Download |",
+            "| --- | ---: | ---: | --- | --- | --- |",
+        ]
+    )
+    for asset in assets:
+        row_key = _asset_row_key(asset.name)
+        rows_label = _fmt_int(outputs.get(row_key, {}).get("rows")) if row_key else "—"
+        size_label = _fmt_bytes(asset.stat().st_size)
+        digest = (
+            digests[asset.name]
+            if digests is not None and asset.name in digests
+            else sha256_file(asset)
+        )
+        licence_label = asset_licence_label(asset.name)
+        url = f"{dl_base}/{asset.name}"
+        lines.append(
+            f"| `{asset.name}` | {rows_label} | {size_label} | `{digest}` | {licence_label} | {url} |"
+        )
+    lines.extend(
+        [
+            "",
+            "### Licences",
+            "",
+            "- **Pipeline code:** `MIT` (`LICENSE`).",
+            "- **Compiled and derived datasets:** `CC-BY-4.0` (`LICENSES/CC-BY-4.0.txt`).",
+            "- **Upstream boundary data:** `OGL-UK-3.0` for Crown, ONS, and devolved sources (`bng_admin_bridge.parquet`, `osgb_grids.gpkg`, grids); `GPL-3.0-only` exclusively for the standalone `bng_admin_bridge_vice_county.parquet` and `osgb_vice_counties.gpkg` assets.",
+            f"- See [`NOTICE`](https://github.com/{repo}/blob/main/NOTICE) and [`LICENSES/`](https://github.com/{repo}/tree/main/LICENSES) for full texts and attributions.",
+            "",
+            "Verify downloads with `sha256sum -c SHA256SUMS`.",
+            "",
+            f"For pipeline, code, and documentation changes, see [`CHANGELOG.md`](https://github.com/{repo}/blob/main/CHANGELOG.md).",
+            "",
+            term_key_markdown(repo),
+        ]
+    )
+    return "\n".join(lines) + "\n"
+
+
+def publish_calver_release(
+    *,
+    tag: str,
+    repo: str = DEFAULT_REPO,
+    dist_dir: Path = Path("dist"),
+    manifest_path: Path = Path("manifest.json"),
+    snapshots_path: Path = Path("enrichment_snapshots.json"),
+    datapackage_path: Path = Path("datapackage.json"),
+    sha256sums_path: Path | None = None,
+    prev_manifest_path: Path | None = None,
+    prev_snapshots_path: Path | None = None,
+    dry_run: bool = False,
+    adapter: GitHubAdapter | None = None,
+) -> str:
+    """Publish a bare CalVer GitHub Release marked Latest, or return rendered notes if dry_run."""
+    sums_path = sha256sums_path if sha256sums_path is not None else dist_dir / "SHA256SUMS"
+    core_assets = core_release_assets(dist_dir, manifest_path, snapshots_path)
+    missing = [str(p) for p in core_assets if not p.exists()]
+    if missing:
+        raise FileNotFoundError(f"Missing release asset(s): {missing}")
+
+    if datapackage_path.exists() and sums_path.exists():
+        assets = [*core_assets, datapackage_path, sums_path]
+    elif dry_run:
+        missing_meta = [str(p) for p in (datapackage_path, sums_path) if not p.exists()]
+        raise FileNotFoundError(f"Missing pre-generated metadata file(s): {missing_meta}")
+    else:
+        assets, sums_path = generate_metadata(
+            dist_dir=dist_dir,
+            manifest_path=manifest_path,
+            snapshots_path=snapshots_path,
+            datapackage_path=datapackage_path,
+            sha256sums_path=sums_path,
+            repo=repo,
+        )
+
+    digests = _read_sha256sums_map(sums_path)
+    digests[sums_path.name] = sha256_file(sums_path)
+    manifest = json.loads(manifest_path.read_text())
+    snapshots = json.loads(snapshots_path.read_text()) if snapshots_path.exists() else None
+    prev_manifest = (
+        json.loads(prev_manifest_path.read_text())
+        if prev_manifest_path is not None and prev_manifest_path.exists()
+        else None
+    )
+    prev_snapshots = (
+        json.loads(prev_snapshots_path.read_text())
+        if prev_snapshots_path is not None and prev_snapshots_path.exists()
+        else None
+    )
+    notes = render_release_notes(
+        tag=tag,
+        assets=assets,
+        manifest=manifest,
+        repo=repo,
+        digests=digests,
+        snapshots=snapshots,
+        prev_manifest=prev_manifest,
+        prev_snapshots=prev_snapshots,
+    )
+    if dry_run:
+        return notes
+
+    github = adapter if adapter is not None else GitHubCLIAdapter(repo=repo)
+    return github.publish_latest_release(tag=tag, notes=notes, assets=assets)

@@ -321,7 +321,8 @@ def test_check_parquet_kv_metadata_and_gpkg_bridge_indexes(con, tmp_path: Path):
 
 
 def test_check_datapackage_and_sha256sums_consistency(tmp_path: Path, monkeypatch):
-    import ci_sync
+    from ci_helpers.release_packaging import generate_datapackage, generate_sha256sums
+    from pipeline_common import core_release_assets
 
     dist_dir = tmp_path / "dist"
     dist_dir.mkdir()
@@ -343,14 +344,14 @@ def test_check_datapackage_and_sha256sums_consistency(tmp_path: Path, monkeypatc
     dp_path = tmp_path / "datapackage.json"
     sums_path = dist_dir / "SHA256SUMS"
 
-    ci_sync.generate_datapackage(
+    generate_datapackage(
         dist_dir=dist_dir,
         manifest_path=manifest_path,
         snapshots_path=snapshots_path,
         out_path=dp_path,
     )
-    core_assets = ci_sync.core_release_assets(dist_dir, manifest_path, snapshots_path)
-    ci_sync.generate_sha256sums([*core_assets, dp_path], sums_path)
+    core_assets = core_release_assets(dist_dir, manifest_path, snapshots_path)
+    generate_sha256sums([*core_assets, dp_path], sums_path)
 
     monkeypatch.setattr(verify_pipeline, "DIST_DIR", dist_dir)
     monkeypatch.setattr(verify_pipeline, "MANIFEST_PATH", manifest_path)
@@ -362,7 +363,7 @@ def test_check_datapackage_and_sha256sums_consistency(tmp_path: Path, monkeypatc
     dp_obj = json.loads(dp_path.read_text())
     dp_obj["sources"] = [{"title": "OS", "path": "https://example.test/os"}]
     dp_path.write_text(json.dumps(dp_obj))
-    ci_sync.generate_sha256sums([*core_assets, dp_path], sums_path)
+    generate_sha256sums([*core_assets, dp_path], sums_path)
 
     verify_pipeline.check_datapackage()
     verify_pipeline.check_sha256sums()
