@@ -23,13 +23,17 @@ from pipeline_common import (
     BRIDGE_INDEX_COLUMNS,
     BRIDGE_SCHEMA,
     DATASET_CRS,
+    DEFAULT_DATA_LICENCE,
     DEFAULT_REPO,
     ENTITIES_SCHEMA,
     GRID_GPKG_ASSET_NAME,
     GRID_RESOLUTIONS,
     GRID_SCHEMA,
+    LICENCE_DEFS,
+    OGL_UK_LICENCE,
     RELEASE_ASSETS,
     RELEASE_ASSETS_BY_NAME,
+    UPSTREAM_PUBLISHERS,
     VICE_COUNTY_BRIDGE_INDEX_COLUMNS,
     VICE_COUNTY_LICENCE,
     WorkspacePaths,
@@ -60,17 +64,7 @@ EXPECTED_ENTITIES_COLUMNS = schema_field_names(ENTITIES_SCHEMA)
 REQUIRED_KV_KEYS = ("title", "licence", "attribution", "version")
 REQUIRED_BRIDGE_INDEX_COLUMNS = BRIDGE_INDEX_COLUMNS
 REQUIRED_VICE_COUNTY_BRIDGE_INDEX_COLUMNS = VICE_COUNTY_BRIDGE_INDEX_COLUMNS
-GRID_GPKG_ATTRIBUTION_MARKERS = (
-    "Ordnance Survey",
-    "Marine Management Organisation",
-    "Welsh National Marine Plan",
-    "Marine Scotland",
-    "Office for National Statistics",
-    "Natural England",
-    "Natural Resources Wales",
-    "NatureScot",
-    "OGL-UK-3.0",
-)
+GRID_GPKG_ATTRIBUTION_MARKERS = (*UPSTREAM_PUBLISHERS.values(), OGL_UK_LICENCE)
 
 RESOLUTION_AREAS: dict[str, float] = {spec.label: spec.area_m2 for spec in GRID_RESOLUTIONS}
 
@@ -479,6 +473,7 @@ def check_gpkg_dataset_metadata(
     gpkg_path: Path,
     *,
     expected_licence: str,
+    expected_licence_url: str,
     attribution_markers: tuple[str, ...],
 ) -> dict[str, Any]:
     tables = {
@@ -530,6 +525,9 @@ def check_gpkg_dataset_metadata(
     )
     assert metadata["licence"] == expected_licence, (
         f"{gpkg_path}: metadata licence={metadata['licence']!r} != {expected_licence!r}"
+    )
+    assert metadata["licence_url"] == expected_licence_url, (
+        f"{gpkg_path}: metadata licence_url={metadata['licence_url']!r} != {expected_licence_url!r}"
     )
     for marker in attribution_markers:
         assert marker in metadata["attribution"], (
@@ -661,6 +659,7 @@ def check_vice_county_gpkg(
             gcon,
             gpkg_path,
             expected_licence=VICE_COUNTY_LICENCE,
+            expected_licence_url=LICENCE_DEFS[VICE_COUNTY_LICENCE]["path"],
             attribution_markers=("Biological Records Centre",),
         )
     check_gpkg_standard_validity(gpkg_path)
@@ -854,6 +853,7 @@ def _run_checks(con: duckdb.DuckDBPyConnection, workspace: WorkspacePaths) -> No
             gcon,
             workspace.gpkg_path,
             expected_licence=RELEASE_ASSETS_BY_NAME[GRID_GPKG_ASSET_NAME].licence_label,
+            expected_licence_url=LICENCE_DEFS[DEFAULT_DATA_LICENCE]["path"],
             attribution_markers=GRID_GPKG_ATTRIBUTION_MARKERS,
         )
         assert "source" not in grid_metadata, (

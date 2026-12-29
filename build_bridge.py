@@ -33,6 +33,7 @@ from pipeline_common import (
     LATEST_RELEASE_TAG,
     LICENCE_DEFS,
     RELEASE_ASSETS_BY_NAME,
+    UPSTREAM_PUBLISHERS,
     VICE_COUNTY_BRIDGE_INDEX_COLUMNS,
     VICE_COUNTY_DOMAIN,
     VICE_COUNTY_LICENCE,
@@ -43,6 +44,7 @@ from pipeline_common import (
     sha256_file,
     spdx_licence,
     target_bridge_file,
+    upstream_attribution,
 )
 
 VICE_COUNTY_GPKG_BRIDGE_TABLE = "bng_admin_bridge_vice_county"
@@ -50,20 +52,11 @@ PRIMARY_BRIDGE_TITLE = (
     "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) "
     "Administrative Bridge (OGL-UK-3.0 Domains)"
 )
-PRIMARY_BRIDGE_ATTRIBUTION = (
-    f"{ATTRIBUTION_PREFIX} Contains Ordnance Survey, Office for National Statistics (ONS), "
-    "Natural England, Natural Resources Wales (NRW), and NatureScot data "
-    "© Crown copyright and database right 2026, licensed under OGL-UK-3.0."
+PRIMARY_BRIDGE_ATTRIBUTION = upstream_attribution(
+    tuple(UPSTREAM_PUBLISHERS[key] for key in ("os", "ons", "natural_england", "nrw", "naturescot"))
 )
-GRID_GPKG_TITLE = (
-    "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) Grid Tiles & Administrative Bridge"
-)
-GRID_GPKG_ATTRIBUTION = (
-    f"{ATTRIBUTION_PREFIX} Contains Ordnance Survey, Marine Management Organisation (MMO), "
-    "Welsh National Marine Plan, Marine Scotland, Office for National Statistics (ONS), "
-    "Natural England, Natural Resources Wales (NRW), and NatureScot data "
-    "© Crown copyright and database right 2026, licensed under OGL-UK-3.0."
-)
+GRID_GPKG_TITLE = f"OSGB Grids Plus: British National Grid ({DATASET_CRS}, OSGB36) Grid Tiles & Administrative Bridge"
+GRID_GPKG_ATTRIBUTION = upstream_attribution(tuple(UPSTREAM_PUBLISHERS.values()))
 VICE_COUNTY_BRIDGE_TITLE = (
     "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) "
     "Watsonian Vice-Counties Administrative Bridge"
@@ -683,6 +676,7 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
         workspace.gpkg_path, "bng_admin_bridge"
     )
     if not args.force and has_gpkg_bridge and prev_bridge_sha == current_bridge_sha:
+        # shortcut: reuse skips metadata refresh for pre-#36 packages, upgrade if incremental metadata-only rewrite is needed
         method = (
             prev_manifest.get("outputs", {})
             .get("bng_admin_bridge", {})
@@ -704,7 +698,7 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
             bridge_asset = RELEASE_ASSETS_BY_NAME[BRIDGE_ASSET_NAME]
             pkg.set_contents(
                 "bng_admin_bridge",
-                identifier=(f"British National Grid ({DATASET_CRS}, OSGB36) Administrative Bridge"),
+                identifier=bridge_asset.gpkg_layer_identifier.format(crs=DATASET_CRS),
                 description=(
                     f"British National Grid ({DATASET_CRS}, OSGB36) "
                     f"{bridge_asset.description.format(crs=DATASET_CRS)} "

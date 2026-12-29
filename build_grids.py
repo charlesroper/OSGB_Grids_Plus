@@ -14,24 +14,23 @@ import terrio
 
 from geopackage import GeoPackageBuilder
 from pipeline_common import (
-    ATTRIBUTION_PREFIX,
     DATASET_CRS,
     DEFAULT_DATA_LICENCE,
     GRID_RESOLUTIONS,
     LATEST_DOWNLOAD_URL,
     LATEST_RELEASE_TAG,
     RELEASE_ASSETS_BY_NAME,
+    UPSTREAM_PUBLISHERS,
     WorkspacePaths,
     dataset_version,
     parquet_kv_metadata_sql,
     sha256_file,
+    upstream_attribution,
 )
 from pipeline_common import open_duckdb as _open_duckdb
 
-GRID_ATTRIBUTION = (
-    f"{ATTRIBUTION_PREFIX} Contains Ordnance Survey, Marine Management Organisation (MMO), "
-    "Welsh National Marine Plan, and Marine Scotland data © Crown copyright and database right "
-    "2026, licensed under OGL-UK-3.0."
+GRID_ATTRIBUTION = upstream_attribution(
+    tuple(UPSTREAM_PUBLISHERS[key] for key in ("os", "mmo", "wnmp", "marine_scotland"))
 )
 
 LAYERS: list[tuple[str, int, str]] = [
@@ -284,7 +283,7 @@ def _run_build(
             gpkg.add_layer(parquet_path, layer_name)
             gpkg.set_contents(
                 layer_name,
-                identifier=f"British National Grid ({DATASET_CRS}, OSGB36) {res_label} Grid Tiles",
+                identifier=asset.gpkg_layer_identifier.format(crs=DATASET_CRS),
                 description=(
                     f"{asset.description.format(crs=DATASET_CRS)} Licence: {asset.licence_label}."
                 ),

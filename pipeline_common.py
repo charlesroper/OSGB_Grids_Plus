@@ -57,6 +57,7 @@ class ReleaseAssetSpec:
     licences: tuple[str, ...]
     mirror_target: MirrorTarget
     description: str
+    gpkg_layer_identifier: str = ""
     site_summary: str | None = None
     schema: tuple[SchemaField, ...] | None = None
     primary_key: tuple[str, ...] = ()
@@ -109,6 +110,29 @@ OS_BDLINE_API = (
     "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage"
 )
 ATTRIBUTION_PREFIX = f"OSGB Grids Plus by Charles Roper (https://github.com/{DEFAULT_REPO})."
+UPSTREAM_PUBLISHERS: dict[str, str] = {
+    "os": "Ordnance Survey",
+    "mmo": "Marine Management Organisation (MMO)",
+    "wnmp": "Welsh National Marine Plan",
+    "marine_scotland": "Marine Scotland",
+    "ons": "Office for National Statistics (ONS)",
+    "natural_england": "Natural England",
+    "nrw": "Natural Resources Wales (NRW)",
+    "naturescot": "NatureScot",
+}
+
+
+def upstream_attribution(publishers: tuple[str, ...]) -> str:
+    """Format the upstream attribution statement for the given publishers."""
+    names = (
+        publishers[0]
+        if len(publishers) == 1
+        else f"{', '.join(publishers[:-1])}, and {publishers[-1]}"
+    )
+    return (
+        f"{ATTRIBUTION_PREFIX} Contains {names} data "
+        f"© Crown copyright and database right 2026, licensed under {OGL_UK_LICENCE}."
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -281,6 +305,7 @@ RELEASE_ASSETS: tuple[ReleaseAssetSpec, ...] = (
                 f"British National Grid ({{crs}}, OSGB36) {spec.label} Grid Tiles "
                 "across the Great Britain 12NM extent."
             ),
+            gpkg_layer_identifier=f"British National Grid ({{crs}}, OSGB36) {spec.label} Grid Tiles",
             schema=GRID_SCHEMA,
             primary_key=("bng_ref",),
             include_crs_in_schema=True,
@@ -298,6 +323,7 @@ RELEASE_ASSETS: tuple[ReleaseAssetSpec, ...] = (
             "Administrative Bridge linking Grid Tiles to six OGL-UK-3.0 Domains "
             "(excludes vice_county)."
         ),
+        gpkg_layer_identifier="British National Grid ({crs}, OSGB36) Administrative Bridge",
         site_summary="Boundary lookup table (six OGL-UK-3.0 boundary sets)",
         schema=BRIDGE_SCHEMA,
         hf_default=True,

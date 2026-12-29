@@ -532,6 +532,7 @@ def test_check_gpkg_dataset_metadata_and_standard_validity(con, tmp_path: Path):
             gcon,
             gpkg_path,
             expected_licence="CC-BY-4.0 + OGL-UK-3.0",
+            expected_licence_url="https://creativecommons.org/licenses/by/4.0/",
             attribution_markers=("Ordnance Survey", "OGL-UK-3.0"),
         )
     assert md["licence"] == "CC-BY-4.0 + OGL-UK-3.0"
@@ -550,6 +551,7 @@ def test_check_gpkg_dataset_metadata_and_standard_validity(con, tmp_path: Path):
                 gcon,
                 gpkg_path,
                 expected_licence="CC-BY-4.0 + OGL-UK-3.0",
+                expected_licence_url="https://creativecommons.org/licenses/by/4.0/",
                 attribution_markers=("Ordnance Survey",),
             )
 
@@ -562,6 +564,7 @@ def test_check_gpkg_dataset_metadata_and_standard_validity(con, tmp_path: Path):
                 gcon,
                 gpkg_path,
                 expected_licence="CC-BY-4.0",
+                expected_licence_url="https://creativecommons.org/licenses/by/4.0/",
                 attribution_markers=("Ordnance Survey",),
             )
     with pytest.raises(AssertionError, match="invalid GeoPackage"):
