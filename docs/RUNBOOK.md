@@ -41,6 +41,22 @@ Operational gotchas, verified commands, and authoritative UK geospatial endpoint
 6. Update the audited version in `tests/test_macros.py`.
 7. Update the GeoPackage Packaging Contract in `docs/DATA_MODEL.md` if behaviour changes.
 
+## GeoPackage Validation
+
+Validate the desktop GeoPackages with the Terrio CLI. The CLI subcommand is `gpkg-validate`. The Python API function is `terrio.validate_gpkg()`.
+
+```bash
+uv run terrio gpkg-validate dist/osgb_grids.gpkg
+uv run terrio gpkg-validate dist/osgb_vice_counties.gpkg
+```
+
+- A valid GeoPackage prints `<path>: valid GeoPackage` and exits `0`.
+- An invalid GeoPackage prints requirement numbers and exits non-zero.
+- `terrio.validate_gpkg(path)` returns a dictionary with `valid`, `errors`, `warnings`, `complete`, `version`, and `unsupported_checks` keys. It returns `valid: False` for an invalid package and does not raise an exception.
+- On the build host, the full check took about 56 s for `dist/osgb_grids.gpkg` and 5 s for `dist/osgb_vice_counties.gpkg`.
+
+`verify_pipeline.py` runs `terrio.validate_gpkg()` on both GeoPackages.
+
 ## HTTP Transfers & Large GitHub Release Uploads
 
 - **Silent `curl`:** Always use `curl -fsSL` (suppresses progress-bar `\r` floods while preserving errors).
