@@ -815,3 +815,58 @@ def test_mechanical_guardrail_single_release_catalogue():
             for node in ast.walk(tree)
         )
         assert imports_common, f"{name}: must import Release Asset catalogue from pipeline_common"
+
+
+def test_mechanical_guardrail_gpkg_metadata_catalogue_helpers():
+    import pipeline_common as pc
+
+    gpkg_layer_keys = (*pc.GRID_LAYER_ORDER, "bng_admin_bridge")
+    for key in gpkg_layer_keys:
+        asset = pc.RELEASE_ASSETS_BY_KEY[key]
+        assert asset.gpkg_layer_identifier, (
+            f"{asset.filename}: missing gpkg_layer_identifier in RELEASE_ASSETS"
+        )
+        assert "{crs}" in asset.gpkg_layer_identifier, (
+            f"{asset.filename}: gpkg_layer_identifier must use the {{crs}} placeholder"
+        )
+
+    legacy_attribution_constants = {"ENTITIES_ATTRIBUTION"}
+    publishers = tuple(pc.UPSTREAM_PUBLISHERS.values())
+    for script in (*CLI_SCRIPTS, *SHARED_HELPERS):
+        tree = ast.parse(script.read_text(), filename=str(script))
+        for node in tree.body:
+            if isinstance(node, ast.Assign):
+                names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+                value = node.value
+            elif (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and node.value is not None
+            ):
+                names = [node.target.id]
+                value = node.value
+            else:
+                continue
+            for name in names:
+                if not name.endswith("_ATTRIBUTION") or name in legacy_attribution_constants:
+                    continue
+                if (
+                    isinstance(value, ast.Call)
+                    and isinstance(value.func, ast.Name)
+                    and value.func.id == "upstream_attribution"
+                ):
+                    continue
+                literals = [
+                    child.value
+                    for child in ast.walk(value)
+                    if isinstance(child, ast.Constant) and isinstance(child.value, str)
+                ]
+                if any(
+                    publisher in literal or pc.OGL_UK_LICENCE in literal
+                    for literal in literals
+                    for publisher in publishers
+                ):
+                    raise AssertionError(
+                        f"{script.name}:{node.lineno}: {name} hardcodes upstream attribution; "
+                        "use pipeline_common.upstream_attribution()"
+                    )
