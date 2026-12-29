@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### GeoPackage metadata declarations and `osgb_grids.gpkg` metadata (`#36`)
+
+- **What changed:** `geopackage.set_metadata()` now declares the `gpkg_metadata` extension with two `gpkg_extensions` rows for `gpkg_metadata` and `gpkg_metadata_reference`, so `osgb_vice_counties.gpkg` passes `terrio.validate_gpkg`. `build_bridge.py` now writes dataset metadata for `osgb_grids.gpkg` (`CC-BY-4.0 + OGL-UK-3.0` licence label, `CC-BY-4.0` licence URL, combined upstream attribution, version, and no `source`) and human-readable `gpkg_contents` identifiers and descriptions for `bng_admin_bridge`; `build_grids.py` adds layer identifiers and descriptions for the seven **Grid Tile** layers. `verify_pipeline.py` checks dataset metadata on both GeoPackages and runs `terrio.validate_gpkg`.
+- **Why:** Both desktop GeoPackages are self-describing and pass OGC metadata validation, so GIS users and scripts can identify layers, licences, and provenance directly from each file.
+
 ### Catalogue-derived CI helper Markdown (`#35`)
 
 - **What changed:** Updated CI helper Markdown in `ci_helpers/ci_reporting.py`, `ci_helpers/release_packaging.py`, and `ci_helpers/hf_mirror.py` to derive **Grid Tile** resolutions, licence labels, licence titles, and **Release Asset** filenames from `pipeline_common.py`. Reworded the Term Key **Grid Tile** line to canonical equal-area wording without "square", and derived Hugging Face Dataset Card resolution ranges, licence strings, and GeoPackage filenames from the catalogue.

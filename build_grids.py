@@ -20,6 +20,7 @@ from pipeline_common import (
     GRID_RESOLUTIONS,
     LATEST_DOWNLOAD_URL,
     LATEST_RELEASE_TAG,
+    RELEASE_ASSETS_BY_NAME,
     WorkspacePaths,
     dataset_version,
     parquet_kv_metadata_sql,
@@ -254,6 +255,7 @@ def _run_build(
                 """
 
             res_label = layer_name.removeprefix("bng_grid_")
+            asset = RELEASE_ASSETS_BY_NAME[f"{layer_name}.parquet"]
             kv_sql = parquet_kv_metadata_sql(
                 title=f"OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) {res_label} Grid Tiles",
                 licence="CC-BY-4.0",
@@ -280,6 +282,13 @@ def _run_build(
 
             t_gpkg = time.perf_counter()
             gpkg.add_layer(parquet_path, layer_name)
+            gpkg.set_contents(
+                layer_name,
+                identifier=f"British National Grid ({DATASET_CRS}, OSGB36) {res_label} Grid Tiles",
+                description=(
+                    f"{asset.description.format(crs=DATASET_CRS)} Licence: {asset.licence_label}."
+                ),
+            )
             gpkg_elapsed = time.perf_counter() - t_gpkg
 
             outputs_meta[layer_name] = {

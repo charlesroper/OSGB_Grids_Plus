@@ -452,6 +452,63 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
         ).fetchall()
         assert gpkg_rows == [("cli_dom", len(build_bridge.RESOLUTIONS))]
 
+        bridge_id, bridge_desc = gcon.execute(
+            "SELECT identifier, description FROM gpkg_contents WHERE table_name = ?",
+            ["bng_admin_bridge"],
+        ).fetchone()
+        assert bridge_id == "British National Grid (EPSG:27700, OSGB36) Administrative Bridge"
+        assert bridge_desc == (
+            "British National Grid (EPSG:27700, OSGB36) Administrative Bridge linking Grid Tiles "
+            "to six OGL-UK-3.0 Domains (excludes vice_county). "
+            "Licence: CC-BY-4.0 + OGL-UK-3.0."
+        )
+
+        ext_rows = set(
+            gcon.execute(
+                "SELECT table_name, column_name, extension_name FROM gpkg_extensions "
+                "WHERE extension_name = 'gpkg_metadata'"
+            ).fetchall()
+        )
+        assert ext_rows == {
+            ("gpkg_metadata", None, "gpkg_metadata"),
+            ("gpkg_metadata_reference", None, "gpkg_metadata"),
+        }
+
+        md_rows = gcon.execute(
+            """
+            SELECT r.reference_scope, m.md_scope, m.md_standard_uri, m.mime_type, m.metadata
+            FROM gpkg_metadata_reference r
+            JOIN gpkg_metadata m ON r.md_file_id = m.id
+            """
+        ).fetchall()
+        assert len(md_rows) == 1
+        scope, md_scope, standard_uri, mime_type, raw_md = md_rows[0]
+        assert scope == "geopackage"
+        assert md_scope == "dataset"
+        assert standard_uri == "https://github.com/charlesroper/OSGB_Grids_Plus"
+        assert mime_type == "application/json"
+        md = json.loads(raw_md)
+        assert md == {
+            "title": (
+                "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) "
+                "Grid Tiles & Administrative Bridge"
+            ),
+            "crs": "EPSG:27700",
+            "licence": "CC-BY-4.0 + OGL-UK-3.0",
+            "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+            "attribution": (
+                "OSGB Grids Plus by Charles Roper "
+                "(https://github.com/charlesroper/OSGB_Grids_Plus). "
+                "Contains Ordnance Survey, Marine Management Organisation (MMO), "
+                "Welsh National Marine Plan, Marine Scotland, Office for National Statistics "
+                "(ONS), Natural England, Natural Resources Wales (NRW), and NatureScot data "
+                "© Crown copyright and database right 2026, licensed under OGL-UK-3.0."
+            ),
+            "version": md["version"],
+        }
+        assert md["version"]
+    assert terrio.validate_gpkg(gpkg_path)["valid"]
+
     vc_gpkg = workspace.vice_county_gpkg_path
     assert vc_gpkg.exists()
     with contextlib.closing(sqlite3.connect(vc_gpkg)) as vcon:
@@ -1064,7 +1121,8 @@ def test_build_vice_county_gpkg_builds_layers_indexes_and_metadata(con, tmp_path
             ).fetchall()
         }
         assert ("vice_county", "geom", "gpkg_rtree_index") in exts
-        assert (None, None, "gpkg_metadata") in exts
+        assert ("gpkg_metadata", None, "gpkg_metadata") in exts
+        assert ("gpkg_metadata_reference", None, "gpkg_metadata") in exts
         assert gcon.execute("SELECT COUNT(*) FROM rtree_vice_county_geom").fetchone()[0] == 2
 
         leading_cols = {
@@ -1093,6 +1151,7 @@ def test_build_vice_county_gpkg_builds_layers_indexes_and_metadata(con, tmp_path
         assert md["source"] == "https://example.test/vice_county.shp"
         assert "Biological Records Centre" in md["attribution"]
         assert md["crs"] == "EPSG:27700"
+    assert terrio.validate_gpkg(gpkg_path)["valid"]
 
 
 def test_update_manifest_preserves_join_seconds_on_cache_reuse(tmp_path: Path):

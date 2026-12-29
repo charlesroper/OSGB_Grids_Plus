@@ -687,8 +687,8 @@
       "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/osgb_grids.gpkg",
       "format": "gpkg",
       "mediatype": "application/geopackage+sqlite3",
-      "bytes": 308658176,
-      "hash": "sha256:e23500a53bb3f3dc5eae648c6354ef6dd674aee6b036865bff367c7d253cb448",
+      "bytes": 308666368,
+      "hash": "sha256:945ee6267f844aa38d366f17cce31ab2ff5962ddf35e0b3f10cac505ee6b2e3e",
       "description": "All-in-one GeoPackage (EPSG:27700) with seven Grid Tile layers and the indexed permissive bng_admin_bridge table (zero vice_county rows).",
       "licenses": [
         {
@@ -709,7 +709,7 @@
       "format": "gpkg",
       "mediatype": "application/geopackage+sqlite3",
       "bytes": 92934144,
-      "hash": "sha256:336ff7beae56130e43f817088a0950692f827259c6e9a7d0541977f63811a9e9",
+      "hash": "sha256:d91d660ad3323cd0bd314a8cc7e8111d1bbb87106c14112942c3bb64c3701ecd",
       "description": "Standalone GPL-3.0-only GeoPackage (EPSG:27700) with 111 Watsonian vice-county polygons and the indexed bng_admin_bridge_vice_county attributes table (GitHub Releases only).",
       "licenses": [
         {
@@ -724,8 +724,8 @@
       "path": "https://github.com/charlesroper/OSGB_Grids_Plus/releases/latest/download/manifest.json",
       "format": "json",
       "mediatype": "application/json",
-      "bytes": 10526,
-      "hash": "sha256:58b2af389d23712e2cb5b3c57b6bb6baba8ed9d3a299a396b46f0d1b87d25677",
+      "bytes": 10549,
+      "hash": "sha256:d94c76af721e4e0cee85ec4d85125ddbef936685b042b790daca8e74566a2cb4",
       "description": "Build manifest with provenance, versions, CRS, licences, and SHA-256 digests.",
       "licenses": [
         {

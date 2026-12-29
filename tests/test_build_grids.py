@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -121,6 +123,26 @@ def test_build_grids_default_filters_to_gb_12nm_extent(
         assert rows_50 == [("TQNW", True, False, False)]
     finally:
         con.close()
+
+    with contextlib.closing(sqlite3.connect(workspace.gpkg_path)) as gcon:
+        contents = {
+            row[0]: row[1:]
+            for row in gcon.execute(
+                "SELECT table_name, identifier, description FROM gpkg_contents"
+            ).fetchall()
+        }
+    assert contents == {
+        "bng_grid_100km": (
+            "British National Grid (EPSG:27700, OSGB36) 100km Grid Tiles",
+            "British National Grid (EPSG:27700, OSGB36) 100km Grid Tiles across the "
+            "Great Britain 12NM extent. Licence: CC-BY-4.0 + OGL-UK-3.0.",
+        ),
+        "bng_grid_50km": (
+            "British National Grid (EPSG:27700, OSGB36) 50km Grid Tiles",
+            "British National Grid (EPSG:27700, OSGB36) 50km Grid Tiles across the "
+            "Great Britain 12NM extent. Licence: CC-BY-4.0 + OGL-UK-3.0.",
+        ),
+    }
 
 
 def test_build_grids_full_extent_emits_unfiltered_bng_rectangle(

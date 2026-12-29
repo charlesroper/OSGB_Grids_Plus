@@ -263,11 +263,19 @@ def test_set_contents_metadata_and_read_helpers(con, tmp_path: Path):
         }
 
         ext = gcon.execute(
-            "SELECT definition, scope FROM gpkg_extensions WHERE extension_name = 'gpkg_metadata'"
+            "SELECT table_name, definition, scope FROM gpkg_extensions "
+            "WHERE extension_name = 'gpkg_metadata' ORDER BY table_name"
         ).fetchall()
         assert ext == [
             (
+                "gpkg_metadata",
                 "http://www.geopackage.org/spec120/#extension_metadata",
                 "read-write",
-            )
+            ),
+            (
+                "gpkg_metadata_reference",
+                "http://www.geopackage.org/spec120/#extension_metadata",
+                "read-write",
+            ),
         ]
+    assert terrio.validate_gpkg(gpkg_path)["valid"]

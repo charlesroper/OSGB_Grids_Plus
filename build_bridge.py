@@ -23,13 +23,16 @@ from boundary_snapshots import (
 from geopackage import GeoPackageBuilder, has_attributes_table
 from pipeline_common import (
     ATTRIBUTION_PREFIX,
+    BRIDGE_ASSET_NAME,
     BRIDGE_INDEX_COLUMNS,
     DATASET_CRS,
     DEFAULT_DATA_LICENCE,
+    GRID_GPKG_ASSET_NAME,
     GRID_RESOLUTIONS,
     LATEST_DOWNLOAD_URL,
     LATEST_RELEASE_TAG,
     LICENCE_DEFS,
+    RELEASE_ASSETS_BY_NAME,
     VICE_COUNTY_BRIDGE_INDEX_COLUMNS,
     VICE_COUNTY_DOMAIN,
     VICE_COUNTY_LICENCE,
@@ -49,6 +52,15 @@ PRIMARY_BRIDGE_TITLE = (
 )
 PRIMARY_BRIDGE_ATTRIBUTION = (
     f"{ATTRIBUTION_PREFIX} Contains Ordnance Survey, Office for National Statistics (ONS), "
+    "Natural England, Natural Resources Wales (NRW), and NatureScot data "
+    "© Crown copyright and database right 2026, licensed under OGL-UK-3.0."
+)
+GRID_GPKG_TITLE = (
+    "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) Grid Tiles & Administrative Bridge"
+)
+GRID_GPKG_ATTRIBUTION = (
+    f"{ATTRIBUTION_PREFIX} Contains Ordnance Survey, Marine Management Organisation (MMO), "
+    "Welsh National Marine Plan, Marine Scotland, Office for National Statistics (ONS), "
     "Natural England, Natural Resources Wales (NRW), and NatureScot data "
     "© Crown copyright and database right 2026, licensed under OGL-UK-3.0."
 )
@@ -427,6 +439,18 @@ def build_bridge_parquet(
     }
 
 
+def _grid_gpkg_metadata_payload() -> dict[str, str]:
+    asset = RELEASE_ASSETS_BY_NAME[GRID_GPKG_ASSET_NAME]
+    return {
+        "title": GRID_GPKG_TITLE,
+        "crs": DATASET_CRS,
+        "licence": asset.licence_label,
+        "licence_url": LICENCE_DEFS[DEFAULT_DATA_LICENCE]["path"],
+        "attribution": GRID_GPKG_ATTRIBUTION,
+        "version": dataset_version(),
+    }
+
+
 def build_vice_county_gpkg(
     boundaries_parquet: Path,
     bridge_parquet: Path,
@@ -677,6 +701,17 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
                 "bng_admin_bridge",
                 index_columns=BRIDGE_INDEX_COLUMNS,
             )
+            bridge_asset = RELEASE_ASSETS_BY_NAME[BRIDGE_ASSET_NAME]
+            pkg.set_contents(
+                "bng_admin_bridge",
+                identifier=(f"British National Grid ({DATASET_CRS}, OSGB36) Administrative Bridge"),
+                description=(
+                    f"British National Grid ({DATASET_CRS}, OSGB36) "
+                    f"{bridge_asset.description.format(crs=DATASET_CRS)} "
+                    f"Licence: {bridge_asset.licence_label}."
+                ),
+            )
+            pkg.set_metadata(_grid_gpkg_metadata_payload())
         gpkg_elapsed = time.perf_counter() - t_gpkg
 
     vice_gpkg_method: str | None = None

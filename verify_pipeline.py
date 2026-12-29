@@ -15,6 +15,7 @@ from typing import Any
 
 import duckdb
 import osbng
+import terrio
 
 import build_cartography
 from boundary_snapshots import BoundarySnapshotStore
@@ -22,7 +23,9 @@ from pipeline_common import (
     BRIDGE_INDEX_COLUMNS,
     BRIDGE_SCHEMA,
     DATASET_CRS,
+    DEFAULT_REPO,
     ENTITIES_SCHEMA,
+    GRID_GPKG_ASSET_NAME,
     GRID_RESOLUTIONS,
     GRID_SCHEMA,
     RELEASE_ASSETS,
@@ -57,6 +60,17 @@ EXPECTED_ENTITIES_COLUMNS = schema_field_names(ENTITIES_SCHEMA)
 REQUIRED_KV_KEYS = ("title", "licence", "attribution", "version")
 REQUIRED_BRIDGE_INDEX_COLUMNS = BRIDGE_INDEX_COLUMNS
 REQUIRED_VICE_COUNTY_BRIDGE_INDEX_COLUMNS = VICE_COUNTY_BRIDGE_INDEX_COLUMNS
+GRID_GPKG_ATTRIBUTION_MARKERS = (
+    "Ordnance Survey",
+    "Marine Management Organisation",
+    "Welsh National Marine Plan",
+    "Marine Scotland",
+    "Office for National Statistics",
+    "Natural England",
+    "Natural Resources Wales",
+    "NatureScot",
+    "OGL-UK-3.0",
+)
 
 RESOLUTION_AREAS: dict[str, float] = {spec.label: spec.area_m2 for spec in GRID_RESOLUTIONS}
 
@@ -455,6 +469,79 @@ def check_gpkg_bridge_indexes(
     )
 
 
+def check_gpkg_standard_validity(gpkg_path: Path) -> None:
+    result = terrio.validate_gpkg(gpkg_path)
+    assert result["valid"], f"{gpkg_path}: invalid GeoPackage: {result['errors']}"
+
+
+def check_gpkg_dataset_metadata(
+    gcon: sqlite3.Connection,
+    gpkg_path: Path,
+    *,
+    expected_licence: str,
+    attribution_markers: tuple[str, ...],
+) -> dict[str, Any]:
+    tables = {
+        r[0] for r in gcon.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    assert {"gpkg_metadata", "gpkg_metadata_reference"} <= tables, (
+        f"{gpkg_path}: missing gpkg_metadata / gpkg_metadata_reference tables"
+    )
+    extension_definition = "http://www.geopackage.org/spec120/#extension_metadata"
+    expected_extensions = {
+        ("gpkg_metadata", None, "read-write", extension_definition),
+        ("gpkg_metadata_reference", None, "read-write", extension_definition),
+    }
+    ext_rows = gcon.execute(
+        "SELECT table_name, column_name, scope, definition FROM gpkg_extensions "
+        "WHERE extension_name = 'gpkg_metadata'"
+    ).fetchall()
+    assert len(ext_rows) == len(expected_extensions) and set(ext_rows) == expected_extensions, (
+        f"{gpkg_path}: gpkg_metadata extension declarations incomplete: {ext_rows}"
+    )
+
+    md_rows = gcon.execute(
+        """
+        SELECT m.md_scope, m.md_standard_uri, m.mime_type, m.metadata
+        FROM gpkg_metadata_reference r
+        JOIN gpkg_metadata m ON r.md_file_id = m.id
+        WHERE r.reference_scope = 'geopackage'
+        """
+    ).fetchall()
+    assert len(md_rows) == 1, (
+        f"{gpkg_path}: expected one referenced gpkg_metadata row, found {len(md_rows)}"
+    )
+    md_scope, standard_uri, mime_type, raw_md = md_rows[0]
+    assert md_scope == "dataset", f"{gpkg_path}: md_scope={md_scope!r}"
+    assert standard_uri == f"https://github.com/{DEFAULT_REPO}", (
+        f"{gpkg_path}: unexpected md_standard_uri={standard_uri!r}"
+    )
+    assert mime_type == "application/json", f"{gpkg_path}: mime_type={mime_type!r}"
+    metadata = json.loads(raw_md)
+    assert isinstance(metadata, dict), f"{gpkg_path}: gpkg_metadata is not a JSON object"
+    required_keys = ("title", "crs", "licence", "licence_url", "attribution", "version")
+    missing = [key for key in required_keys if not metadata.get(key)]
+    assert not missing, f"{gpkg_path}: gpkg_metadata missing key(s): {missing}"
+    assert "British National Grid" in metadata["title"] and "EPSG:27700" in metadata["title"], (
+        f"{gpkg_path}: metadata title must spell out 'British National Grid' and 'EPSG:27700'"
+    )
+    assert metadata["crs"] == DATASET_CRS, (
+        f"{gpkg_path}: metadata crs={metadata['crs']!r} != {DATASET_CRS!r}"
+    )
+    assert metadata["licence"] == expected_licence, (
+        f"{gpkg_path}: metadata licence={metadata['licence']!r} != {expected_licence!r}"
+    )
+    for marker in attribution_markers:
+        assert marker in metadata["attribution"], (
+            f"{gpkg_path}: metadata attribution missing {marker!r}"
+        )
+    if "source" in metadata:
+        assert isinstance(metadata["source"], str) and metadata["source"], (
+            f"{gpkg_path}: metadata source must be a non-empty string when present"
+        )
+    return metadata
+
+
 def check_vice_county_gpkg(
     con: duckdb.DuckDBPyConnection,
     *,
@@ -570,25 +657,13 @@ def check_vice_county_gpkg(
             REQUIRED_VICE_COUNTY_BRIDGE_INDEX_COLUMNS,
         )
 
-        tables = {
-            r[0]
-            for r in gcon.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
-        }
-        assert {"gpkg_metadata", "gpkg_metadata_reference"} <= tables, (
-            f"{gpkg_path}: missing gpkg_metadata / gpkg_metadata_reference tables"
+        check_gpkg_dataset_metadata(
+            gcon,
+            gpkg_path,
+            expected_licence=VICE_COUNTY_LICENCE,
+            attribution_markers=("Biological Records Centre",),
         )
-        md_rows = gcon.execute(
-            "SELECT m.metadata FROM gpkg_metadata_reference r "
-            "JOIN gpkg_metadata m ON r.md_file_id = m.id"
-        ).fetchall()
-        assert md_rows, f"{gpkg_path}: no referenced gpkg_metadata rows found"
-        combined_md = "\n".join(str(r[0]) for r in md_rows)
-        assert VICE_COUNTY_LICENCE in combined_md, (
-            f"{gpkg_path}: gpkg_metadata missing {VICE_COUNTY_LICENCE}"
-        )
-        assert "Biological Records Centre" in combined_md, (
-            f"{gpkg_path}: gpkg_metadata missing Biological Records Centre attribution"
-        )
+    check_gpkg_standard_validity(gpkg_path)
     return vc_rows, br_rows
 
 
@@ -754,16 +829,19 @@ def _run_checks(con: duckdb.DuckDBPyConnection, workspace: WorkspacePaths) -> No
     assert workspace.gpkg_path.exists(), f"Missing {workspace.gpkg_path}"
     with contextlib.closing(sqlite3.connect(workspace.gpkg_path)) as gcon:
         gpkg_layers = {
-            row[0]: (row[1], row[2])
+            row[0]: (row[1], row[2], row[3], row[4])
             for row in gcon.execute(
-                "SELECT table_name, data_type, srs_id FROM gpkg_contents"
+                "SELECT table_name, data_type, srs_id, identifier, description FROM gpkg_contents"
             ).fetchall()
         }
         for layer_name, _, _ in LAYERS:
             assert layer_name in gpkg_layers, f"{workspace.gpkg_path}: missing layer {layer_name}"
-            dtype, srs_id = gpkg_layers[layer_name]
+            dtype, srs_id, identifier, description = gpkg_layers[layer_name]
             assert dtype == "features", f"{layer_name}: unexpected gpkg_contents.data_type={dtype}"
             assert srs_id == 27700, f"{layer_name}: unexpected gpkg_contents.srs_id={srs_id}"
+            assert identifier and description, (
+                f"{layer_name}: missing gpkg_contents identifier/description"
+            )
             g_count = gcon.execute(f'SELECT COUNT(*) FROM "{layer_name}"').fetchone()[0]
             p_count = _one(
                 con,
@@ -772,7 +850,20 @@ def _run_checks(con: duckdb.DuckDBPyConnection, workspace: WorkspacePaths) -> No
             assert g_count == p_count, (
                 f"{layer_name}: GPKG rows ({g_count}) != Parquet rows ({p_count})"
             )
-    print(f"  [PASS] {workspace.gpkg_path}: all 7 layers verified (EPSG:27700, exact row parity)")
+        grid_metadata = check_gpkg_dataset_metadata(
+            gcon,
+            workspace.gpkg_path,
+            expected_licence=RELEASE_ASSETS_BY_NAME[GRID_GPKG_ASSET_NAME].licence_label,
+            attribution_markers=GRID_GPKG_ATTRIBUTION_MARKERS,
+        )
+        assert "source" not in grid_metadata, (
+            f"{workspace.gpkg_path}: multi-source package metadata must omit source"
+        )
+    check_gpkg_standard_validity(workspace.gpkg_path)
+    print(
+        f"  [PASS] {workspace.gpkg_path}: all 7 layers verified "
+        "(EPSG:27700, exact row parity, metadata OK)"
+    )
 
     # 8. Star Schema bridge verification (Boundary Snapshots + Parquet + GPKG attributes table)
     configured_domains = [
@@ -943,10 +1034,14 @@ def _run_checks(con: duckdb.DuckDBPyConnection, workspace: WorkspacePaths) -> No
 
     with contextlib.closing(sqlite3.connect(workspace.gpkg_path)) as gcon:
         row = gcon.execute(
-            "SELECT data_type FROM gpkg_contents WHERE table_name = 'bng_admin_bridge'"
+            "SELECT data_type, identifier, description FROM gpkg_contents WHERE table_name = "
+            "'bng_admin_bridge'"
         ).fetchone()
         assert row and row[0] == "attributes", (
             f"{workspace.gpkg_path}: bng_admin_bridge missing or not data_type='attributes' ({row})"
+        )
+        assert row[1] and row[2] and "Administrative Bridge" in row[2], (
+            f"{workspace.gpkg_path}: bng_admin_bridge missing human-readable identifier/description"
         )
         g_bridge_count = gcon.execute('SELECT COUNT(*) FROM "bng_admin_bridge"').fetchone()[0]
         assert g_bridge_count == b_total, (

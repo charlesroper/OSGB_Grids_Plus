@@ -219,13 +219,15 @@ class GeoPackageBuilder:
                     CONSTRAINT crmr_mpi_fk FOREIGN KEY (md_parent_id) REFERENCES gpkg_metadata(id)
                 )
             """)
-            gcon.execute(
+            gcon.execute("DELETE FROM gpkg_extensions WHERE extension_name = 'gpkg_metadata'")
+            gcon.executemany(
                 """
-                INSERT OR REPLACE INTO gpkg_extensions (
+                INSERT INTO gpkg_extensions (
                     table_name, column_name, extension_name, definition, scope
-                ) VALUES (NULL, NULL, 'gpkg_metadata',
+                ) VALUES (?, NULL, 'gpkg_metadata',
                           'http://www.geopackage.org/spec120/#extension_metadata', 'read-write')
-                """
+                """,
+                [("gpkg_metadata",), ("gpkg_metadata_reference",)],
             )
             gcon.execute("DELETE FROM gpkg_metadata_reference")
             gcon.execute("DELETE FROM gpkg_metadata")

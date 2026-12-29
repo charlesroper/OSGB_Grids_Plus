@@ -10,8 +10,10 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import terrio
 
 import verify_pipeline
+from geopackage import GeoPackageBuilder
 from pipeline_common import WorkspacePaths
 
 
@@ -495,6 +497,75 @@ def test_datapackage_validates_against_frictionless_v2_schema():
     bad_licence["resources"][0]["licenses"] = [{"title": "Missing name and path"}]
     with pytest.raises(jsonschema.ValidationError):
         validator.validate(bad_licence)
+
+
+def test_check_gpkg_dataset_metadata_and_standard_validity(con, tmp_path: Path):
+    layer_pq = tmp_path / "grid.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT 'TQ38' AS bng_ref,
+                   ST_SetCRS(ST_MakeEnvelope(530000, 180000, 540000, 190000), 'EPSG:27700') AS geometry
+        ) TO '{layer_pq}' (FORMAT PARQUET)
+    """)
+    gpkg_path = tmp_path / "osgb_grids.gpkg"
+    with GeoPackageBuilder(gpkg_path) as pkg:
+        pkg.add_layer(layer_pq, "bng_grid_10km")
+        pkg.set_contents(
+            "bng_grid_10km",
+            identifier="British National Grid (EPSG:27700, OSGB36) 10km Grid Tiles",
+            description="British National Grid (EPSG:27700, OSGB36) 10km Grid Tiles.",
+        )
+        pkg.set_metadata(
+            {
+                "title": "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) Test",
+                "crs": "EPSG:27700",
+                "licence": "CC-BY-4.0 + OGL-UK-3.0",
+                "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+                "attribution": "Contains Ordnance Survey data licensed under OGL-UK-3.0.",
+                "version": "2026.12",
+            }
+        )
+
+    assert terrio.validate_gpkg(gpkg_path)["valid"]
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        md = verify_pipeline.check_gpkg_dataset_metadata(
+            gcon,
+            gpkg_path,
+            expected_licence="CC-BY-4.0 + OGL-UK-3.0",
+            attribution_markers=("Ordnance Survey", "OGL-UK-3.0"),
+        )
+    assert md["licence"] == "CC-BY-4.0 + OGL-UK-3.0"
+    verify_pipeline.check_gpkg_standard_validity(gpkg_path)
+    assert "source" not in md
+
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        gcon.execute(
+            "UPDATE gpkg_metadata SET metadata = replace(metadata, 'CC-BY-4.0 + OGL-UK-3.0', "
+            "'CC-BY-4.0')"
+        )
+        gcon.commit()
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        with pytest.raises(AssertionError, match="licence"):
+            verify_pipeline.check_gpkg_dataset_metadata(
+                gcon,
+                gpkg_path,
+                expected_licence="CC-BY-4.0 + OGL-UK-3.0",
+                attribution_markers=("Ordnance Survey",),
+            )
+
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        gcon.execute("DELETE FROM gpkg_extensions WHERE table_name = 'gpkg_metadata_reference'")
+        gcon.commit()
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        with pytest.raises(AssertionError, match="extension"):
+            verify_pipeline.check_gpkg_dataset_metadata(
+                gcon,
+                gpkg_path,
+                expected_licence="CC-BY-4.0",
+                attribution_markers=("Ordnance Survey",),
+            )
+    with pytest.raises(AssertionError, match="invalid GeoPackage"):
+        verify_pipeline.check_gpkg_standard_validity(gpkg_path)
 
 
 def test_check_vice_county_gpkg_validates_layers_indexes_and_metadata(con, tmp_path: Path):

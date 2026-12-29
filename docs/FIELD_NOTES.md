@@ -602,3 +602,47 @@ Built via `uv run build_bridge.py && uv run ci_sync.py generate-metadata` (reusi
 
 1. **Index Overhead on `bng_admin_bridge_vice_county`:** Promoting boundaries alone produces a `56.6 MB` GeoPackage; adding the 346,955-row `attributes` table and three single-column indexes (`bng_ref`, `resolution`, `entity_code`) brings the final file to `88.6 MiB` (`92,934,144` bytes).
 2. **Release Asset Count Shift:** Adding `osgb_vice_counties.gpkg` increases `core_release_assets` from 13 to 14 files, `datapackage.json` resources from 13 to 14, `manifest.json` `dist/` outputs from 11 to 12, and `dist/SHA256SUMS` entries from 14 to 15.
+
+---
+
+## Issue #36 — GeoPackage Metadata Declarations and `osgb_grids.gpkg` Metadata
+
+### 1. The Engineering Problem & Why It Matters
+
+Desktop GIS users rely on the metadata embedded in a GeoPackage to identify layers, licences, and provenance after download. `terrio gpkg-validate` (Terrio `0.16.0`) rejected `dist/osgb_vice_counties.gpkg` under requirement 140 because `geopackage.set_metadata()` declared the metadata extension with a single `gpkg_extensions` row whose `table_name` was `NULL`. `dist/osgb_grids.gpkg` had no dataset metadata tables or extension declarations, empty `gpkg_contents` descriptions, and a non-descriptive `bng_admin_bridge` identifier.
+
+### 2. Concept Primer
+
+- **OGC GeoPackage Metadata Extension (`gpkg_metadata`):** The extension requires `gpkg_extensions` declarations for both `gpkg_metadata` and `gpkg_metadata_reference`, each with `extension_name = 'gpkg_metadata'`, `table_name` matching the metadata table, `scope = 'read-write'`, and the GeoPackage 1.2 extension definition URL.
+- **Self-Describing `gpkg_contents`:** Each feature or attributes layer can carry human-readable `identifier` and `description` values for GIS layer browsers, distinct from the underlying SQLite table names.
+- **Release Asset Catalogue as the Source of Truth:** Layer descriptions, licence labels, and `osgb_grids.gpkg` dataset licence metadata derive from `pipeline_common.RELEASE_ASSETS` so GeoPackage metadata stays aligned with release notes and `datapackage.json`.
+
+### 3. Implementation & Tradeoffs
+
+- `geopackage.py` replaces the single metadata extension row with two `gpkg_extensions` rows (`gpkg_metadata` and `gpkg_metadata_reference`) and removes stale metadata extension rows before inserting, keeping `set_metadata()` idempotent.
+- `build_grids.py` sets `gpkg_contents` identifiers and catalogue-derived descriptions for the seven **Grid Tile** layers. `build_bridge.py` owns final `osgb_grids.gpkg` dataset metadata after registering `bng_admin_bridge`: `licence = 'CC-BY-4.0 + OGL-UK-3.0'`, `licence_url` = the `CC-BY-4.0` URL, combined attribution for all upstream publishers in `NOTICE`, `version`, and no `source` key because the package combines multiple upstream sources. `bng_admin_bridge` receives its own identifier and description.
+- `verify_pipeline.py` adds shared `check_gpkg_dataset_metadata()` and `check_gpkg_standard_validity()` checks. It validates the metadata JSON keys, licences, title wording, attribution markers, extension declarations, required `gpkg_contents` identifiers and descriptions, and `terrio.validate_gpkg()` on both GeoPackages.
+- `build_bridge.py` keeps its unchanged-bridge reuse path unchanged; fresh releases always rebuild `osgb_grids.gpkg` through `build_grids.py` before `build_bridge.py`, and `verify_pipeline.py` rejects a package missing metadata.
+
+### 4. Empirical Telemetry
+
+Rebuilt with `uv run build_grids.py`, `uv run build_bridge.py`, and `uv run ci_sync.py generate-metadata`, then validated with `uv run verify_pipeline.py` (DuckDB `2.0.1`, Terrio `0.16.0`):
+
+| Metric | Value |
+| --- | --- |
+| `build_grids.py` (seven **Grid Tile** layers + GPKG, 75,446 boundary fragments) | `42.29 s` (`44.12 s` wall) |
+| `build_bridge.py` (all seven **Domains**, attributes registration + vice-county GPKG) | `190.34 s` (`193.50 s` wall) |
+| `osgb_grids.gpkg` attributes registration + metadata (`terrio`) | `13.70 s` |
+| `osgb_vice_counties.gpkg` build (`terrio` + indexes + metadata) | `4.02 s` |
+| `dist/osgb_grids.gpkg` final size | `308,666,368` bytes (`294.4 MiB`) |
+| `dist/osgb_vice_counties.gpkg` final size | `92,934,144` bytes (`88.6 MiB`) |
+| `terrio gpkg-validate dist/osgb_grids.gpkg` | `valid GeoPackage` (`56.47 s`) |
+| `terrio gpkg-validate dist/osgb_vice_counties.gpkg` | `valid GeoPackage` (`4.96 s`) |
+| `verify_pipeline.py` | `ALL VERIFICATION CHECKS PASSED.` |
+
+### 5. Gotchas & Edge Cases
+
+1. **Extension Rows Need Table Names:** `terrio gpkg-validate` requirement 140 expects `gpkg_extensions.table_name` to equal `gpkg_metadata` and `gpkg_metadata_reference` respectively, both with `extension_name = 'gpkg_metadata'`. A single row with `table_name = NULL` still fails validation.
+2. **Stage 1 Registration Timing:** `build_grids.py` creates `osgb_grids.gpkg` with only the seven grid layers. Dataset metadata is written later by `build_bridge.py` in the same atomic `GeoPackageBuilder(preserve_existing=True)` pass that registers `bng_admin_bridge`, so metadata describes the final combined package and its combined `CC-BY-4.0 + OGL-UK-3.0` licence label.
+3. **Validation Cost:** Full `terrio.validate_gpkg` over the 294 MiB `osgb_grids.gpkg` takes about 56 s locally, so `verify_pipeline.py` now carries that validation cost for both GeoPackages; the smaller `osgb_vice_counties.gpkg` validates in about 5 s.
+4. **Optional `source` Field:** `osgb_grids.gpkg` combines multiple upstream sources, so its dataset metadata omits `source`; `osgb_vice_counties.gpkg` keeps the single source URL, and `docs/DATA_MODEL.md` marks `source` optional.
