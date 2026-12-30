@@ -23,6 +23,7 @@ from pipeline_common import (
     UPSTREAM_PUBLISHERS,
     WorkspacePaths,
     dataset_version,
+    format_utc_timestamp,
     parquet_kv_metadata_sql,
     parse_utc_timestamp,
     sha256_file,
@@ -122,6 +123,9 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
             f"Missing boundary source metadata at {workspace.raw_meta_path}. Run fetch_boundaries.py first."
         )
     built_at = parse_utc_timestamp(args.built_at)
+    built_at_text = (
+        format_utc_timestamp(args.built_at) if args.built_at is not None else built_at.isoformat()
+    )
 
     workspace.dist_dir.mkdir(parents=True, exist_ok=True)
 
@@ -133,6 +137,7 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
             full_extent=args.full_extent,
             t_total=t_total,
             built_at=built_at,
+            built_at_text=built_at_text,
         )
 
 
@@ -143,6 +148,7 @@ def _run_build(
     full_extent: bool,
     t_total: float,
     built_at: datetime,
+    built_at_text: str | None = None,
 ) -> None:
     join_kind = "LEFT JOIN" if full_extent else "JOIN"
 
@@ -328,7 +334,7 @@ def _run_build(
         "download_url": LATEST_DOWNLOAD_URL,
         "crs": DATASET_CRS,
         "licence": DEFAULT_DATA_LICENCE,
-        "built_at": built_at.isoformat(),
+        "built_at": built_at_text if built_at_text is not None else built_at.isoformat(),
         "versions": {
             "duckdb": duckdb.__version__,
             "terrio": getattr(terrio, "__version__", "unknown"),

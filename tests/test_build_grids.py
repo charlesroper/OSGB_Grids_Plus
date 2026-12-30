@@ -199,6 +199,31 @@ def test_build_grids_uses_explicit_timestamp_digest_and_is_deterministic(
     assert workspace.gpkg_path.read_bytes() == first_gpkg
 
 
+def test_build_grids_preserves_z_and_offset_built_at_spelling(
+    synthetic_grid_env: WorkspacePaths,
+) -> None:
+    workspace = synthetic_grid_env
+    z_timestamp = "2026-11-30T23:45:00Z"
+    build_grids.main(["--built-at", z_timestamp], workspace=workspace)
+    manifest_bytes = workspace.manifest_path.read_bytes()
+    manifest = json.loads(manifest_bytes)
+    assert manifest["built_at"] == z_timestamp
+    con = build_grids.open_duckdb()
+    try:
+        kv = dict(_read_kv_metadata(con, workspace.dist_dir / "bng_grid_100km.parquet"))
+    finally:
+        con.close()
+    assert kv["version"] == "2026.11"
+
+    build_grids.main(["--built-at", z_timestamp], workspace=workspace)
+    assert workspace.manifest_path.read_bytes() == manifest_bytes
+
+    offset_timestamp = "2026-12-01T00:45:00+01:00"
+    build_grids.main(["--built-at", offset_timestamp], workspace=workspace)
+    manifest = json.loads(workspace.manifest_path.read_text())
+    assert manifest["built_at"] == offset_timestamp
+
+
 def test_build_grids_full_extent_emits_unfiltered_bng_rectangle(
     synthetic_grid_env: WorkspacePaths,
 ) -> None:

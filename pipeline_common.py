@@ -524,6 +524,14 @@ def parse_utc_timestamp(value: datetime | str | None = None) -> datetime:
     return ts.astimezone(timezone.utc)
 
 
+def format_utc_timestamp(value: datetime | str | None = None) -> str:
+    """Preserve an accepted UTC timestamp spelling, or format the current UTC time."""
+    if value is None:
+        return datetime.now(timezone.utc).isoformat()
+    parse_utc_timestamp(value)
+    return value if isinstance(value, str) else value.isoformat()
+
+
 def dataset_version(timestamp: datetime | str | None = None) -> str:
     """Return the UTC CalVer series (YYYY.0M); release.yml computes the MICRO tag post-build."""
     ts = parse_utc_timestamp(timestamp)

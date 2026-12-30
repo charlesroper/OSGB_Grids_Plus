@@ -515,20 +515,18 @@ def build_vice_county_gpkg(
 def update_manifest(
     telemetry: dict,
     gpkg_method: str,
-    gpkg_seconds: float,
     *,
     workspace: WorkspacePaths,
     registry_path: Path | None = None,
     snapshots_index_path: Path | None = None,
     vice_gpkg_method: str | None = None,
-    vice_gpkg_seconds: float | None = None,
     vice_boundary_rows: int | None = None,
     built_at: datetime | str | None = None,
 ) -> None:
     manifest_path = workspace.manifest_path
     if not manifest_path.exists():
         return
-    built_at = parse_utc_timestamp(built_at)
+    built_at_instant = parse_utc_timestamp(built_at)
     registry_path = registry_path if registry_path is not None else workspace.enrichments_path
     snapshots_index_path = (
         snapshots_index_path if snapshots_index_path is not None else workspace.snapshots_index_path
@@ -539,7 +537,7 @@ def update_manifest(
     manifest.setdefault("download_url", LATEST_DOWNLOAD_URL)
     manifest.setdefault("crs", DATASET_CRS)
     manifest.setdefault("licence", DEFAULT_DATA_LICENCE)
-    manifest["built_at"] = built_at.isoformat()
+    manifest["built_at"] = built_at if isinstance(built_at, str) else built_at_instant.isoformat()
     merged_domains: dict[str, Any] = {}
     for domain_name, meta in telemetry["domains"].items():
         merged_domains[domain_name] = {
@@ -639,6 +637,7 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
     args = parser.parse_args(argv)
     workspace = workspace if workspace is not None else WorkspacePaths()
     built_at = parse_utc_timestamp(args.built_at)
+    built_at_text = args.built_at if args.built_at is not None else built_at.isoformat()
     registry_path = args.registry if args.registry is not None else workspace.enrichments_path
     snapshots_index_path = (
         args.snapshots_index if args.snapshots_index is not None else workspace.snapshots_index_path
@@ -684,7 +683,7 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
         not args.force
         and has_gpkg_bridge
         and prev_bridge_sha == current_bridge_sha
-        and prev_manifest.get("built_at") == built_at.isoformat()
+        and prev_manifest.get("built_at") == built_at_text
     ):
         # shortcut: reuse skips metadata refresh for pre-#36 packages, upgrade if incremental metadata-only rewrite is needed
         method = (
@@ -769,14 +768,12 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
     update_manifest(
         telemetry,
         method,
-        gpkg_elapsed,
         workspace=workspace,
         registry_path=registry_path,
         snapshots_index_path=snapshots_index_path,
         vice_gpkg_method=vice_gpkg_method,
-        vice_gpkg_seconds=vice_gpkg_elapsed,
         vice_boundary_rows=vice_boundary_rows,
-        built_at=built_at,
+        built_at=built_at_text,
     )
     print(f"Updated {workspace.manifest_path}")
 

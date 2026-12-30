@@ -1244,7 +1244,6 @@ def test_update_manifest_uses_explicit_timestamp_and_omits_runtime_telemetry(tmp
     build_bridge.update_manifest(
         telemetry,
         "terrio",
-        0.5,
         workspace=workspace,
         registry_path=workspace.enrichments_path,
         snapshots_index_path=workspace.snapshots_index_path,
@@ -1264,10 +1263,20 @@ def test_update_manifest_uses_explicit_timestamp_and_omits_runtime_telemetry(tmp
     build_bridge.update_manifest(
         telemetry,
         "terrio",
-        0.75,
         workspace=workspace,
         registry_path=workspace.enrichments_path,
         snapshots_index_path=workspace.snapshots_index_path,
         built_at=built_at,
     )
     assert workspace.manifest_path.read_bytes() == first
+
+    z_built_at = "2026-11-30T23:45:00Z"
+    build_bridge.update_manifest(
+        telemetry,
+        "terrio",
+        workspace=workspace,
+        registry_path=workspace.enrichments_path,
+        snapshots_index_path=workspace.snapshots_index_path,
+        built_at=z_built_at,
+    )
+    assert json.loads(workspace.manifest_path.read_text())["built_at"] == z_built_at
