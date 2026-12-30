@@ -105,11 +105,23 @@ def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None)
         help="Override datapackage resource base URL (for tag-pinned release metadata).",
     )
 
+    drift_p = sub.add_parser(
+        "check-release-drift",
+        help="Compare rebuilt manifest and core Release Assets with committed root metadata.",
+    )
+    drift_p.add_argument("--committed-manifest", type=Path, required=True)
+    drift_p.add_argument("--committed-datapackage", type=Path, required=True)
+    drift_p.add_argument("--manifest", type=Path, default=Path("manifest.json"))
+    drift_p.add_argument("--snapshots", type=Path, default=Path("enrichment_snapshots.json"))
+    drift_p.add_argument("--dist-dir", type=Path, default=Path("dist"))
+
     rel_p = sub.add_parser("publish-release", help="Publish bare CalVer release marked Latest.")
     rel_p.add_argument("--tag", required=True)
     rel_p.add_argument("--repo", default=DEFAULT_REPO)
     rel_p.add_argument("--prev-manifest", type=Path, default=None)
     rel_p.add_argument("--prev-snapshots", type=Path, default=None)
+    rel_p.add_argument("--committed-manifest", type=Path, default=None)
+    rel_p.add_argument("--committed-datapackage", type=Path, default=None)
     rel_p.add_argument("--json-out", type=Path, default=None)
     rel_p.add_argument(
         "--dry-run",
@@ -267,12 +279,25 @@ def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None)
         )
         return 0
 
+    if args.command == "check-release-drift":
+        release_packaging.check_release_drift(
+            committed_manifest_path=args.committed_manifest,
+            committed_datapackage_path=args.committed_datapackage,
+            manifest_path=args.manifest,
+            snapshots_path=args.snapshots,
+            dist_dir=args.dist_dir,
+        )
+        print("Root metadata drift check passed.", flush=True)
+        return 0
+
     if args.command == "publish-release":
         result = release_packaging.publish_calver_release(
             tag=args.tag,
             repo=args.repo,
             prev_manifest_path=args.prev_manifest,
             prev_snapshots_path=args.prev_snapshots,
+            committed_manifest_path=args.committed_manifest,
+            committed_datapackage_path=args.committed_datapackage,
             dry_run=args.dry_run,
             adapter=adapter,
         )

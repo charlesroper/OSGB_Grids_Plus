@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 import ci_helpers.hf_mirror as hf_mirror
@@ -18,6 +19,7 @@ from tests.ci_fixtures import (
     forbid_side_effects,
     make_manifest,
     make_snapshots,
+    setup_drift_fixture,
     setup_promotion_metadata,
     setup_release_fixture,
 )
@@ -137,6 +139,75 @@ def test_workflows_contain_required_triggers_permissions_and_safeguards():
     assert "ci_reporting.render_data_diff_markdown(" in sync_yml
     assert "osgb_grids.gpkg" not in release_yml
     assert "skipped" in release_yml
+
+
+def test_release_workflow_orders_promotion_rebuild_drift_gate_and_draft_publish():
+    repo_root = Path(__file__).resolve().parent.parent
+    release_yml = (repo_root / ".github" / "workflows" / "release.yml").read_text()
+    parsed = yaml.safe_load(release_yml)
+    assert parsed["permissions"] == {"contents": "write"}
+    assert parsed["jobs"]["sync-huggingface"]["permissions"] == {"contents": "read"}
+    assert "cleanup-staging" not in release_yml
+    assert "ci_sync.py alert" not in release_yml
+    assert "issues:" not in release_yml
+    assert "git push" not in release_yml
+    assert "git commit" not in release_yml
+    assert "git add" not in release_yml
+    assert "GITHUB_STEP_SUMMARY" in release_yml
+    assert "if: always()" in release_yml
+
+    steps = parsed["jobs"]["release"]["steps"]
+    runs = [str(step.get("run", "")) for step in steps]
+    names = [str(step.get("name", "")) for step in steps]
+
+    def _find(predicate, label: str) -> int:
+        found = [idx for idx, run in enumerate(runs) if predicate(run)]
+        assert found, f"release.yml missing {label}"
+        return found[0]
+
+    metadata_idx = _find(
+        lambda r: "manifest.json" in r and "built_at" in r and "GITHUB_OUTPUT" in r,
+        "committed built_at reader",
+    )
+    promote_idx = _find(lambda r: "ci_sync.py promote-staging" in r, "promote-staging")
+    rebuild_idx = _find(
+        lambda r: "build_grids.py" in r and "build_bridge.py" in r and "--built-at" in r,
+        "deterministic rebuild",
+    )
+    pinned_idx = _find(
+        lambda r: (
+            "ci_sync.py generate-metadata" in r and "--base-url" in r and "dist/release/" in r
+        ),
+        "pinned release metadata generation",
+    )
+    verify_idx = _find(
+        lambda r: "verify_pipeline.py" in r and "check-release-drift" in r,
+        "verification and root metadata drift check",
+    )
+    publish_idx = _find(lambda r: "ci_sync.py publish-release" in r, "publish-release")
+    assert metadata_idx < promote_idx < rebuild_idx < pinned_idx < verify_idx < publish_idx
+
+    metadata_run = runs[metadata_idx]
+    assert 'json.load(open("manifest.json"))["built_at"]' in metadata_run
+    assert "committed-manifest.json" in metadata_run
+    assert "committed-datapackage.json" in metadata_run
+    assert "boundaries-cache-staging" in runs[promote_idx]
+
+    rebuild_run = runs[rebuild_idx]
+    assert rebuild_run.count("--built-at") >= 2
+    assert "steps.metadata.outputs.built_at" in rebuild_run
+
+    verify_run = runs[verify_idx]
+    assert verify_run.index("verify_pipeline.py") < verify_run.index("check-release-drift")
+    assert "committed-manifest.json" in verify_run
+    assert "committed-datapackage.json" in verify_run
+
+    publish_name = names[publish_idx].lower()
+    assert "draft" in publish_name
+    assert "latest" in publish_name
+    assert "--committed-manifest" in runs[publish_idx]
+    assert "--committed-datapackage" in runs[publish_idx]
+    assert "gh release create" not in release_yml
 
 
 def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
@@ -278,8 +349,12 @@ def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
 def test_cli_main_publish_release_forwards_prev_manifests(tmp_path: Path, monkeypatch):
     prev_m = tmp_path / "prev_manifest.json"
     prev_s = tmp_path / "prev_snapshots.json"
+    committed_m = tmp_path / "committed_manifest.json"
+    committed_dp = tmp_path / "committed_datapackage.json"
     prev_m.write_text("{}\n")
     prev_s.write_text("{}\n")
+    committed_m.write_text("{}\n")
+    committed_dp.write_text("{}\n")
     rel_out = tmp_path / "release.json"
     seen: dict[str, Any] = {}
 
@@ -299,6 +374,10 @@ def test_cli_main_publish_release_forwards_prev_manifests(tmp_path: Path, monkey
             str(prev_m),
             "--prev-snapshots",
             str(prev_s),
+            "--committed-manifest",
+            str(committed_m),
+            "--committed-datapackage",
+            str(committed_dp),
             "--json-out",
             str(rel_out),
         ]
@@ -306,6 +385,32 @@ def test_cli_main_publish_release_forwards_prev_manifests(tmp_path: Path, monkey
     assert rc == 0
     assert seen["prev_manifest_path"] == prev_m
     assert seen["prev_snapshots_path"] == prev_s
+    assert seen["committed_manifest_path"] == committed_m
+    assert seen["committed_datapackage_path"] == committed_dp
+
+
+def test_cli_main_dispatches_check_release_drift(tmp_path: Path):
+    dist_dir, manifest_path, snapshots_path, committed_manifest, committed_dp = setup_drift_fixture(
+        tmp_path
+    )
+    args = [
+        "check-release-drift",
+        "--committed-manifest",
+        str(committed_manifest),
+        "--committed-datapackage",
+        str(committed_dp),
+        "--manifest",
+        str(manifest_path),
+        "--snapshots",
+        str(snapshots_path),
+        "--dist-dir",
+        str(dist_dir),
+    ]
+    assert ci_sync.main(args) == 0
+
+    (dist_dir / "bng_grid_1km.parquet").write_bytes(b"drifted")
+    with pytest.raises(RuntimeError, match="core asset bng_grid_1km.parquet"):
+        ci_sync.main(args)
 
 
 def test_cli_main_dispatches_generate_metadata(tmp_path: Path, monkeypatch):

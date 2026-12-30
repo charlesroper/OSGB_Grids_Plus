@@ -15,6 +15,7 @@ from tests.ci_fixtures import (
     forbid_side_effects,
     make_manifest,
     make_snapshots,
+    setup_drift_fixture,
     setup_release_fixture,
 )
 from tests.github_fake import FakeGitHubAdapter
@@ -577,3 +578,106 @@ def test_publish_calver_release_dry_run_creates_no_metadata_files(tmp_path: Path
     assert before == after
     assert not (dist_dir / "release").exists()
     assert "https://github.com/owner/repo/releases/download/2026.12.2/datapackage.json" in preview
+
+
+def test_check_release_drift_passes_then_reports_manifest_mismatch(tmp_path: Path):
+    dist_dir, manifest_path, snapshots_path, committed_manifest, committed_dp = setup_drift_fixture(
+        tmp_path
+    )
+    release_packaging.check_release_drift(
+        committed_manifest_path=committed_manifest,
+        committed_datapackage_path=committed_dp,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        dist_dir=dist_dir,
+    )
+
+    manifest = json.loads(manifest_path.read_text())
+    committed_built_at = manifest["built_at"]
+    manifest["built_at"] = "2026-12-17T00:00:00+00:00"
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+
+    with pytest.raises(RuntimeError, match="manifest.json") as exc_info:
+        release_packaging.check_release_drift(
+            committed_manifest_path=committed_manifest,
+            committed_datapackage_path=committed_dp,
+            manifest_path=manifest_path,
+            snapshots_path=snapshots_path,
+            dist_dir=dist_dir,
+        )
+    message = str(exc_info.value)
+    assert "built_at" in message
+    assert committed_built_at in message
+    assert "2026-12-17T00:00:00+00:00" in message
+
+
+def test_check_release_drift_rejects_core_asset_hash_mismatch_with_digests(tmp_path: Path):
+    dist_dir, manifest_path, snapshots_path, committed_manifest, committed_dp = setup_drift_fixture(
+        tmp_path
+    )
+    asset = dist_dir / "bng_grid_100km.parquet"
+    expected_digest = sha256_file(asset)
+    asset.write_bytes(b"tampered-grid")
+    actual_digest = sha256_file(asset)
+
+    with pytest.raises(RuntimeError, match=f"core asset {asset.name}") as exc_info:
+        release_packaging.check_release_drift(
+            committed_manifest_path=committed_manifest,
+            committed_datapackage_path=committed_dp,
+            manifest_path=manifest_path,
+            snapshots_path=snapshots_path,
+            dist_dir=dist_dir,
+        )
+    message = str(exc_info.value)
+    assert expected_digest in message
+    assert actual_digest in message
+
+
+def test_check_release_drift_rejects_stale_committed_datapackage(tmp_path: Path):
+    dist_dir, manifest_path, snapshots_path, committed_manifest, committed_dp = setup_drift_fixture(
+        tmp_path
+    )
+    package = json.loads(committed_dp.read_text())
+    target = next(
+        resource
+        for resource in package["resources"]
+        if resource["path"].endswith("/bng_entities.parquet")
+    )
+    target["hash"] = "sha256:" + "0" * 64
+    committed_dp.write_text(json.dumps(package, indent=2) + "\n")
+
+    with pytest.raises(RuntimeError, match="core asset bng_entities.parquet") as exc_info:
+        release_packaging.check_release_drift(
+            committed_manifest_path=committed_manifest,
+            committed_datapackage_path=committed_dp,
+            manifest_path=manifest_path,
+            snapshots_path=snapshots_path,
+            dist_dir=dist_dir,
+        )
+    message = str(exc_info.value)
+    assert "0" * 64 in message
+    assert sha256_file(dist_dir / "bng_entities.parquet") in message
+
+
+def test_publish_calver_release_stops_before_adapter_on_root_drift(tmp_path: Path):
+    dist_dir, manifest_path, snapshots_path, committed_manifest, committed_dp = setup_drift_fixture(
+        tmp_path
+    )
+    (dist_dir / "bng_grid_10km.parquet").write_bytes(b"drifted-grid")
+    fake = FakeGitHubAdapter(release_url="https://github.com/owner/repo/releases/tag/2026.12.3")
+
+    with pytest.raises(RuntimeError, match="core asset bng_grid_10km.parquet"):
+        release_packaging.publish_calver_release(
+            tag="2026.12.3",
+            repo="owner/repo",
+            dist_dir=dist_dir,
+            manifest_path=manifest_path,
+            snapshots_path=snapshots_path,
+            datapackage_path=tmp_path / "datapackage.json",
+            sha256sums_path=dist_dir / "SHA256SUMS",
+            committed_manifest_path=committed_manifest,
+            committed_datapackage_path=committed_dp,
+            adapter=fake,
+        )
+    assert fake.calls == []
+    assert not (dist_dir / "release").exists()

@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from ci_helpers import release_packaging
-from pipeline_common import GRID_LAYER_ORDER
+from pipeline_common import GRID_LAYER_ORDER, RELEASE_ASSETS, sha256_file
 
 
 def make_manifest(
@@ -175,6 +175,53 @@ def forbid_side_effects(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(release_packaging, "GitHubCLIAdapter", _forbid)
     monkeypatch.setattr(release_packaging, "generate_metadata", _forbid)
+
+
+def setup_drift_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path, Path]:
+    """Build a self-consistent rebuilt workspace plus committed root metadata copies."""
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    for spec in RELEASE_ASSETS:
+        if spec.location == "dist":
+            (dist_dir / spec.filename).write_bytes(f"asset-bytes:{spec.filename}".encode())
+    manifest = make_manifest()
+    manifest["outputs"] = {}
+    for spec in RELEASE_ASSETS:
+        if spec.location != "dist":
+            continue
+        path = dist_dir / spec.filename
+        manifest["outputs"][spec.key] = {
+            "path": f"dist/{spec.filename}",
+            "size_bytes": path.stat().st_size,
+            "sha256": sha256_file(path),
+            "licence": "GPL-3.0-only" if spec.licences == ("GPL-3.0-only",) else "CC-BY-4.0",
+        }
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    snapshots_path = tmp_path / "enrichment_snapshots.json"
+    snapshots_path.write_text(json.dumps(make_snapshots(), indent=2) + "\n")
+    committed_dir = tmp_path / "committed"
+    committed_dir.mkdir()
+    committed_manifest_path = committed_dir / "manifest.json"
+    committed_manifest_path.write_bytes(manifest_path.read_bytes())
+    datapackage_path = tmp_path / "datapackage.json"
+    release_packaging.generate_metadata(
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        datapackage_path=datapackage_path,
+        sha256sums_path=dist_dir / "SHA256SUMS",
+        repo="owner/repo",
+    )
+    committed_datapackage_path = committed_dir / "datapackage.json"
+    committed_datapackage_path.write_bytes(datapackage_path.read_bytes())
+    return (
+        dist_dir,
+        manifest_path,
+        snapshots_path,
+        committed_manifest_path,
+        committed_datapackage_path,
+    )
 
 
 def setup_release_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path, Path]:

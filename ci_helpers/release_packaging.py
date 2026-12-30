@@ -500,6 +500,126 @@ def promote_staging(
     }
 
 
+def _json_differences(expected: Any, actual: Any, path: str) -> list[str]:
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        diffs: list[str] = []
+        for key in sorted(set(expected) | set(actual)):
+            child = f"{path}.{key}"
+            if key not in expected:
+                diffs.append(f"{child}: missing in committed metadata (rebuilt={actual[key]!r})")
+            elif key not in actual:
+                diffs.append(f"{child}: missing in rebuilt metadata (committed={expected[key]!r})")
+            else:
+                diffs.extend(_json_differences(expected[key], actual[key], child))
+        return diffs
+    if expected != actual:
+        return [f"{path}: committed={expected!r} != rebuilt={actual!r}"]
+    return []
+
+
+def check_release_drift(
+    *,
+    committed_manifest_path: Path,
+    committed_datapackage_path: Path,
+    manifest_path: Path = Path(MANIFEST_ASSET_NAME),
+    snapshots_path: Path = Path(ENRICHMENT_SNAPSHOTS_ASSET_NAME),
+    dist_dir: Path = Path("dist"),
+) -> None:
+    """Fail if the rebuilt manifest or core Release Asset hashes differ from committed root metadata."""
+    for path in (
+        committed_manifest_path,
+        committed_datapackage_path,
+        manifest_path,
+        snapshots_path,
+    ):
+        if not path.exists():
+            raise FileNotFoundError(f"Missing metadata file: {path}")
+    committed_manifest_bytes = committed_manifest_path.read_bytes()
+    rebuilt_manifest_bytes = manifest_path.read_bytes()
+    committed_manifest = json.loads(committed_manifest_bytes)
+    rebuilt_manifest = json.loads(rebuilt_manifest_bytes)
+    errors: list[str] = []
+    manifest_label = manifest_path.name
+    if committed_manifest != rebuilt_manifest:
+        errors.extend(_json_differences(committed_manifest, rebuilt_manifest, manifest_label))
+    elif committed_manifest_bytes != rebuilt_manifest_bytes:
+        errors.append(
+            f"{manifest_label}: committed sha256 {sha256_file(committed_manifest_path)} "
+            f"!= rebuilt sha256 {sha256_file(manifest_path)}"
+        )
+
+    assets = {
+        path.name: path for path in core_release_assets(dist_dir, manifest_path, snapshots_path)
+    }
+    committed_outputs = committed_manifest.get("outputs", {})
+    for spec in RELEASE_ASSETS:
+        if spec.location != "dist":
+            continue
+        asset_path = dist_dir / spec.filename
+        entry = committed_outputs.get(spec.key, {}) if isinstance(committed_outputs, dict) else {}
+        expected = entry.get("sha256") if isinstance(entry, dict) else None
+        if not asset_path.exists():
+            errors.append(f"missing core asset {spec.filename}: expected {expected or 'present'}")
+            continue
+        actual = sha256_file(asset_path)
+        if not isinstance(expected, str) or not expected:
+            errors.append(f"{spec.filename}: missing committed outputs.{spec.key}.sha256")
+        elif actual != expected.lower():
+            errors.append(
+                f"core asset {spec.filename} output drift: committed {expected} != rebuilt {actual}"
+            )
+
+    committed_datapackage = json.loads(committed_datapackage_path.read_text())
+    resources = committed_datapackage.get("resources")
+    if not isinstance(resources, list):
+        errors.append(f"{committed_datapackage_path.name}: missing resources list")
+        resources = []
+    resource_by_name: dict[str, dict[str, Any]] = {}
+    for resource in resources:
+        if not isinstance(resource, dict):
+            errors.append(f"{committed_datapackage_path.name}: invalid resource {resource!r}")
+            continue
+        url = resource.get("path")
+        if not isinstance(url, str) or "/" not in url:
+            errors.append(f"{committed_datapackage_path.name}: invalid resource path {url!r}")
+            continue
+        name = url.rsplit("/", 1)[-1]
+        if name in resource_by_name:
+            errors.append(f"{committed_datapackage_path.name}: duplicate resource {name}")
+            continue
+        resource_by_name[name] = resource
+        if name not in assets:
+            errors.append(f"{committed_datapackage_path.name}: unexpected core asset {name}")
+    for name in sorted(set(assets) - set(resource_by_name)):
+        errors.append(f"{committed_datapackage_path.name}: missing core asset {name}")
+    for name, resource in sorted(resource_by_name.items()):
+        if name not in assets:
+            continue
+        asset_path = assets[name]
+        expected_hash = _bare_digest(resource.get("hash"))
+        if not asset_path.exists():
+            errors.append(f"missing core asset {name}: expected {expected_hash or 'present'}")
+            continue
+        actual_hash = sha256_file(asset_path)
+        if expected_hash is None:
+            errors.append(f"{committed_datapackage_path.name} {name}: missing sha256 hash")
+        elif actual_hash != expected_hash:
+            errors.append(
+                f"core asset {name} datapackage drift: "
+                f"committed {expected_hash} != rebuilt {actual_hash}"
+            )
+        expected_bytes = resource.get("bytes")
+        actual_bytes = asset_path.stat().st_size
+        if expected_bytes != actual_bytes:
+            errors.append(
+                f"core asset {name} size drift: "
+                f"committed {expected_bytes} != rebuilt {actual_bytes}"
+            )
+
+    if errors:
+        raise RuntimeError("Root metadata drift: " + "; ".join(errors))
+
+
 def publish_calver_release(
     *,
     tag: str,
@@ -511,6 +631,8 @@ def publish_calver_release(
     sha256sums_path: Path | None = None,
     prev_manifest_path: Path | None = None,
     prev_snapshots_path: Path | None = None,
+    committed_manifest_path: Path | None = None,
+    committed_datapackage_path: Path | None = None,
     dry_run: bool = False,
     adapter: GitHubAdapter | None = None,
 ) -> str:
@@ -520,6 +642,18 @@ def publish_calver_release(
     missing = [str(p) for p in core_assets if not p.exists()]
     if missing:
         raise FileNotFoundError(f"Missing release asset(s): {missing}")
+    if (committed_manifest_path is None) != (committed_datapackage_path is None):
+        raise ValueError(
+            "committed_manifest_path and committed_datapackage_path must be provided together"
+        )
+    if committed_manifest_path is not None and committed_datapackage_path is not None:
+        check_release_drift(
+            committed_manifest_path=committed_manifest_path,
+            committed_datapackage_path=committed_datapackage_path,
+            manifest_path=manifest_path,
+            snapshots_path=snapshots_path,
+            dist_dir=dist_dir,
+        )
 
     if not (datapackage_path.exists() and sums_path.exists()):
         if dry_run:
