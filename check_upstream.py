@@ -135,6 +135,36 @@ def _probe_os_boundary_line(
     return False, "unchanged", f"md5={remote_md5}"
 
 
+def _gpkg_config_diffs(enrichment: Enrichment, snap: dict[str, Any]) -> list[str]:
+    expected_source = (
+        OS_BDLINE_API if Path(enrichment.source).name == "bdline_gb.gpkg" else enrichment.source
+    )
+    expected_layers = list(enrichment.gpkg_layers)
+    expected_where = enrichment.where or None
+
+    recorded_sources = snap.get("sources")
+    if (
+        not isinstance(recorded_sources, list)
+        or len(recorded_sources) != 1
+        or not isinstance(recorded_sources[0], dict)
+    ):
+        expected_entry: dict[str, Any] = {"source": expected_source, "layers": expected_layers}
+        if expected_where is not None:
+            expected_entry["where"] = expected_where
+        return [f"sources: recorded {recorded_sources!r} != expected {[expected_entry]!r}"]
+
+    rec = recorded_sources[0]
+    diffs: list[str] = []
+    if rec.get("source") != expected_source:
+        diffs.append(f"source: recorded {rec.get('source')!r} != expected {expected_source!r}")
+    if rec.get("layers") != expected_layers:
+        diffs.append(f"layers: recorded {rec.get('layers')!r} != expected {expected_layers!r}")
+    recorded_where = rec.get("where") or None
+    if recorded_where != expected_where:
+        diffs.append(f"where: recorded {recorded_where!r} != expected {expected_where!r}")
+    return diffs
+
+
 def _probe_enrichment_domain(
     enrichment: Enrichment,
     snapshot_domains: dict[str, Any],
@@ -146,7 +176,8 @@ def _probe_enrichment_domain(
     snap = snapshot_domains.get(domain)
 
     if enrichment.source_type == "gpkg":
-        if "bdline_gb.gpkg" in enrichment.source and os_changed:
+        is_os_bdline = Path(enrichment.source).name == "bdline_gb.gpkg"
+        if is_os_bdline and os_changed:
             return ProbeResult(
                 domain, "domain_gpkg", True, "os_md5_changed", "OS Boundary-Line changed"
             )
@@ -154,9 +185,13 @@ def _probe_enrichment_domain(
             return ProbeResult(
                 domain, "domain_gpkg", True, "missing_snapshot", "no snapshot index entry"
             )
-        return ProbeResult(
-            domain, "domain_gpkg", False, "unchanged", "follows OS Boundary-Line md5"
-        )
+        config_diffs = _gpkg_config_diffs(enrichment, snap)
+        if config_diffs:
+            return ProbeResult(
+                domain, "domain_gpkg", True, "config_changed", "; ".join(config_diffs)
+            )
+        detail = "follows OS Boundary-Line md5" if is_os_bdline else "local gpkg config unchanged"
+        return ProbeResult(domain, "domain_gpkg", False, "unchanged", detail)
 
     if snap is None:
         return ProbeResult(

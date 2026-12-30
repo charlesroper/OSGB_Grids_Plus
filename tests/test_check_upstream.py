@@ -127,9 +127,36 @@ def _sample_snapshots(fetched_at: str = "2026-12-15T20:00:00+00:00") -> dict[str
     return {
         "schema_version": "1.0",
         "domains": {
-            "country": {"fetched_at": fetched_at, "entity_count": 3},
-            "county_unitary": {"fetched_at": fetched_at, "entity_count": 207},
-            "westminster_const": {"fetched_at": fetched_at, "entity_count": 632},
+            "country": {
+                "fetched_at": fetched_at,
+                "entity_count": 3,
+                "sources": [
+                    {
+                        "source": fetch_boundaries.OS_BDLINE_API,
+                        "layers": ["country_region"],
+                    }
+                ],
+            },
+            "county_unitary": {
+                "fetched_at": fetched_at,
+                "entity_count": 207,
+                "sources": [
+                    {
+                        "source": fetch_boundaries.OS_BDLINE_API,
+                        "layers": ["county", "district_borough_unitary"],
+                    }
+                ],
+            },
+            "westminster_const": {
+                "fetched_at": fetched_at,
+                "entity_count": 632,
+                "sources": [
+                    {
+                        "source": fetch_boundaries.OS_BDLINE_API,
+                        "layers": ["westminster_const"],
+                    }
+                ],
+            },
             "itl1": {"fetched_at": fetched_at, "entity_count": 11},
             "national_park": {"fetched_at": fetched_at, "entity_count": 15},
             "national_landscape": {"fetched_at": fetched_at, "entity_count": 74},
@@ -220,6 +247,141 @@ def test_os_md5_change_flags_boundaries_and_all_gpkg_domains():
     assert report.has_changes is True
     assert report.boundaries_changed is True
     assert report.changed_domains == ["country", "county_unitary", "westminster_const"]
+
+
+def test_gpkg_config_mismatch_flags_config_changed():
+    old_ms = _iso_to_ms("2026-12-01T00:00:00+00:00")
+    responses = _baseline_responses(old_ms)
+    counts = {
+        fetch_boundaries.MARINE_SOURCES["scotland"]["query_url"]: 3,
+        "https://example.test/itl1/FeatureServer/0/query": 11,
+        "https://example.test/parks/FeatureServer/0/query": 15,
+        "https://example.test/enl/FeatureServer/0/query": 34,
+        "https://example.test/snsa/MapServer/3/query": 40,
+    }
+    fetcher = _make_fetcher(responses, counts)
+
+    # Layer list change on county_unitary while OS MD5 stays unchanged.
+    layer_enrichments = _sample_enrichments()
+    layer_enrichments[1] = boundary_snapshots.Enrichment(
+        domain="county_unitary",
+        name="Counties",
+        source_type="gpkg",
+        source="data/raw/bdline_gb.gpkg",
+        raw_parquet=Path("data/raw/county_unitary.parquet"),
+        cache_parquet=Path("data/cache/enrichments/county_unitary_subdivided.parquet"),
+        code_column="Census_Code",
+        name_column="Name",
+        layers=("county",),
+    )
+    report = check_upstream.check_all_upstream(
+        _sample_manifest(), layer_enrichments, _sample_snapshots(), fetch_json=fetcher
+    )
+    assert report.has_changes is True
+    assert report.boundaries_changed is False
+    assert report.changed_domains == ["county_unitary"]
+    probe = next(p for p in report.probes if p.target == "county_unitary")
+    assert probe.changed is True
+    assert probe.status == "config_changed"
+    assert "layers" in probe.detail
+    assert "district_borough_unitary" in probe.detail
+    assert "['county']" in probe.detail
+
+    # Where filter change on country while OS MD5 stays unchanged.
+    where_enrichments = _sample_enrichments()
+    where_enrichments[0] = boundary_snapshots.Enrichment(
+        domain="country",
+        name="GB Countries",
+        source_type="gpkg",
+        source="data/raw/bdline_gb.gpkg",
+        raw_parquet=Path("data/raw/country_region.parquet"),
+        cache_parquet=Path("data/cache/enrichments/country_subdivided.parquet"),
+        code_column="Census_Code",
+        name_column="Name",
+        layer="country_region",
+        where="lower(Name) IN ('england', 'wales')",
+    )
+    report = check_upstream.check_all_upstream(
+        _sample_manifest(), where_enrichments, _sample_snapshots(), fetch_json=fetcher
+    )
+    assert report.has_changes is True
+    assert report.changed_domains == ["country"]
+    probe = next(p for p in report.probes if p.target == "country")
+    assert probe.changed is True
+    assert probe.status == "config_changed"
+    assert "where" in probe.detail
+    assert "england" in probe.detail
+
+    # Source change on westminster_const while OS MD5 stays unchanged.
+    source_enrichments = _sample_enrichments()
+    source_enrichments[2] = boundary_snapshots.Enrichment(
+        domain="westminster_const",
+        name="Constituencies",
+        source_type="gpkg",
+        source="data/raw/custom_constituencies.gpkg",
+        raw_parquet=Path("data/raw/westminster_const.parquet"),
+        cache_parquet=Path("data/cache/enrichments/westminster_const_subdivided.parquet"),
+        code_column="Census_Code",
+        name_column="Name",
+        layer="westminster_const",
+    )
+    report = check_upstream.check_all_upstream(
+        _sample_manifest(), source_enrichments, _sample_snapshots(), fetch_json=fetcher
+    )
+    assert report.has_changes is True
+    assert report.changed_domains == ["westminster_const"]
+    probe = next(p for p in report.probes if p.target == "westminster_const")
+    assert probe.changed is True
+    assert probe.status == "config_changed"
+    assert "source" in probe.detail
+    assert "custom_constituencies.gpkg" in probe.detail
+
+    # Missing recorded sources in snapshot index also flags config_changed.
+    missing_sources_snaps = _sample_snapshots()
+    missing_sources_snaps["domains"]["country"].pop("sources")
+    report = check_upstream.check_all_upstream(
+        _sample_manifest(), _sample_enrichments(), missing_sources_snaps, fetch_json=fetcher
+    )
+    assert report.has_changes is True
+    assert report.changed_domains == ["country"]
+    probe = next(p for p in report.probes if p.target == "country")
+    assert probe.changed is True
+    assert probe.status == "config_changed"
+    assert "sources" in probe.detail
+
+    # Removing a recorded where filter also flags config_changed.
+    removed_where_snaps = _sample_snapshots()
+    removed_where_snaps["domains"]["country"]["sources"][0]["where"] = "lower(Name) = 'england'"
+    report = check_upstream.check_all_upstream(
+        _sample_manifest(), _sample_enrichments(), removed_where_snaps, fetch_json=fetcher
+    )
+    assert report.has_changes is True
+    assert report.changed_domains == ["country"]
+    probe = next(p for p in report.probes if p.target == "country")
+    assert probe.changed is True
+    assert probe.status == "config_changed"
+    assert "where" in probe.detail
+
+
+def test_checked_in_gpkg_domains_match_checked_in_snapshot_index():
+    store = boundary_snapshots.BoundarySnapshotStore()
+    gpkg_enrichments = [e for e in store.load_enrichments() if e.source_type == "gpkg"]
+    assert gpkg_enrichments
+    snapshot_index = store.load_index()
+    old_ms = _iso_to_ms("2026-12-01T00:00:00+00:00")
+    responses = _baseline_responses(old_ms)
+    counts = {fetch_boundaries.MARINE_SOURCES["scotland"]["query_url"]: 3}
+    report = check_upstream.check_all_upstream(
+        _sample_manifest(),
+        gpkg_enrichments,
+        snapshot_index,
+        fetch_json=_make_fetcher(responses, counts),
+    )
+    assert report.changed_domains == []
+    for enrichment in gpkg_enrichments:
+        probe = next(p for p in report.probes if p.target == enrichment.domain)
+        assert probe.changed is False
+        assert probe.status == "unchanged"
 
 
 def test_arcgis_newer_edit_date_and_count_drift_flags_only_matching_domain():

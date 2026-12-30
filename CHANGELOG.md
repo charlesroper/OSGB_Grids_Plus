@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Detect GeoPackage Domain registry changes in upstream probe (`#47`)
+
+- **What changed:** `check_upstream.py` now compares each GeoPackage **Domain**'s `source`, `layers`, and `where` filter in `enrichments.toml` against its recorded `sources` entry in `enrichment_snapshots.json`, flagging mismatches as `changed=True` with status `config_changed` and expected-versus-recorded detail while keeping OS Boundary-Line MD5 checks intact. Added unit tests in `tests/test_check_upstream.py`.
+- **Why:** Prevents edits to a GeoPackage **Domain**'s layer list, `where` filter, or source from being reported as unchanged when the upstream OS Boundary-Line MD5 has not changed.
+
 ### Require intact Boundary Snapshots and vice-county boundaries in verification (`#46`)
 
 - **What changed:** `BoundarySnapshotStore.validate_intact_snapshot()` and `verify_pipeline.check_boundary_snapshots()` now require every configured **Domain**'s intact **Boundary Snapshot** to exist, be non-empty, carry `EPSG:27700` CRS metadata, and match its recorded SHA-256 hash in `enrichment_snapshots.json`. `verify_pipeline.check_vice_county_gpkg()` now requires the `vice_county` boundaries Parquet to exist and match the GeoPackage polygon row count. `.github/workflows/release.yml` and `.github/workflows/monthly-boundary-sync.yml` now hydrate missing intact snapshots from `boundaries-cache` before verification. Added tests in `tests/test_verify_pipeline.py` and `tests/test_ci_sync.py`.
