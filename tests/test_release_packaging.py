@@ -326,6 +326,7 @@ def test_publish_calver_release_dry_run_returns_notes_without_side_effects(
     captured_notes = [publish_calls[0]["notes"]]
 
     forbid_side_effects(monkeypatch)
+    dry_run_fake = FakeGitHubAdapter()
 
     preview = release_packaging.publish_calver_release(
         tag="2026.12.5",
@@ -338,6 +339,7 @@ def test_publish_calver_release_dry_run_returns_notes_without_side_effects(
         prev_manifest_path=prev_m,
         prev_snapshots_path=prev_s,
         dry_run=True,
+        adapter=dry_run_fake,
     )
     assert preview == captured_notes[0]
     assert "### What changed in the data" in preview
@@ -345,6 +347,7 @@ def test_publish_calver_release_dry_run_returns_notes_without_side_effects(
     assert "60 -> 61" in preview
     assert dp_path.read_bytes() == dp_before
     assert sums_path.read_bytes() == sums_before
+    assert dry_run_fake.calls == []
 
 
 @pytest.mark.parametrize("missing_kind", ["core", "datapackage", "sha256sums"])
