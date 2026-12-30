@@ -273,57 +273,88 @@ def test_publish_latest_release_creates_release_uploads_and_clears_old_latest(tm
     ]
 
 
-def test_promote_staging_assets_downloads_changed_and_skips_matching(tmp_path: Path):
-    staged_dir = tmp_path / "staged"
-    staged_dir.mkdir()
+def test_list_release_assets_returns_assets_or_none_for_missing_release():
     recorded_cmds: list[list[str]] = []
 
     def _fake_run(cmd: list[str], **kwargs):
         recorded_cmds.append(list(cmd))
-        if cmd[:3] == ["gh", "api", "repos/owner/repo/releases/tags/boundaries-cache-staging"]:
-            payload = {
-                "assets": [
-                    {
-                        "name": "changed.parquet",
-                        "digest": "sha256:new",
-                        "browser_download_url": "https://example.test/changed.parquet",
-                    },
-                    {
-                        "name": "same.parquet",
-                        "digest": "sha256:same",
-                        "browser_download_url": "https://example.test/same.parquet",
-                    },
-                ]
-            }
-            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
-        if cmd[:3] == ["gh", "api", "repos/owner/repo/releases/tags/boundaries-cache"]:
-            payload = {"assets": [{"name": "same.parquet", "digest": "sha256:same"}]}
-            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
-        if cmd[0] == "curl":
-            dst = Path(cmd[cmd.index("-o") + 1])
-            dst.write_bytes(b"staged-bytes")
-            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[2].endswith("/missing"):
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="not found")
+        payload = {
+            "assets": [
+                {
+                    "name": "changed.parquet",
+                    "digest": "sha256:new",
+                    "browser_download_url": "https://example.test/changed.parquet",
+                }
+            ]
+        }
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+
+    adapter = github_adapter.GitHubCLIAdapter(repo="owner/repo", runner=_fake_run)
+    assert adapter.list_release_assets("missing") is None
+    assert adapter.list_release_assets("boundaries-cache-staging") == [
+        {
+            "name": "changed.parquet",
+            "digest": "sha256:new",
+            "browser_download_url": "https://example.test/changed.parquet",
+        }
+    ]
+    assert recorded_cmds[0] == [
+        "gh",
+        "api",
+        "repos/owner/repo/releases/tags/missing",
+    ]
+
+
+def test_download_release_asset_uses_curl(tmp_path: Path):
+    recorded_cmds: list[list[str]] = []
+    destination = tmp_path / "staged.parquet"
+
+    def _fake_run(cmd: list[str], **kwargs):
+        recorded_cmds.append(list(cmd))
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     adapter = github_adapter.GitHubCLIAdapter(repo="owner/repo", runner=_fake_run)
-    result = adapter.promote_staging_assets()
-    assert result == {"status": "ok", "promoted": ["changed.parquet"], "skipped": ["same.parquet"]}
-    assert any(
-        cmd[0] == "gh" and cmd[:2] == ["gh", "release"] and "changed.parquet" in " ".join(cmd)
-        for cmd in recorded_cmds
-    )
+    adapter.download_release_asset("https://example.test/staged.parquet", destination)
+    assert recorded_cmds == [
+        [
+            "curl",
+            "-fsSL",
+            "-o",
+            str(destination),
+            "https://example.test/staged.parquet",
+        ]
+    ]
 
 
-def test_promote_staging_assets_returns_no_staging_release():
+def test_delete_release_deletes_existing_with_cleanup_tag_and_skips_missing():
+    recorded_cmds: list[list[str]] = []
+
     def _fake_run(cmd: list[str], **kwargs):
-        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="not found")
+        recorded_cmds.append(list(cmd))
+        if cmd[:3] == ["gh", "release", "view"]:
+            exists = cmd[3] == "boundaries-cache-staging"
+            return subprocess.CompletedProcess(
+                cmd, 0 if exists else 1, stdout="", stderr="" if exists else "not found"
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     adapter = github_adapter.GitHubCLIAdapter(repo="owner/repo", runner=_fake_run)
-    assert adapter.promote_staging_assets() == {
-        "status": "no_staging_release",
-        "promoted": [],
-        "skipped": [],
-    }
+    assert adapter.delete_release("boundaries-cache-staging") is True
+    assert recorded_cmds[1] == [
+        "gh",
+        "release",
+        "delete",
+        "boundaries-cache-staging",
+        "--repo",
+        "owner/repo",
+        "--yes",
+        "--cleanup-tag",
+    ]
+    recorded_cmds.clear()
+    assert adapter.delete_release("missing") is False
+    assert recorded_cmds == [["gh", "release", "view", "missing", "--repo", "owner/repo"]]
 
 
 def test_upsert_pipeline_alert_creates_once_and_comments_on_repeat():

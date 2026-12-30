@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -115,6 +116,57 @@ def make_snapshots(*, park_entities: int = 15, park_sha: str = "aaaa00001111") -
             },
         },
     }
+
+
+def _sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def setup_promotion_metadata(tmp_path: Path) -> tuple[Path, Path, dict[str, bytes]]:
+    """Write checked-out main metadata and return (manifest, snapshots, expected asset bytes)."""
+    contents = {
+        "gb_12nm_subdivided.parquet": b"subdivided-boundaries",
+        "boundary_sources.json": b"boundary-sources-metadata",
+        "country.parquet": b"country-intact",
+        "country_subdivided.parquet": b"country-subdivided",
+        "national_park.parquet": b"national-park-intact",
+        "national_park_subdivided.parquet": b"national-park-subdivided",
+    }
+    manifest = make_manifest()
+    manifest["boundary_cache"]["sha256"] = _sha256_bytes(contents["gb_12nm_subdivided.parquet"])
+    manifest["boundary_cache"]["boundary_sources_sha256"] = _sha256_bytes(
+        contents["boundary_sources.json"]
+    )
+    domains: dict[str, Any] = {}
+    for domain in ("country", "national_park"):
+        intact_name = f"{domain}.parquet"
+        subdivided_name = f"{domain}_subdivided.parquet"
+        domains[domain] = {
+            "name": domain,
+            "entity_count": 3,
+            "sources": [{"source": f"https://example.test/{domain}"}],
+            "intact": {
+                "filename": intact_name,
+                "path": f"data/cache/enrichments/{intact_name}",
+                "sha256": _sha256_bytes(contents[intact_name]),
+            },
+            "subdivided": {
+                "filename": subdivided_name,
+                "path": f"data/cache/enrichments/{subdivided_name}",
+                "sha256": _sha256_bytes(contents[subdivided_name]),
+            },
+        }
+    snapshots = {
+        "schema_version": "1.0",
+        "updated_at": "2026-12-16T00:00:00+00:00",
+        "domains": domains,
+    }
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest))
+    snapshots_path = tmp_path / "enrichment_snapshots.json"
+    snapshots_path.write_text(json.dumps(snapshots))
+    contents[snapshots_path.name] = snapshots_path.read_bytes()
+    return manifest_path, snapshots_path, contents
 
 
 def forbid_side_effects(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import subprocess
-import tempfile
 import time
 import urllib.parse
 from datetime import datetime, timezone
@@ -14,7 +13,6 @@ from typing import Any, Callable, Protocol
 from pipeline_common import (
     DEFAULT_REPO,
     RELEASE_TAG,
-    STAGING_RELEASE_TAG,
     sha256_file,
 )
 
@@ -38,12 +36,11 @@ class GitHubAdapter(Protocol):
         create_if_missing: bool = False,
     ) -> None: ...
 
-    def promote_staging_assets(
-        self,
-        *,
-        staging_tag: str = STAGING_RELEASE_TAG,
-        target_tag: str = RELEASE_TAG,
-    ) -> dict[str, Any]: ...
+    def list_release_assets(self, release_tag: str) -> list[dict[str, Any]] | None: ...
+
+    def download_release_asset(self, url: str, destination: Path) -> None: ...
+
+    def delete_release(self, release_tag: str) -> bool: ...
 
     def publish_latest_release(
         self,
@@ -240,62 +237,45 @@ class GitHubCLIAdapter:
         items = json.loads(res.stdout or "[]")
         return [str(item["tagName"]) for item in items if "tagName" in item]
 
-    def promote_staging_assets(
-        self,
-        *,
-        staging_tag: str = STAGING_RELEASE_TAG,
-        target_tag: str = RELEASE_TAG,
-    ) -> dict[str, Any]:
-        staging_res = self.runner(
-            ["gh", "api", f"repos/{self.repo}/releases/tags/{staging_tag}"],
+    def list_release_assets(self, release_tag: str) -> list[dict[str, Any]] | None:
+        res = self.runner(
+            ["gh", "api", f"repos/{self.repo}/releases/tags/{release_tag}"],
             check=False,
             capture_output=True,
             text=True,
         )
-        if staging_res.returncode != 0:
-            return {"status": "no_staging_release", "promoted": [], "skipped": []}
+        if res.returncode != 0:
+            return None
+        return list(json.loads(res.stdout).get("assets", []))
 
-        staging_assets = json.loads(staging_res.stdout).get("assets", [])
-        if not staging_assets:
-            return {"status": "empty_staging_release", "promoted": [], "skipped": []}
+    def download_release_asset(self, url: str, destination: Path) -> None:
+        self.runner(["curl", "-fsSL", "-o", str(destination), url], check=True)
 
-        target_res = self.runner(
-            ["gh", "api", f"repos/{self.repo}/releases/tags/{target_tag}"],
+    def delete_release(self, release_tag: str) -> bool:
+        view_res = self.runner(
+            ["gh", "release", "view", release_tag, "--repo", self.repo],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if view_res.returncode != 0:
+            return False
+        self.runner(
+            [
+                "gh",
+                "release",
+                "delete",
+                release_tag,
+                "--repo",
+                self.repo,
+                "--yes",
+                "--cleanup-tag",
+            ],
             check=True,
             capture_output=True,
             text=True,
         )
-        target_digests = {
-            asset["name"]: asset.get("digest")
-            for asset in json.loads(target_res.stdout).get("assets", [])
-        }
-
-        skipped: list[str] = []
-        to_promote: list[dict[str, Any]] = []
-        for asset in staging_assets:
-            name = str(asset["name"])
-            digest = asset.get("digest")
-            if digest and target_digests.get(name) == digest:
-                skipped.append(name)
-            else:
-                to_promote.append(asset)
-
-        promoted: list[str] = []
-        if to_promote:
-            with tempfile.TemporaryDirectory() as tmpdir:
-                tmp_root = Path(tmpdir)
-                paths_to_upload: list[Path] = []
-                for asset in to_promote:
-                    name = str(asset["name"])
-                    url = str(asset["browser_download_url"])
-                    dst = tmp_root / name
-                    print(f"Downloading staged {name} from {staging_tag}...", flush=True)
-                    self.runner(["curl", "-fsSL", "-o", str(dst), url], check=True)
-                    paths_to_upload.append(dst)
-                    promoted.append(name)
-                self.upload_release_assets(paths_to_upload, release_tag=target_tag)
-
-        return {"status": "ok", "promoted": promoted, "skipped": skipped}
+        return True
 
     def publish_latest_release(
         self,

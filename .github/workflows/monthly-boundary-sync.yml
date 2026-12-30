@@ -3,6 +3,9 @@ name: Monthly Boundary Sync
 on:
   schedule:
     - cron: '0 6 1 * *'
+  pull_request:
+    types: [closed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       force:
@@ -27,7 +30,7 @@ concurrency:
 
 jobs:
   benchmark:
-    if: inputs.run_benchmark == true
+    if: github.event_name != 'pull_request' && inputs.run_benchmark == true
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -70,7 +73,7 @@ jobs:
             --out "$GITHUB_STEP_SUMMARY"
 
   sync:
-    if: inputs.run_benchmark != true
+    if: github.event_name != 'pull_request' && inputs.run_benchmark != true
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -450,3 +453,21 @@ jobs:
           [ -n "$PR_URL" ] && ARGS+=(--pr-url "$PR_URL")
           # shellcheck disable=SC2086
           uv run ci_sync.py step-summary "${ARGS[@]}" $ALERT_ARGS
+
+  cleanup-staging:
+    if: github.event_name == 'pull_request' && github.event.pull_request.merged == false && github.head_ref == 'sync/monthly-boundaries'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.14"
+      - run: uv sync
+      - name: Delete Staging Release for closed unmerged sync pull request
+        run: |
+          set -euo pipefail
+          echo "::group::Delete Staging Release"
+          uv run ci_sync.py cleanup-staging --repo "${{ github.repository }}"
+          echo "::endgroup::"

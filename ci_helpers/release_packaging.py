@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,8 @@ from pipeline_common import (
     LICENCE_DEFS,
     MANIFEST_ASSET_NAME,
     RELEASE_ASSETS,
+    RELEASE_TAG,
+    STAGING_RELEASE_TAG,
     VICE_COUNTY_LICENCE,
     asset_licence_label,
     atomic_write_text,
@@ -310,6 +313,161 @@ def render_release_notes(
         ]
     )
     return "\n".join(lines) + "\n"
+
+
+def _bare_digest(value: Any) -> str | None:
+    if not isinstance(value, str) or not value:
+        return None
+    return value.lower().removeprefix("sha256:")
+
+
+def _expected_promotion_digests(manifest_path: Path, snapshots_path: Path) -> dict[str, str]:
+    manifest = json.loads(manifest_path.read_text())
+    snapshots = json.loads(snapshots_path.read_text())
+    expected: dict[str, str] = {}
+
+    def _record(name: str, digest: Any, label: str) -> None:
+        if not isinstance(digest, str) or not digest:
+            raise ValueError(f"missing {label} digest in checked-out metadata")
+        normalized = digest.lower()
+        existing = expected.get(name)
+        if existing is not None and existing != normalized:
+            raise ValueError(f"conflicting expected digests for asset {name}")
+        expected[name] = normalized
+
+    boundary_cache = manifest.get("boundary_cache")
+    if not isinstance(boundary_cache, dict):
+        raise ValueError(f"checked-out metadata file {manifest_path} is missing boundary_cache")
+    cache_path = boundary_cache.get("path")
+    if not isinstance(cache_path, str) or not cache_path:
+        raise ValueError("checked-out metadata is missing boundary_cache.path")
+    _record(Path(cache_path).name, boundary_cache.get("sha256"), "boundary_cache.sha256")
+    sources_path = boundary_cache.get("boundary_sources_path")
+    if not isinstance(sources_path, str) or not sources_path:
+        raise ValueError("checked-out metadata is missing boundary_cache.boundary_sources_path")
+    _record(
+        Path(sources_path).name,
+        boundary_cache.get("boundary_sources_sha256"),
+        "boundary_cache.boundary_sources_sha256",
+    )
+
+    domains = snapshots.get("domains")
+    if not isinstance(domains, dict):
+        raise ValueError(f"snapshot index file {snapshots_path} is missing domains")
+    for domain, entry in domains.items():
+        if not isinstance(entry, dict):
+            raise ValueError(f"snapshot index Domain {domain!r} is not an object")
+        for kind in ("intact", "subdivided"):
+            meta = entry.get(kind)
+            if not isinstance(meta, dict):
+                raise ValueError(f"Domain {domain!r} is missing {kind} metadata")
+            filename = meta.get("filename")
+            if not isinstance(filename, str) or not filename:
+                raw_path = meta.get("path")
+                if not isinstance(raw_path, str) or not raw_path:
+                    raise ValueError(f"Domain {domain!r} is missing {kind} filename")
+                filename = Path(raw_path).name
+            _record(
+                filename,
+                meta.get("sha256"),
+                f"{domain}.{kind}.sha256",
+            )
+    _record(
+        ENRICHMENT_SNAPSHOTS_ASSET_NAME,
+        sha256_file(snapshots_path),
+        "snapshot index",
+    )
+    return expected
+
+
+def promote_staging(
+    *,
+    manifest_path: Path = Path(MANIFEST_ASSET_NAME),
+    snapshots_path: Path = Path(ENRICHMENT_SNAPSHOTS_ASSET_NAME),
+    staging_tag: str = STAGING_RELEASE_TAG,
+    target_tag: str = RELEASE_TAG,
+    repo: str = DEFAULT_REPO,
+    adapter: GitHubAdapter | None = None,
+) -> dict[str, Any]:
+    """Promote allowlisted staged Release Assets to the production cache release."""
+    expected = _expected_promotion_digests(manifest_path, snapshots_path)
+    github = adapter if adapter is not None else GitHubCLIAdapter(repo=repo)
+    staging_list = github.list_release_assets(staging_tag)
+    target_list = github.list_release_assets(target_tag)
+    staging_assets = {str(asset["name"]): asset for asset in (staging_list or [])}
+    target_digests = {
+        str(asset["name"]): _bare_digest(asset.get("digest")) for asset in (target_list or [])
+    }
+    ignored = sorted(name for name in staging_assets if name not in expected)
+
+    errors: list[str] = []
+    skipped: list[str] = []
+    to_fetch: dict[str, bool] = {}
+    for name in sorted(expected):
+        exp = expected[name]
+        staged = staging_assets.get(name)
+        target_digest = target_digests.get(name)
+        if staged is None:
+            if target_digest == exp:
+                skipped.append(name)
+            else:
+                errors.append(
+                    f"missing expected staged asset {name}: expected {exp}, "
+                    f"target digest {target_digest or 'absent'}"
+                )
+            continue
+        staged_digest = _bare_digest(staged.get("digest"))
+        if staged_digest is not None and staged_digest != exp:
+            errors.append(
+                f"digest mismatch for {name}: expected {exp}, staging has {staged_digest}"
+            )
+            continue
+        if target_digest == exp:
+            skipped.append(name)
+            if staged_digest is None:
+                to_fetch[name] = False
+        else:
+            to_fetch[name] = True
+
+    if errors:
+        raise RuntimeError("Promotion validation failed: " + "; ".join(errors))
+
+    promoted: list[str] = []
+    if to_fetch:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_root = Path(tmpdir)
+            downloaded: dict[str, Path] = {}
+            for name in sorted(to_fetch):
+                asset = staging_assets[name]
+                url = asset.get("browser_download_url")
+                if not isinstance(url, str) or not url:
+                    raise RuntimeError(f"missing download URL for staged asset {name}")
+                dst = tmp_root / name
+                print(f"Downloading staged {name} from {staging_tag}...", flush=True)
+                github.download_release_asset(url, dst)
+                actual = sha256_file(dst)
+                if actual != expected[name]:
+                    errors.append(
+                        f"digest mismatch for {name}: expected {expected[name]}, actual {actual}"
+                    )
+                    continue
+                downloaded[name] = dst
+            if errors:
+                raise RuntimeError("Promotion validation failed: " + "; ".join(errors))
+            upload_paths = [downloaded[name] for name in sorted(to_fetch) if to_fetch[name]]
+            if upload_paths:
+                github.upload_release_assets(upload_paths, release_tag=target_tag)
+                promoted = [path.name for path in upload_paths]
+
+    if staging_list is not None:
+        github.delete_release(staging_tag)
+    status = "no_staging_release" if staging_list is None else "ok"
+    return {
+        "status": status,
+        "promoted": promoted,
+        "skipped": sorted(skipped),
+        "ignored": ignored,
+    }
 
 
 def publish_calver_release(

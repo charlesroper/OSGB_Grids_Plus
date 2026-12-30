@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +18,7 @@ from tests.ci_fixtures import (
     forbid_side_effects,
     make_manifest,
     make_snapshots,
+    setup_promotion_metadata,
     setup_release_fixture,
 )
 from tests.github_fake import FakeGitHubAdapter
@@ -111,6 +113,17 @@ def test_workflows_contain_required_triggers_permissions_and_safeguards():
     ci_yml = (repo_root / ".github" / "workflows" / "ci.yml").read_text()
     assert "uv sync --dev --group publish" in ci_yml
 
+    sync_parsed = yaml.safe_load(sync_yml)
+    sync_triggers = sync_parsed[True]
+    assert sync_triggers["pull_request"] == {"types": ["closed"], "branches": ["main"]}
+    assert "github.event_name != 'pull_request'" in sync_parsed["jobs"]["benchmark"]["if"]
+    assert "github.event_name != 'pull_request'" in sync_parsed["jobs"]["sync"]["if"]
+    cleanup_job = sync_parsed["jobs"]["cleanup-staging"]
+    assert "github.event_name == 'pull_request'" in cleanup_job["if"]
+    assert "github.event.pull_request.merged == false" in cleanup_job["if"]
+    assert "github.head_ref == 'sync/monthly-boundaries'" in cleanup_job["if"]
+    assert "ci_sync.py cleanup-staging" in sync_yml
+
     rel_parsed = yaml.safe_load(release_yml)
     assert rel_parsed["jobs"]["release"]["outputs"]["tag"] == "${{ steps.publish.outputs.tag }}"
     hf_job = rel_parsed["jobs"]["sync-huggingface"]
@@ -158,10 +171,7 @@ def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
     err_file.write_text("assert 15 == 16")
     diff_file = tmp_path / "diff.md"
     diff_file.write_text("| national_park | 15 -> 16 |")
-    fake = FakeGitHubAdapter(
-        alert_url="https://github.com/owner/repo/issues/99",
-        promote_result={"status": "ok", "promoted": ["a.parquet"], "skipped": []},
-    )
+    fake = FakeGitHubAdapter(alert_url="https://github.com/owner/repo/issues/99")
     assert (
         ci_sync.main(
             [
@@ -191,6 +201,23 @@ def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
     assert "| national_park | 15 -> 16 |" in alert_calls[0]["body"]
     assert "https://github.com/owner/repo/issues/99" in capsys.readouterr().out
 
+    manifest_path, snapshots_path, contents = setup_promotion_metadata(tmp_path)
+    target_contents = dict(contents)
+    target_contents["gb_12nm_subdivided.parquet"] = b"old-boundary-cache"
+    for name, data in target_contents.items():
+        fake.add_release_asset(
+            "boundaries-cache",
+            name,
+            content=data,
+            digest=f"sha256:{hashlib.sha256(data).hexdigest()}",
+        )
+    changed_bytes = contents["gb_12nm_subdivided.parquet"]
+    fake.add_release_asset(
+        "boundaries-cache-staging",
+        "gb_12nm_subdivided.parquet",
+        content=changed_bytes,
+        digest=f"sha256:{hashlib.sha256(changed_bytes).hexdigest()}",
+    )
     promote_out = tmp_path / "promote.json"
     assert (
         ci_sync.main(
@@ -198,6 +225,10 @@ def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
                 "promote-staging",
                 "--repo",
                 "owner/repo",
+                "--manifest",
+                str(manifest_path),
+                "--snapshots",
+                str(snapshots_path),
                 "--staging-tag",
                 "boundaries-cache-staging",
                 "--target-tag",
@@ -209,11 +240,17 @@ def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
         )
         == 0
     )
-    promote_calls = [kwargs for name, kwargs in fake.calls if name == "promote_staging_assets"]
-    assert promote_calls == [
-        {"staging_tag": "boundaries-cache-staging", "target_tag": "boundaries-cache"}
+    promote_result = json.loads(promote_out.read_text())
+    assert promote_result["promoted"] == ["gb_12nm_subdivided.parquet"]
+    assert "boundary_sources.json" in promote_result["skipped"]
+    assert promote_result["ignored"] == []
+    assert [payload for name, payload in fake.calls if name == "list_release_assets"] == [
+        {"release_tag": "boundaries-cache-staging"},
+        {"release_tag": "boundaries-cache"},
     ]
-    assert json.loads(promote_out.read_text())["promoted"] == ["a.parquet"]
+    assert [payload for name, payload in fake.calls if name == "delete_release"] == [
+        {"release_tag": "boundaries-cache-staging"}
+    ]
 
     rel_out = tmp_path / "release.json"
     monkeypatch.setattr(
