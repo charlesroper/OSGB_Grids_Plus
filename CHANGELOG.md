@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Pin `svgo@4.1.0` in cartography (`#50`)
+
+- **What changed:** `build_cartography.py` now invokes `npx --yes svgo@4.1.0` via `SVGO_PACKAGE` instead of an unpinned `svgo` package. Added unit and guardrail tests in `tests/test_cartography.py` and `tests/test_macros.py` asserting the exact version pin, SVG ID/class/description preservation, and 100 KB size budget.
+- **Why:** Prevents unpinned npm package updates from altering generated preview SVGs or running unreviewed code during Monthly Boundary Sync runs.
+
 ### Report monthly sync crashes as failed (`#45`)
 
 - **What changed:** `.github/workflows/monthly-boundary-sync.yml` now initializes `/tmp/sync/state.env` and the `always()` step summary fallback to `STATUS=failed`, writes `STATUS=no_changes` only after a clean probe with no upstream changes, and overrides `STATUS` to `failed` whenever the probe step does not succeed or the rebuild step fails or is cancelled. Updated the `failed` summary headline in `ci_helpers/ci_reporting.py` and added workflow contract tests in `tests/test_ci_sync.py`.

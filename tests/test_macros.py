@@ -870,3 +870,35 @@ def test_mechanical_guardrail_gpkg_metadata_catalogue_helpers():
                         f"{script.name}:{node.lineno}: {name} hardcodes upstream attribution; "
                         "use pipeline_common.upstream_attribution()"
                     )
+
+
+def test_mechanical_guardrail_svgo_version_pinned():
+    import build_cartography
+
+    assert re.fullmatch(r"svgo@\d+\.\d+\.\d+", build_cartography.SVGO_PACKAGE), (
+        f"build_cartography.SVGO_PACKAGE must pin an exact version, got "
+        f"{build_cartography.SVGO_PACKAGE!r}"
+    )
+
+    floating_pattern = re.compile(r"""npx\s+--yes\s+svgo(?!@\d+\.\d+\.\d+)""")
+    for path in (
+        *CLI_SCRIPTS,
+        *SHARED_HELPERS,
+        *sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")),
+    ):
+        text = path.read_text()
+        assert not floating_pattern.search(text), (
+            f"{path.name}: unpinned 'npx --yes svgo' found; pin an exact svgo@x.y.z version"
+        )
+        if path.suffix == ".py":
+            tree = ast.parse(text, filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.List, ast.Tuple)):
+                    strs = [
+                        elt.value
+                        for elt in node.elts
+                        if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+                    ]
+                    assert not ("--yes" in strs and "svgo" in strs), (
+                        f"{path.name}:{getattr(node, 'lineno', '?')}: unpinned 'svgo' in npx args"
+                    )

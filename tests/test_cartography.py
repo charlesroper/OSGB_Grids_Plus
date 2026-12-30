@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+import pytest
 
 import build_cartography
 import build_grids
@@ -114,6 +117,8 @@ def _parse_valid_svg(svg_path: Path) -> ET.Element:
     root = ET.fromstring(svg_path.read_text())
     assert root.tag == f"{SVG_NS}svg"
     assert root.attrib.get("viewBox")
+    desc = root.find(f".//{SVG_NS}desc[@id='desc']")
+    assert desc is not None and (desc.text or "").strip()
     paths = [el.attrib.get("d", "") for el in root.findall(f".//{SVG_NS}path")]
     assert paths and all(d.strip() for d in paths)
     return root
@@ -137,11 +142,16 @@ def test_build_cartography_generates_valid_svgs_on_synthetic_data(tmp_path: Path
     )
 
     overview_root = _parse_valid_svg(out_dir / "gb_overview.svg")
+    assert overview_root.find(".//*[@id='extent-12nm']") is not None
+    assert overview_root.find(".//*[@id='countries']") is not None
+    assert overview_root.find(".//*[@id='grid-100km']") is not None
     overview_texts = {(el.text or "").strip() for el in overview_root.findall(f".//{SVG_NS}text")}
     assert "SS" in overview_texts
     assert any("1 × 100 km Grid Tiles · 1 hectads" in t for t in overview_texts)
 
     inset_root = _parse_valid_svg(out_dir / "coastal_hectad_inset.svg")
+    assert inset_root.find(".//*[@id='tiles-1km']") is not None
+    assert inset_root.find(".//*[@id='tetrads-2km']") is not None
     tetrad_labels = {
         (el.text or "").strip()
         for el in inset_root.findall(f".//{SVG_NS}text")
@@ -152,8 +162,47 @@ def test_build_cartography_generates_valid_svgs_on_synthetic_data(tmp_path: Path
     assert any("SS48" in (el.text or "") for el in inset_root.findall(f".//{SVG_NS}text"))
 
     bridge_root = _parse_valid_svg(out_dir / "national_parks_bridge.svg")
+    assert bridge_root.find(".//*[@id='national-parks-10km']") is not None
+    assert bridge_root.find(".//*[@id='peak-district-10km']") is not None
     bridge_texts = {(el.text or "").strip() for el in bridge_root.findall(f".//{SVG_NS}text")}
     assert any("1 squares ≥10% in a national park (1 in Peak District)" in t for t in bridge_texts)
+
+
+def test_optimise_svgs_invokes_exact_pinned_svgo_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svg_path = tmp_path / "sample.svg"
+    svg_path.write_text("<svg xmlns='http://www.w3.org/2000/svg'/>\n", encoding="utf-8")
+    captured: dict[str, object] = {}
+
+    def fake_run(cmd: list[str], *, check: bool) -> None:
+        captured["cmd"] = cmd
+        captured["check"] = check
+        cfg_idx = cmd.index("--config") + 1
+        captured["config"] = Path(cmd[cfg_idx]).read_text(encoding="utf-8")
+
+    monkeypatch.setattr(build_cartography.shutil, "which", lambda name: "/usr/bin/npx")
+    monkeypatch.setattr(build_cartography.subprocess, "run", fake_run)
+
+    build_cartography._optimise_svgs([svg_path])
+
+    cmd = captured["cmd"]
+    assert isinstance(cmd, list)
+    assert captured["check"] is True
+    assert cmd[:2] == ["/usr/bin/npx", "--yes"]
+    assert re.fullmatch(r"svgo@\d+\.\d+\.\d+", cmd[2]), (
+        f"Expected pinned svgo@x.y.z, got {cmd[2]!r}"
+    )
+    assert cmd[2] == "svgo@4.1.0"
+    assert cmd[-1] == str(svg_path)
+    config = str(captured["config"])
+    for override in (
+        "cleanupIds: false",
+        "removeDesc: false",
+        "inlineStyles: false",
+        "collapseGroups: false",
+    ):
+        assert override in config
 
 
 def test_committed_cartography_assets_are_valid_and_under_100kb() -> None:

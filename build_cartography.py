@@ -21,6 +21,7 @@ COUNTRY_PARQUET = Path("data/cache/enrichments/country.parquet")
 OUTPUT_DIR = Path("docs/assets")
 DEFAULT_HECTAD = "SS48"
 MAX_SVG_BYTES = 100_000
+SVGO_PACKAGE = "svgo@4.1.0"
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -508,7 +509,7 @@ def generate_national_parks_bridge(
 
 
 def _optimise_svgs(paths: list[Path]) -> None:
-    """Optimise SVGs with npx svgo when available, preserving IDs, classes, and descriptions."""
+    """Optimise SVGs with pinned npx svgo when available, preserving IDs, classes, and descriptions."""
     npx = shutil.which("npx")
     if npx is None:
         print("Skipping svgo optimisation (npx not found)")
@@ -522,7 +523,7 @@ def _optimise_svgs(paths: list[Path]) -> None:
         cfg_path = Path(tmp) / "svgo.config.mjs"
         cfg_path.write_text(config, encoding="utf-8")
         subprocess.run(
-            [npx, "--yes", "svgo", "--config", str(cfg_path), *(str(p) for p in paths)],
+            [npx, "--yes", SVGO_PACKAGE, "--config", str(cfg_path), *(str(p) for p in paths)],
             check=True,
         )
 
