@@ -143,6 +143,22 @@ def test_workflows_contain_required_triggers_permissions_and_safeguards():
     assert "osgb_grids.gpkg" not in release_yml
     assert "skipped" in release_yml
 
+    for wf_name, parsed in (
+        ("ci.yml", yaml.safe_load(ci_yml)),
+        ("monthly-boundary-sync.yml", sync_parsed),
+        ("release.yml", rel_parsed),
+    ):
+        assert parsed.get("env", {}).get("UV_PYTHON_PREFERENCE") == "only-managed", wf_name
+        uv_steps = [
+            step
+            for job in parsed["jobs"].values()
+            for step in job.get("steps", [])
+            if str(step.get("uses", "")).startswith("astral-sh/setup-uv@")
+        ]
+        assert uv_steps, wf_name
+        for step in uv_steps:
+            assert step.get("with", {}).get("python-version") == "3.14.10", wf_name
+
 
 def test_monthly_sync_summary_reports_failed_on_crashes_and_preserves_statuses(tmp_path: Path):
     repo_root = Path(__file__).resolve().parent.parent
