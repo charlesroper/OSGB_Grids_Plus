@@ -15,7 +15,7 @@ from pathlib import Path
 
 import duckdb
 
-from pipeline_common import open_duckdb, parse_utc_timestamp
+from pipeline_common import atomic_write_text, open_duckdb, parse_utc_timestamp
 
 DIST_DIR = Path("dist")
 COUNTRY_PARQUET = Path("data/cache/enrichments/country.parquet")
@@ -204,8 +204,7 @@ def generate_national_overview(
 
 
 def _write_svg(output_path: Path, parts: list[str]) -> Path:
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text("\n".join(parts) + "\n")
+    atomic_write_text(output_path, "\n".join(parts) + "\n")
     return output_path
 
 
@@ -551,32 +550,46 @@ def main(argv: list[str] | None = None) -> None:
     inset_path = args.output_dir / "coastal_hectad_inset.svg"
     bridge_path = args.output_dir / "national_parks_bridge.svg"
 
-    with contextlib.closing(open_duckdb()) as con:
-        generate_national_overview(
-            con, args.dist_dir, args.country_parquet, overview_path, built_at=built_at
-        )
-        generate_coastal_hectad_inset(
-            con,
-            args.dist_dir,
-            args.country_parquet,
-            inset_path,
-            hectad=args.hectad,
-            built_at=built_at,
-        )
-        generate_national_parks_bridge(
-            con, args.dist_dir, args.country_parquet, bridge_path, built_at=built_at
-        )
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=args.output_dir, prefix=".cartography-stage-") as tmp:
+        stage_dir = Path(tmp)
+        staged_overview = stage_dir / overview_path.name
+        staged_inset = stage_dir / inset_path.name
+        staged_bridge = stage_dir / bridge_path.name
 
-    paths = [overview_path, inset_path, bridge_path]
-    _optimise_svgs(paths)
-
-    for path in paths:
-        size_bytes = path.stat().st_size
-        if size_bytes >= MAX_SVG_BYTES:
-            raise ValueError(
-                f"{path} exceeded {MAX_SVG_BYTES:,} byte budget ({size_bytes:,} bytes)"
+        with contextlib.closing(open_duckdb()) as con:
+            generate_national_overview(
+                con, args.dist_dir, args.country_parquet, staged_overview, built_at=built_at
             )
-        print(f"Wrote {path} ({size_bytes / 1024:.1f} KB)")
+            generate_coastal_hectad_inset(
+                con,
+                args.dist_dir,
+                args.country_parquet,
+                staged_inset,
+                hectad=args.hectad,
+                built_at=built_at,
+            )
+            generate_national_parks_bridge(
+                con, args.dist_dir, args.country_parquet, staged_bridge, built_at=built_at
+            )
+
+        staged_pairs = [
+            (staged_overview, overview_path),
+            (staged_inset, inset_path),
+            (staged_bridge, bridge_path),
+        ]
+        _optimise_svgs([staged for staged, _ in staged_pairs])
+
+        for staged, final in staged_pairs:
+            size_bytes = staged.stat().st_size
+            if size_bytes >= MAX_SVG_BYTES:
+                raise ValueError(
+                    f"{final} exceeded {MAX_SVG_BYTES:,} byte budget ({size_bytes:,} bytes)"
+                )
+        for staged, final in staged_pairs:
+            staged.replace(final)
+            size_bytes = final.stat().st_size
+            print(f"Wrote {final} ({size_bytes / 1024:.1f} KB)")
     print(f"Cartography complete in {time.perf_counter() - t0:.2f}s")
 
 

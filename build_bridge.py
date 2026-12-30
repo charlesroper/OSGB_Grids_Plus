@@ -38,6 +38,8 @@ from pipeline_common import (
     VICE_COUNTY_DOMAIN,
     VICE_COUNTY_LICENCE,
     WorkspacePaths,
+    atomic_write_text,
+    copy_parquet_atomic,
     dataset_version,
     open_duckdb,
     parquet_kv_metadata_sql,
@@ -82,27 +84,6 @@ ENTITIES_ATTRIBUTION = (
 RESOLUTIONS: list[tuple[str, int]] = [(spec.label, spec.size_m) for spec in GRID_RESOLUTIONS]
 
 
-def _copy_parquet_atomic(
-    con: duckdb.DuckDBPyConnection,
-    select_sql: str,
-    output_path: Path,
-    *,
-    kv_sql: str = "",
-) -> None:
-    """Write a sorted ZSTD Parquet output via a temporary file to preserve prior caches on failure."""
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_pq = output_path.with_suffix(".tmp.parquet")
-    kv_option = f", {kv_sql}" if kv_sql else ""
-    try:
-        con.execute(
-            f"COPY ({select_sql}) TO '{tmp_pq}' (FORMAT PARQUET, COMPRESSION ZSTD{kv_option})"
-        )
-        tmp_pq.replace(output_path)
-    except Exception:
-        tmp_pq.unlink(missing_ok=True)
-        raise
-
-
 def _write_bridge_subset(
     con: duckdb.DuckDBPyConnection,
     domain_pqs: list[Path],
@@ -136,7 +117,7 @@ def _write_bridge_subset(
                 CAST(NULL AS DOUBLE) AS coverage_pct
             WHERE FALSE
         """
-    _copy_parquet_atomic(con, select_sql, output_path, kv_sql=kv_sql)
+    copy_parquet_atomic(con, select_sql, output_path, extra_options=kv_sql)
 
 
 def _write_entities_lookup(
@@ -173,7 +154,7 @@ def _write_entities_lookup(
                 target_bridge_file(enrichment.domain),
             ],
         )
-    _copy_parquet_atomic(
+    copy_parquet_atomic(
         con,
         """
         SELECT domain, entity_code, entity_name, licence, target_bridge_file
@@ -181,7 +162,7 @@ def _write_entities_lookup(
         ORDER BY domain, entity_code, entity_name
         """,
         output_path,
-        kv_sql=kv_sql,
+        extra_options=kv_sql,
     )
 
 
@@ -270,7 +251,7 @@ def _join_domain_bridge(
         )
 
     row_count = validate_domain_bridge_invariants(con, enrichment.domain, "domain_bridge_rows")
-    _copy_parquet_atomic(
+    copy_parquet_atomic(
         con,
         """
         SELECT
@@ -598,7 +579,7 @@ def update_manifest(
         if vice_gpkg_method is not None:
             vc_entry["gpkg_registration_method"] = vice_gpkg_method
         manifest["outputs"]["osgb_vice_counties_gpkg"] = vc_entry
-    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    atomic_write_text(manifest_path, json.dumps(manifest, indent=2) + "\n")
 
 
 def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = None) -> None:

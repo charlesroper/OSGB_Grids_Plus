@@ -286,3 +286,68 @@ def test_build_grids_full_extent_emits_unfiltered_bng_rectangle(
         assert ocean == [(False, False, False), (False, False, False)]
     finally:
         con.close()
+
+
+def test_build_grids_failed_parquet_write_preserves_prior_output(
+    synthetic_grid_env: WorkspacePaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = synthetic_grid_env
+    build_grids.main(["--built-at", "2026-11-30T23:45:00Z"], workspace=workspace)
+
+    p50 = workspace.dist_dir / "bng_grid_50km.parquet"
+    prior_p50 = p50.read_bytes()
+    prior_gpkg = workspace.gpkg_path.read_bytes()
+    prior_manifest = workspace.manifest_path.read_bytes()
+
+    real_open = build_grids.open_duckdb
+
+    class _Failing50kmCon:
+        def __init__(self) -> None:
+            self._con = real_open()
+            self._copy_calls = 0
+
+        def execute(self, sql: str, *args, **kwargs):
+            if "COPY (" in sql:
+                self._copy_calls += 1
+                target = Path(sql.split("TO '", 1)[1].split("'", 1)[0])
+                if self._copy_calls == 2:
+                    assert target != p50
+                    target.write_bytes(b"PARTIAL-50KM")
+                    raise RuntimeError("simulated grid parquet write failure")
+            return self._con.execute(sql, *args, **kwargs)
+
+        def close(self) -> None:
+            self._con.close()
+
+    monkeypatch.setattr(build_grids, "open_duckdb", _Failing50kmCon)
+
+    with pytest.raises(RuntimeError, match="simulated grid parquet write failure"):
+        build_grids.main(["--built-at", "2027-01-01T00:00:00Z"], workspace=workspace)
+
+    assert p50.read_bytes() == prior_p50
+    assert workspace.gpkg_path.read_bytes() == prior_gpkg
+    assert workspace.manifest_path.read_bytes() == prior_manifest
+    assert [p for p in workspace.base_dir.rglob("*") if ".tmp" in p.name] == []
+
+
+def test_build_grids_failed_manifest_write_preserves_prior_manifest(
+    synthetic_grid_env: WorkspacePaths, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = synthetic_grid_env
+    build_grids.main(["--built-at", "2026-11-30T23:45:00Z"], workspace=workspace)
+    prior_manifest = workspace.manifest_path.read_bytes()
+
+    real_replace = Path.replace
+
+    def _fail_manifest_replace(self: Path, target: Path) -> Path:
+        if target == workspace.manifest_path:
+            raise OSError("simulated manifest replace failure")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", _fail_manifest_replace)
+
+    with pytest.raises(OSError, match="simulated manifest replace failure"):
+        build_grids.main(["--built-at", "2027-01-01T00:00:00Z"], workspace=workspace)
+
+    assert workspace.manifest_path.read_bytes() == prior_manifest
+    assert [p for p in workspace.base_dir.rglob("*") if ".tmp" in p.name] == []

@@ -1377,3 +1377,41 @@ def test_main_cli_fails_without_printing_updated_when_manifest_missing(con, tmp_
     out = capsys.readouterr().out
     assert "Updated " not in out
     assert not workspace.manifest_path.exists()
+
+
+def test_update_manifest_failed_write_preserves_prior_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    workspace = WorkspacePaths(tmp_path)
+    workspace.dist_dir.mkdir(parents=True)
+    workspace.bridge_parquet.write_bytes(b"bridge")
+    workspace.enrichments_path.write_text("enrichments = []\n")
+    prior_text = json.dumps({"schema_version": "1.0", "outputs": {}}) + "\n"
+    workspace.manifest_path.write_text(prior_text)
+
+    real_replace = Path.replace
+
+    def _fail_manifest_replace(self: Path, target: Path) -> Path:
+        if target == workspace.manifest_path:
+            raise OSError("simulated bridge manifest replace failure")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", _fail_manifest_replace)
+
+    telemetry = {
+        "total_rows": 1,
+        "vice_county_rows": 0,
+        "entities_rows": 0,
+        "domains": {},
+    }
+    with pytest.raises(OSError, match="simulated bridge manifest replace failure"):
+        build_bridge.update_manifest(
+            telemetry,
+            "terrio",
+            workspace=workspace,
+            registry_path=workspace.enrichments_path,
+            snapshots_index_path=workspace.snapshots_index_path,
+        )
+
+    assert workspace.manifest_path.read_text() == prior_text
+    assert [p for p in tmp_path.rglob("*") if ".tmp" in p.name] == []

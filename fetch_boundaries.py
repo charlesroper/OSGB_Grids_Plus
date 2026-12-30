@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import subprocess
 import time
@@ -15,7 +16,17 @@ from pathlib import Path
 from typing import TypedDict
 
 from github_adapter import GitHubAdapter, GitHubCLIAdapter
-from pipeline_common import DEFAULT_REPO, OS_BDLINE_API, RELEASE_TAG, open_duckdb, sha256_file
+from pipeline_common import (
+    DEFAULT_REPO,
+    OS_BDLINE_API,
+    RELEASE_TAG,
+    atomic_output_path,
+    atomic_write_text,
+    copy_parquet_atomic,
+    md5_file,
+    open_duckdb,
+    sha256_file,
+)
 
 RAW_DIR = Path("data/raw")
 MARINE_DIR = RAW_DIR / "marine"
@@ -60,24 +71,35 @@ def fetch_os_boundary_line(force: bool) -> dict:
     zip_path = RAW_DIR / meta["fileName"]
     gpkg_path = RAW_DIR / "bdline_gb.gpkg"
     country_pq = RAW_DIR / "country_region.parquet"
+    expected_md5 = str(meta.get("md5") or "").strip().lower()
+    if not expected_md5:
+        raise ValueError("OS Boundary-Line API response missing 'md5'")
 
     if force or not zip_path.exists():
         print(f"Downloading {meta['fileName']} ({meta['size'] / 1e6:.1f} MB)...")
-        subprocess.run(["curl", "-fsSL", "-o", str(zip_path), meta["url"]], check=True)
+        with atomic_output_path(zip_path) as tmp_zip:
+            subprocess.run(["curl", "-fsSL", "-o", str(tmp_zip), meta["url"]], check=True)
+            actual_md5 = md5_file(tmp_zip)
+            if actual_md5 != expected_md5:
+                raise ValueError(
+                    f"MD5 mismatch for {zip_path.name}: expected {expected_md5}, got {actual_md5}"
+                )
 
     if force or not gpkg_path.exists():
         print(f"Extracting Data/bdline_gb.gpkg from {zip_path.name}...")
-        with zipfile.ZipFile(zip_path) as zf:
-            with zf.open("Data/bdline_gb.gpkg") as src, gpkg_path.open("wb") as dst:
-                while chunk := src.read(1 << 20):
-                    dst.write(chunk)
+        with atomic_output_path(gpkg_path) as tmp_gpkg:
+            with zipfile.ZipFile(zip_path) as zf:
+                with zf.open("Data/bdline_gb.gpkg") as src, tmp_gpkg.open("wb") as dst:
+                    while chunk := src.read(1 << 20):
+                        dst.write(chunk)
 
     if force or not country_pq.exists():
         t0 = time.perf_counter()
-        subprocess.run(
-            ["terrio", "convert", str(gpkg_path), str(country_pq), "-l", "country_region"],
-            check=True,
-        )
+        with atomic_output_path(country_pq) as tmp_pq:
+            subprocess.run(
+                ["terrio", "convert", str(gpkg_path), str(tmp_pq), "-l", "country_region"],
+                check=True,
+            )
         print(
             f"Converted country_region -> {country_pq} via Terrio ({time.perf_counter() - t0:.2f}s)"
         )
@@ -97,15 +119,17 @@ def _fetch_and_convert(
 ) -> str:
     if force or not gj_path.exists():
         print(f"  Fetching {label}...")
-        with urllib.request.urlopen(
-            f"{query_url}?{urllib.parse.urlencode(params)}", timeout=120
-        ) as r:
-            gj_path.write_bytes(r.read())
+        with atomic_output_path(gj_path) as tmp_gj:
+            with urllib.request.urlopen(
+                f"{query_url}?{urllib.parse.urlencode(params)}", timeout=120
+            ) as r:
+                tmp_gj.write_bytes(r.read())
     if force or not pq_path.exists():
-        subprocess.run(
-            ["terrio", "convert", str(gj_path), str(pq_path), "--a-srs", "EPSG:27700"],
-            check=True,
-        )
+        with atomic_output_path(pq_path) as tmp_pq:
+            subprocess.run(
+                ["terrio", "convert", str(gj_path), str(tmp_pq), "--a-srs", "EPSG:27700"],
+                check=True,
+            )
     return sha256_file(pq_path)
 
 
@@ -174,40 +198,42 @@ def fetch_marine_sources(force: bool) -> tuple[list[tuple[str, Path]], dict]:
 
 def build_subdivided_cache(marine_parquets: list[tuple[str, Path]]) -> dict:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    con = open_duckdb()
+    with contextlib.closing(open_duckdb()) as con:
+        t0 = time.perf_counter()
 
-    t0 = time.perf_counter()
+        # Load onshore GB countries (OS Boundary-Line) + 0-12NM devolved inshore polygons
+        unions = [
+            f"""
+            SELECT lower(Name) AS country, geometry AS geom
+            FROM read_parquet('{RAW_DIR / "country_region.parquet"}')
+            WHERE lower(Name) IN ('england', 'wales', 'scotland')
+            """
+        ]
+        for country, pq in marine_parquets:
+            unions.append(
+                f"SELECT '{country}' AS country, geometry AS geom FROM read_parquet('{pq}')"
+            )
 
-    # Load onshore GB countries (OS Boundary-Line) + 0-12NM devolved inshore polygons
-    unions = [
-        f"""
-        SELECT lower(Name) AS country, geometry AS geom
-        FROM read_parquet('{RAW_DIR / "country_region.parquet"}')
-        WHERE lower(Name) IN ('england', 'wales', 'scotland')
-        """
-    ]
-    for country, pq in marine_parquets:
-        unions.append(f"SELECT '{country}' AS country, geometry AS geom FROM read_parquet('{pq}')")
+        con.execute("CREATE TABLE raw_boundaries AS " + "\nUNION ALL\n".join(unions))
 
-    con.execute("CREATE TABLE raw_boundaries AS " + "\nUNION ALL\n".join(unions))
+        raw_stats = con.execute("""
+            SELECT
+                COUNT(*) AS raw_rows,
+                SUM(ST_NPoints(geom)) AS raw_vertices,
+                COUNT(*) FILTER (WHERE NOT ST_IsValid(geom)) AS invalid_geoms
+            FROM raw_boundaries
+        """).fetchone()
+        assert raw_stats is not None
+        raw_rows, raw_vertices, invalid_geoms = raw_stats
+        print(
+            f"Raw boundaries: {raw_rows:,} rows | {raw_vertices:,} vertices | {invalid_geoms} invalid geoms"
+        )
 
-    raw_stats = con.execute("""
-        SELECT
-            COUNT(*) AS raw_rows,
-            SUM(ST_NPoints(geom)) AS raw_vertices,
-            COUNT(*) FILTER (WHERE NOT ST_IsValid(geom)) AS invalid_geoms
-        FROM raw_boundaries
-    """).fetchone()
-    assert raw_stats is not None
-    raw_rows, raw_vertices, invalid_geoms = raw_stats
-    print(
-        f"Raw boundaries: {raw_rows:,} rows | {raw_vertices:,} vertices | {invalid_geoms} invalid geoms"
-    )
-
-    # Dump MultiPolygons to individual Polygons first so ST_MakeValid and ST_Subdivide parallelize across cores
-    t_sub = time.perf_counter()
-    con.execute(f"""
-        COPY (
+        # Dump MultiPolygons to individual Polygons first so ST_MakeValid and ST_Subdivide parallelize across cores
+        t_sub = time.perf_counter()
+        copy_parquet_atomic(
+            con,
+            """
             WITH dumped AS (
                 SELECT
                     country,
@@ -236,39 +262,38 @@ def build_subdivided_cache(marine_parquets: list[tuple[str, Path]]) -> dict:
                 ST_SetCRS(geom, 'EPSG:27700') AS geom
             FROM areal
             ORDER BY ST_Hilbert(geom, ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000)))
+            """,
+            CACHE_PARQUET,
         )
-        TO '{CACHE_PARQUET}'
-        (FORMAT PARQUET, COMPRESSION ZSTD)
-    """)
-    sub_elapsed = time.perf_counter() - t_sub
+        sub_elapsed = time.perf_counter() - t_sub
 
-    sub_stats = con.execute(f"""
-        SELECT
-            COUNT(*) AS fragments,
-            SUM(ST_NPoints(geom)) AS vertices,
-            MAX(ST_NPoints(geom)) AS max_vertices
-        FROM read_parquet('{CACHE_PARQUET}')
-    """).fetchone()
-    assert sub_stats is not None
-    fragments, sub_vertices, max_vertices = sub_stats
-    total_elapsed = time.perf_counter() - t0
-    size_mb = CACHE_PARQUET.stat().st_size / (1024 * 1024)
-    print(
-        f"Subdivided cache: {fragments:,} fragments | {sub_vertices:,} vertices (max {max_vertices}/frag) "
-        f"| {size_mb:.2f} MB | subdivide={sub_elapsed:.2f}s | total={total_elapsed:.2f}s"
-    )
+        sub_stats = con.execute(f"""
+            SELECT
+                COUNT(*) AS fragments,
+                SUM(ST_NPoints(geom)) AS vertices,
+                MAX(ST_NPoints(geom)) AS max_vertices
+            FROM read_parquet('{CACHE_PARQUET}')
+        """).fetchone()
+        assert sub_stats is not None
+        fragments, sub_vertices, max_vertices = sub_stats
+        total_elapsed = time.perf_counter() - t0
+        size_mb = CACHE_PARQUET.stat().st_size / (1024 * 1024)
+        print(
+            f"Subdivided cache: {fragments:,} fragments | {sub_vertices:,} vertices (max {max_vertices}/frag) "
+            f"| {size_mb:.2f} MB | subdivide={sub_elapsed:.2f}s | total={total_elapsed:.2f}s"
+        )
 
-    return {
-        "raw_rows": raw_rows,
-        "raw_vertices": raw_vertices,
-        "invalid_geoms_repaired": invalid_geoms,
-        "subdivided_fragments": fragments,
-        "subdivided_vertices": sub_vertices,
-        "max_vertices_per_fragment": max_vertices,
-        "subdivide_seconds": round(sub_elapsed, 3),
-        "cache_size_bytes": CACHE_PARQUET.stat().st_size,
-        "cache_sha256": sha256_file(CACHE_PARQUET),
-    }
+        return {
+            "raw_rows": raw_rows,
+            "raw_vertices": raw_vertices,
+            "invalid_geoms_repaired": invalid_geoms,
+            "subdivided_fragments": fragments,
+            "subdivided_vertices": sub_vertices,
+            "max_vertices_per_fragment": max_vertices,
+            "subdivide_seconds": round(sub_elapsed, 3),
+            "cache_size_bytes": CACHE_PARQUET.stat().st_size,
+            "cache_sha256": sha256_file(CACHE_PARQUET),
+        }
 
 
 def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None) -> None:
@@ -300,7 +325,8 @@ def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None)
     marine_parquets, marine_meta = fetch_marine_sources(force=args.force)
     cache_telemetry = build_subdivided_cache(marine_parquets)
 
-    META_JSON.write_text(
+    atomic_write_text(
+        META_JSON,
         json.dumps(
             {
                 "fetched_at": datetime.now(timezone.utc).isoformat(),
@@ -310,7 +336,7 @@ def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None)
             },
             indent=2,
         )
-        + "\n"
+        + "\n",
     )
     print(f"Wrote {META_JSON}")
     if args.publish:

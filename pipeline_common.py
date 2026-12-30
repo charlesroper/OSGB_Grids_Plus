@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import os
+import secrets
+from collections.abc import Generator
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -477,12 +481,38 @@ def core_release_assets(dist_dir: Path, manifest_path: Path, snapshots_path: Pat
     ]
 
 
+@contextlib.contextmanager
+def atomic_output_path(path: Path) -> Generator[Path]:
+    """Yield a sibling temporary path and atomically replace `path` on clean exit."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(6)}.tmp{path.suffix}")
+    try:
+        yield tmp_path
+        tmp_path.replace(path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def atomic_write_text(path: Path, text: str) -> None:
     """Write UTF-8 text atomically via a sibling temporary file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(f".{path.name}.tmp")
-    tmp_path.write_text(text)
-    tmp_path.replace(path)
+    with atomic_output_path(path) as tmp_path:
+        tmp_path.write_text(text)
+
+
+def copy_parquet_atomic(
+    con: duckdb.DuckDBPyConnection,
+    select_sql: str,
+    output_path: Path,
+    *,
+    extra_options: str = "",
+) -> None:
+    """Write a ZSTD Parquet output atomically via a sibling temporary file."""
+    options = f", {extra_options}" if extra_options else ""
+    with atomic_output_path(output_path) as tmp_path:
+        con.execute(
+            f"COPY ({select_sql}) TO '{tmp_path}' (FORMAT PARQUET, COMPRESSION ZSTD{options})"
+        )
 
 
 def collect_upstream_sources(
@@ -603,9 +633,17 @@ def fmt_bytes(size_bytes: int) -> str:
     return f"{size_bytes} B"
 
 
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
+def _hash_file(path: Path, algorithm: str) -> str:
+    h = hashlib.new(algorithm)
     with path.open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def md5_file(path: Path) -> str:
+    return _hash_file(path, "md5")
+
+
+def sha256_file(path: Path) -> str:
+    return _hash_file(path, "sha256")

@@ -348,3 +348,79 @@ def test_verify_pipeline_check_cartography_outputs_checks_bridge_svg(
             verify_pipeline.check_cartography_outputs(con, workspace)
     finally:
         con.close()
+
+
+def test_build_cartography_svgo_and_budget_failures_preserve_prior_svgs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    dist_dir, country_parquet = _write_synthetic_cartography_inputs(tmp_path)
+    out_dir = tmp_path / "assets"
+    monkeypatch.setattr(build_cartography.shutil, "which", lambda _name: None)
+
+    base_args = [
+        "--output-dir",
+        str(out_dir),
+        "--dist-dir",
+        str(dist_dir),
+        "--country-parquet",
+        str(country_parquet),
+        "--hectad",
+        "SS48",
+    ]
+    build_cartography.main([*base_args, "--built-at", "2026-06-01T00:00:00Z"])
+    svg_names = ("gb_overview.svg", "coastal_hectad_inset.svg", "national_parks_bridge.svg")
+    prior_bytes = {name: (out_dir / name).read_bytes() for name in svg_names}
+
+    # 1. SVGO failure leaves prior valid SVGs untouched and cleans up staging dir.
+    monkeypatch.setattr(build_cartography.shutil, "which", lambda _name: "/usr/bin/npx")
+
+    def _failing_svgo(cmd: list[str], *, check: bool) -> None:
+        svg_arg = Path(cmd[-1])
+        assert svg_arg.parent != out_dir
+        svg_arg.write_text("CORRUPT-PARTIAL-SVG")
+        raise subprocess.CalledProcessError(1, cmd)
+
+    monkeypatch.setattr(build_cartography.subprocess, "run", _failing_svgo)
+    with pytest.raises(subprocess.CalledProcessError):
+        build_cartography.main([*base_args, "--built-at", "2028-01-01T00:00:00Z"])
+    assert {name: (out_dir / name).read_bytes() for name in svg_names} == prior_bytes
+    assert sorted(p.name for p in out_dir.iterdir()) == sorted(svg_names)
+
+    # 2. Budget failure leaves prior valid SVGs untouched and cleans up staging dir.
+    monkeypatch.setattr(build_cartography.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(build_cartography, "MAX_SVG_BYTES", 10)
+    with pytest.raises(ValueError, match="exceeded 10 byte budget"):
+        build_cartography.main([*base_args, "--built-at", "2028-01-01T00:00:00Z"])
+    assert {name: (out_dir / name).read_bytes() for name in svg_names} == prior_bytes
+    assert sorted(p.name for p in out_dir.iterdir()) == sorted(svg_names)
+
+
+def test_generate_national_overview_failed_write_preserves_prior_svg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dist_dir, country_parquet = _write_synthetic_cartography_inputs(tmp_path)
+    out_dir = tmp_path / "assets"
+    out_dir.mkdir()
+    target_svg = out_dir / "gb_overview.svg"
+    target_svg.write_text("<svg>PRIOR</svg>\n")
+
+    real_replace = Path.replace
+
+    def _fail_svg_replace(self: Path, target: Path) -> Path:
+        if target == target_svg:
+            raise OSError("simulated svg replace failure")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", _fail_svg_replace)
+
+    con = build_grids.open_duckdb()
+    try:
+        with pytest.raises(OSError, match="simulated svg replace failure"):
+            build_cartography.generate_national_overview(con, dist_dir, country_parquet, target_svg)
+    finally:
+        con.close()
+
+    assert target_svg.read_text() == "<svg>PRIOR</svg>\n"
+    assert [p for p in out_dir.iterdir() if ".tmp" in p.name] == []

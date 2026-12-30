@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Use atomic writes for boundary fetch and build outputs and verify OS MD5 (`#49`)
+
+- **What changed:** Added shared `atomic_output_path()`, `copy_parquet_atomic()`, and `md5_file()` helpers in `pipeline_common.py` (with cleanup in `atomic_write_text()`). `fetch_boundaries.py` now downloads the OS Boundary-Line archive to a sibling temp path, verifies its MD5 against the OS API before atomic replacement, and writes extracted GeoPackage, converted Parquets, subdivided boundary cache, and `boundary_sources.json` atomically. `build_grids.py`, `build_bridge.py`, and `build_cartography.py` now write grid Parquets, `manifest.json`, and staged/optimised SVGs atomically via temporary paths with cleanup on failure. Added failure-simulation tests across `tests/test_fetch_boundaries.py`, `tests/test_build_grids.py`, `tests/test_bridge.py`, and `tests/test_cartography.py`.
+- **Why:** Prevents interrupted downloads, checksum mismatches, failed conversions, or build crashes from corrupting or overwriting previous valid local caches and outputs.
+
 ### Always download boundary cache in sync PR reviewer commands (`#48`)
 
 - **What changed:** `ci_helpers/ci_reporting.py` (`render_pr_body()`) now renders an unconditional `mkdir -p data/cache` and download of `gb_12nm_subdivided.parquet` and `boundary_sources.json` before `uv run build_grids.py`, pulling from the **Staging Release** when the boundary cache or its source metadata hash changed and from `boundaries-cache` otherwise. Added changed and unchanged boundary-cache tests in `tests/test_ci_reporting.py`.

@@ -22,6 +22,8 @@ from pipeline_common import (
     RELEASE_ASSETS_BY_NAME,
     UPSTREAM_PUBLISHERS,
     WorkspacePaths,
+    atomic_write_text,
+    copy_parquet_atomic,
     dataset_version,
     format_utc_timestamp,
     parquet_kv_metadata_sql,
@@ -287,11 +289,12 @@ def _run_build(
                 version=version,
             )
             # GEOPARQUET_VERSION 'BOTH' preserves GeoParquet 1.0 'geo' metadata and adds native Parquet GeometryType/geo_bbox stats.
-            con.execute(f"""
-                COPY ({select_sql})
-                TO '{parquet_path}'
-                (FORMAT PARQUET, COMPRESSION ZSTD, GEOPARQUET_VERSION 'BOTH', {kv_sql})
-            """)
+            copy_parquet_atomic(
+                con,
+                select_sql,
+                parquet_path,
+                extra_options=f"GEOPARQUET_VERSION 'BOTH', {kv_sql}",
+            )
 
             count_row = con.execute(
                 f"SELECT COUNT(*) FROM read_parquet('{parquet_path}')"
@@ -359,7 +362,7 @@ def _run_build(
             },
         },
     }
-    workspace.manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+    atomic_write_text(workspace.manifest_path, json.dumps(manifest, indent=2) + "\n")
     print(f"Wrote {workspace.manifest_path}")
 
 
