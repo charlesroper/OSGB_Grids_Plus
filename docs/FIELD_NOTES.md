@@ -649,24 +649,24 @@ Rebuilt with `uv run build_grids.py`, `uv run build_bridge.py`, and `uv run ci_s
 
 ---
 
-## Issue #51 — Streaming GeoPackage attributes into SQLite
+## Issue #51 — Streaming GeoPackage Attributes into SQLite (PR #59, `@rishikrrontala-bot`)
 
-### 1. Engineering problem
+### 1. Engineering Problem
 
-When Terrio cannot write an attributes table, the fallback must handle the Administrative Bridge without keeping every row in Python.
+When Terrio cannot write an attributes table, the fallback must handle the **Administrative Bridge** without keeping every row in Python.
 
-### 2. Concept primer
+### 2. Concept Primer
 
 DuckDB exposes column names and types on the query cursor before the first fetch. SQLite accepts an iterable of parameter tuples for each `executemany` call.
 
-### 3. Implementation and tradeoffs
+### 3. Implementation & Tradeoffs
 
 The fallback reads up to 8,192 rows per fetch and converts each decimal to a float as SQLite consumes the row. One transaction covers table replacement, all inserts, registration and indexes. The DuckDB connection stays open until the copy finishes.
 
-### 4. Empirical telemetry
+### 4. Empirical Telemetry
 
 On macOS with Python 3.14 and DuckDB 2.0.1, peak Python allocations measured by `tracemalloc` fell from 36.8 MiB at `c231ec4` to 4.4 MiB. Each run forced Terrio to raise `OSError`, imported the same Parquet file into SQLite and indexed `id`. The input was `SELECT i AS id, 'ref-' || i AS ref, (i%100/4)::DECIMAL(9,2) AS amount FROM range(100000) t(i)`. Both runs produced 100,000 distinct references, an ID sum of 4,999,950,000 and an amount sum of 1,237,500.
 
-### 5. Gotchas and edge cases
+### 5. Gotchas & Edge Cases
 
 This measurement excludes native allocations and uses synthetic rows. Actual memory depends on row width. The regression test forces a one-row batch and checks that SQLite inserts the first row before DuckDB fetches the second.

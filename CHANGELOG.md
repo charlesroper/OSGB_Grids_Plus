@@ -4,10 +4,10 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
-### Bounded GeoPackage attribute imports (`#51`)
+### Bounded GeoPackage attribute imports (`#51`, PR `#59` by `@rishikrrontala-bot`)
 
-- **What changed:** The SQLite fallback copies Parquet rows in batches of 8,192 in one transaction.
-- **Why:** Large Administrative Bridge tables no longer need to fit in memory as Python rows when Terrio cannot convert them.
+- **What changed:** The `sqlite3` fallback in `geopackage.py` (`GeoPackageBuilder.add_attributes()`) now streams Parquet rows from DuckDB in batches of 8,192 inside a single transaction.
+- **Why:** Large **Administrative Bridge** tables no longer need to fit in memory as Python rows when Terrio cannot convert them.
 
 ### GeoPackage metadata declarations and `osgb_grids.gpkg` metadata (`#36`)
 
