@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -139,6 +142,166 @@ def test_workflows_contain_required_triggers_permissions_and_safeguards():
     assert "ci_reporting.render_data_diff_markdown(" in sync_yml
     assert "osgb_grids.gpkg" not in release_yml
     assert "skipped" in release_yml
+
+
+def test_monthly_sync_summary_reports_failed_on_crashes_and_preserves_statuses(tmp_path: Path):
+    repo_root = Path(__file__).resolve().parent.parent
+    sync_parsed = yaml.safe_load(
+        (repo_root / ".github" / "workflows" / "monthly-boundary-sync.yml").read_text()
+    )
+    steps = sync_parsed["jobs"]["sync"]["steps"]
+    probe_step = next(s for s in steps if s.get("id") == "probe")
+    rebuild_step = next(s for s in steps if s.get("id") == "rebuild")
+    summary_step = next(s for s in steps if s.get("name") == "Write rich STE-80 step summary")
+
+    assert summary_step["if"] == "always()"
+    assert "STATUS=no_changes" not in probe_step["run"].split("uv run check_upstream.py")[0]
+    assert 'echo "STATUS=failed" > /tmp/sync/state.env' in probe_step["run"]
+    assert summary_step.get("env", {}).get("PROBE_OUTCOME") == "${{ steps.probe.outcome }}"
+    assert summary_step.get("env", {}).get("REBUILD_OUTCOME") == "${{ steps.rebuild.outcome }}"
+    assert rebuild_step["if"] == "steps.probe.outputs.has_changes == 'true'"
+
+    # Exercise the probe step's inline Python status writer directly.
+    probe_py = probe_step["run"].split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+    for case, payload, expected_status in (
+        (
+            "probe_no_changes",
+            {"has_changes": False, "boundaries_changed": False, "probe_errors": []},
+            "STATUS=no_changes",
+        ),
+        (
+            "probe_has_changes",
+            {"has_changes": True, "boundaries_changed": False, "probe_errors": []},
+            "STATUS=failed",
+        ),
+    ):
+        case_dir = tmp_path / case
+        case_dir.mkdir(parents=True, exist_ok=True)
+        (case_dir / "probe.json").write_text(json.dumps(payload))
+        (case_dir / "failures.json").write_text("[]")
+        (case_dir / "alert_urls.json").write_text("[]")
+        (case_dir / "state.env").write_text("STATUS=failed\n")
+        gh_out = case_dir / "github_output.txt"
+        gh_out.write_text("")
+        subprocess.run(
+            [sys.executable, "-c", probe_py.replace("/tmp/sync", str(case_dir))],
+            cwd=repo_root,
+            env={
+                **os.environ,
+                "GITHUB_REPOSITORY": "charlesroper/OSGB_Grids_Plus",
+                "RUN_URL": "https://example.test/runs/1",
+                "GITHUB_OUTPUT": str(gh_out),
+            },
+            check=True,
+        )
+        state_lines = (case_dir / "state.env").read_text().strip().splitlines()
+        assert state_lines[-1] == expected_status
+
+    def _run_summary(
+        name: str,
+        *,
+        probe_outcome: str,
+        rebuild_outcome: str,
+        state_lines: list[str] | None = None,
+    ) -> str:
+        run_dir = tmp_path / name
+        sync_dir = run_dir / "sync"
+        sync_dir.mkdir(parents=True, exist_ok=True)
+        if state_lines is not None:
+            (sync_dir / "state.env").write_text("\n".join(state_lines) + "\n")
+        summary_file = run_dir / "summary.md"
+        script = (
+            summary_step["run"]
+            .replace("/tmp/sync", str(sync_dir))
+            .replace("${{ github.repository }}", "charlesroper/OSGB_Grids_Plus")
+            .replace("uv run python", f'"{sys.executable}"')
+            .replace("uv run ci_sync.py", f'"{sys.executable}" "{repo_root / "ci_sync.py"}"')
+        )
+        env = {
+            **os.environ,
+            "GITHUB_STEP_SUMMARY": str(summary_file),
+            "PROBE_OUTCOME": probe_outcome,
+            "REBUILD_OUTCOME": rebuild_outcome,
+        }
+        subprocess.run(["bash", "-c", script], cwd=repo_root, env=env, check=True)
+        return summary_file.read_text()
+
+    # Early crash before probe ran (no state.env)
+    early_crash = _run_summary("early_crash", probe_outcome="skipped", rebuild_outcome="skipped")
+    assert "## OSGB Grids Plus — `monthly-sync` (failed)" in early_crash
+    assert "No upstream changes" not in early_crash
+
+    # Probe crashed (check_upstream.py non-zero) after initializing state.env
+    probe_crash = _run_summary(
+        "probe_crash",
+        probe_outcome="failure",
+        rebuild_outcome="skipped",
+        state_lines=["STATUS=failed"],
+    )
+    assert "## OSGB Grids Plus — `monthly-sync` (failed)" in probe_crash
+    assert "No upstream changes" not in probe_crash
+
+    # Rebuild/verify crashed before writing a terminal status
+    rebuild_crash = _run_summary(
+        "rebuild_crash",
+        probe_outcome="success",
+        rebuild_outcome="failure",
+        state_lines=["STATUS=failed"],
+    )
+    assert "## OSGB Grids Plus — `monthly-sync` (failed)" in rebuild_crash
+    assert "No upstream changes" not in rebuild_crash
+
+    # Step failure overrides even if state.env held a non-failed status
+    stale_status_crash = _run_summary(
+        "stale_status_crash",
+        probe_outcome="success",
+        rebuild_outcome="failure",
+        state_lines=["STATUS=no_changes"],
+    )
+    assert "## OSGB Grids Plus — `monthly-sync` (failed)" in stale_status_crash
+    assert "No upstream changes" not in stale_status_crash
+
+    # Successful probe with no upstream changes still reports no_changes
+    no_changes = _run_summary(
+        "no_changes",
+        probe_outcome="success",
+        rebuild_outcome="skipped",
+        state_lines=["STATUS=failed", "STATUS=no_changes"],
+    )
+    assert "## OSGB Grids Plus — `monthly-sync` (no_changes)" in no_changes
+    assert "No upstream changes detected." in no_changes
+
+    # Existing terminal statuses stay unchanged
+    partial_probe = _run_summary(
+        "partial_probe",
+        probe_outcome="success",
+        rebuild_outcome="skipped",
+        state_lines=["STATUS=failed", "STATUS=partial_failure"],
+    )
+    assert "## OSGB Grids Plus — `monthly-sync` (partial_failure)" in partial_probe
+
+    no_diff = _run_summary(
+        "no_diff",
+        probe_outcome="success",
+        rebuild_outcome="success",
+        state_lines=["STATUS=failed", "VERIFY_STATUS=passed", "STATUS=no_diff"],
+    )
+    assert "## OSGB Grids Plus — `monthly-sync` (no_diff)" in no_diff
+
+    pr_updated = _run_summary(
+        "pr_updated",
+        probe_outcome="success",
+        rebuild_outcome="success",
+        state_lines=[
+            "STATUS=failed",
+            "VERIFY_STATUS=passed",
+            "PR_URL=https://github.com/charlesroper/OSGB_Grids_Plus/pull/99",
+            "STATUS=pr_updated",
+        ],
+    )
+    assert "## OSGB Grids Plus — `monthly-sync` (pr_updated)" in pr_updated
+    assert "https://github.com/charlesroper/OSGB_Grids_Plus/pull/99" in pr_updated
+    assert "`passed`" in pr_updated
 
 
 def test_release_workflow_orders_promotion_rebuild_drift_gate_and_draft_publish():

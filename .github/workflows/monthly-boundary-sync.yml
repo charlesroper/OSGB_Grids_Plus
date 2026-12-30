@@ -96,7 +96,7 @@ jobs:
           cp enrichment_snapshots.json /tmp/baseline/enrichment_snapshots.json
           echo '[]' > /tmp/sync/failures.json
           echo '[]' > /tmp/sync/alert_urls.json
-          echo "STATUS=no_changes" >> /tmp/sync/state.env
+          echo "STATUS=failed" > /tmp/sync/state.env
 
           FORCE_FLAG=""
           if [ "${{ inputs.force }}" = "true" ]; then
@@ -143,9 +143,10 @@ jobs:
 
           Path("/tmp/sync/failures.json").write_text(json.dumps(failures))
           Path("/tmp/sync/alert_urls.json").write_text(json.dumps(alerts))
-          if failures and not probe["has_changes"]:
+          if not probe["has_changes"]:
+              status = "partial_failure" if failures else "no_changes"
               with open("/tmp/sync/state.env", "a") as sf:
-                  sf.write("STATUS=partial_failure\n")
+                  sf.write(f"STATUS={status}\n")
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"has_changes={'true' if probe['has_changes'] else 'false'}\n")
@@ -153,6 +154,7 @@ jobs:
           PY
 
       - name: Fetch changed boundaries, rebuild datasets, verify, and update PR
+        id: rebuild
         if: steps.probe.outputs.has_changes == 'true'
         run: |
           set -euo pipefail
@@ -430,14 +432,20 @@ jobs:
 
       - name: Write rich STE-80 step summary
         if: always()
+        env:
+          PROBE_OUTCOME: ${{ steps.probe.outcome }}
+          REBUILD_OUTCOME: ${{ steps.rebuild.outcome }}
         run: |
           set -euo pipefail
-          STATUS="no_changes"
+          STATUS="failed"
           VERIFY_STATUS=""
           PR_URL=""
           if [ -f /tmp/sync/state.env ]; then
             # shellcheck disable=SC1091
             source /tmp/sync/state.env
+          fi
+          if [ "${PROBE_OUTCOME:-}" != "success" ] || [ "${REBUILD_OUTCOME:-}" = "failure" ] || [ "${REBUILD_OUTCOME:-}" = "cancelled" ]; then
+            STATUS="failed"
           fi
 
           ALERT_ARGS=$(uv run python -c 'import json; urls = json.loads(open("/tmp/sync/alert_urls.json").read()) if __import__("pathlib").Path("/tmp/sync/alert_urls.json").exists() else []; print(" ".join(f"--alert-url {u}" for u in urls))')

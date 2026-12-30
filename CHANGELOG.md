@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Report monthly sync crashes as failed (`#45`)
+
+- **What changed:** `.github/workflows/monthly-boundary-sync.yml` now initializes `/tmp/sync/state.env` and the `always()` step summary fallback to `STATUS=failed`, writes `STATUS=no_changes` only after a clean probe with no upstream changes, and overrides `STATUS` to `failed` whenever the probe step does not succeed or the rebuild step fails or is cancelled. Updated the `failed` summary headline in `ci_helpers/ci_reporting.py` and added workflow contract tests in `tests/test_ci_sync.py`.
+- **Why:** Prevents crashes in `check_upstream.py`, rebuild steps, or verification from producing a misleading `no_changes` step summary.
+
 ### Verified Promotion, deterministic CalVer releases and transactional snapshots (`#37`)
 
 - **What changed:** `manifest.json` now records `boundary_cache.boundary_sources_sha256`, and `verify_pipeline.py` checks it. `build_grids.py` and `build_bridge.py` accept `--built-at` and derive the `YYYY.0M` version and GeoPackage timestamps from it. `ci_sync.py promote-staging` validates staged **Release Assets** against checked-out `main` metadata before upload. It skips unchanged assets, ignores extra staged files and deletes the **Staging Release** on success; `ci_sync.py cleanup-staging` deletes it when an unmerged sync pull request closes. Snapshot publishing uploads the intact snapshot, subdivided snapshot and index file for each **Domain** before replacing local files. `release.yml` promotes before it rebuilds with committed `built_at`, then generates tag-pinned metadata and runs `verify_pipeline.py` and `check-release-drift`. It creates a draft release and marks it published and **Latest** only after all uploads succeed. A failed upload deletes the draft release and tag. Root `manifest.json` and `datapackage.json` are regenerated for the new contract.
