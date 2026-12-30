@@ -92,6 +92,10 @@ _Avoid_: current release, newest tag, main release
 The non-**Latest** pre-release (`boundaries-cache-staging`) that holds unverified **Release Asset** files for open monthly boundary sync pull requests.
 _Avoid_: staging tag, draft release, temporary release
 
+**Promotion**:
+The copy of reviewed **Release Asset** files from the **Staging Release** to the non-**Latest** `boundaries-cache` release when a monthly boundary sync pull request merges.
+_Avoid_: publish, deployment, release, staging upload
+
 **Release Asset**:
 A published file in a **CalVer** release — a **Grid Tile** layer, an **Administrative Bridge**, the **Entity** lookup, a GeoPackage, or a metadata file — with a declared licence and distribution target (GitHub Releases only, permissive mirror, or `vice_county` mirror).
 _Avoid_: core release asset, supporting asset, output, resource
