@@ -143,9 +143,14 @@ def test_workflows_contain_required_triggers_permissions_and_safeguards():
     assert "osgb_grids.gpkg" not in release_yml
     assert "skipped" in release_yml
 
+    python_version = (repo_root / ".python-version").read_text().strip()
+    assert python_version.startswith("3.14.") and len(python_version.split(".")) == 3
+
+    pages_parsed = yaml.safe_load((repo_root / ".github" / "workflows" / "pages.yml").read_text())
     for wf_name, parsed in (
         ("ci.yml", yaml.safe_load(ci_yml)),
         ("monthly-boundary-sync.yml", sync_parsed),
+        ("pages.yml", pages_parsed),
         ("release.yml", rel_parsed),
     ):
         assert parsed.get("env", {}).get("UV_PYTHON_PREFERENCE") == "only-managed", wf_name
@@ -157,7 +162,13 @@ def test_workflows_contain_required_triggers_permissions_and_safeguards():
         ]
         assert uv_steps, wf_name
         for step in uv_steps:
-            assert step.get("with", {}).get("python-version") == "3.14.10", wf_name
+            assert step.get("with", {}).get("python-version-file") == ".python-version", wf_name
+            assert "python-version" not in step.get("with", {}), wf_name
+
+    dependabot = yaml.safe_load((repo_root / ".github" / "dependabot.yml").read_text())
+    assert dependabot["version"] == 2
+    ecosystems = {entry["package-ecosystem"] for entry in dependabot["updates"]}
+    assert ecosystems == {"uv", "github-actions"}
 
 
 def test_monthly_sync_summary_reports_failed_on_crashes_and_preserves_statuses(tmp_path: Path):
