@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 from pathlib import Path
@@ -289,6 +290,14 @@ def test_styles_tokens_meet_wcag_aaa_contrast(theme: str):
         assert ratio >= 3.0, f"{theme}: {fg} on {bg} is {ratio:.2f}:1"
 
 
+def _push_triggers_pages(changed_files: list[str], paths_ignore: list[str]) -> bool:
+    """GitHub Actions skips push when every changed path matches paths-ignore."""
+    return any(
+        not any(fnmatch.fnmatchcase(path, pattern) for pattern in paths_ignore)
+        for path in changed_files
+    )
+
+
 def test_pages_workflow_triggers_permissions_and_steps():
     text = PAGES_YML.read_text(encoding="utf-8")
     parsed = yaml.safe_load(text)
@@ -296,10 +305,46 @@ def test_pages_workflow_triggers_permissions_and_steps():
     # PyYAML parses bare `on:` as boolean True.
     triggers = parsed[True]
     assert triggers["push"]["branches"] == ["main"]
-    assert triggers["push"]["paths-ignore"] == ["manifest.json"]
+    paths_ignore = triggers["push"]["paths-ignore"]
+    assert paths_ignore == [
+        "manifest.json",
+        "enrichment_snapshots.json",
+        "datapackage.json",
+        "docs/assets/*.svg",
+    ]
     assert "workflow_dispatch" in triggers
     assert triggers["workflow_run"]["workflows"] == ["CalVer Dataset Release"]
     assert triggers["workflow_run"]["types"] == ["completed"]
+
+    # Sync-only pushes (every file committed by monthly-boundary-sync.yml) do not trigger push deploy.
+    sync_yml = (REPO_ROOT / ".github" / "workflows" / "monthly-boundary-sync.yml").read_text(
+        encoding="utf-8"
+    )
+    sync_git_add = next(line.strip() for line in sync_yml.splitlines() if "git add " in line)
+    sync_staged_paths = sync_git_add.removeprefix("git add ").split()
+    assert not _push_triggers_pages(sync_staged_paths, paths_ignore)
+    assert not _push_triggers_pages(
+        [
+            "manifest.json",
+            "enrichment_snapshots.json",
+            "datapackage.json",
+            "docs/assets/gb_overview.svg",
+            "docs/assets/coastal_hectad_inset.svg",
+            "docs/assets/national_parks_bridge.svg",
+        ],
+        paths_ignore,
+    )
+
+    # Site-source pushes still trigger Pages deploy on push.
+    for site_file in (
+        "site/index.template.html",
+        "site/styles.css",
+        "site/theme.js",
+        "site/osgb_grids_plus_10km.geolibre.json",
+        "build_site.py",
+        "llms.txt",
+    ):
+        assert _push_triggers_pages([site_file], paths_ignore), site_file
 
     assert parsed["permissions"] == {
         "contents": "read",
@@ -307,7 +352,10 @@ def test_pages_workflow_triggers_permissions_and_steps():
         "id-token": "write",
     }
     build_job = parsed["jobs"]["build"]
-    assert "conclusion == 'success'" in build_job["if"]
+    assert (
+        build_job["if"]
+        == "github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'"
+    )
     assert "build_site.py" in text
     assert "actions/upload-pages-artifact@" in text
     build_step = next(s for s in build_job["steps"] if s.get("name") == "Build Pages bundle")

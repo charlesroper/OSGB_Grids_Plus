@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Ignore sync metadata and SVGs in Pages push trigger (`#52`)
+
+- **What changed:** `.github/workflows/pages.yml` now lists `manifest.json`, `enrichment_snapshots.json`, `datapackage.json`, and `docs/assets/*.svg` under `on.push.paths-ignore`. Updated workflow contract tests in `tests/test_build_site.py` to verify sync-only pushes do not trigger a push deploy while site-source pushes still do.
+- **Why:** Prevents merged Monthly Boundary Sync pull requests from deploying GitHub Pages with new manifest metadata and the old **Latest** release tag before `release.yml` finishes.
+
 ### Derive copyright attribution year from build timestamp (`#54`)
 
 - **What changed:** `pipeline_common.upstream_attribution()` now accepts `built_at` and derives the Crown copyright year from the UTC build timestamp instead of hardcoding `2026`. `build_grids.py` and `build_bridge.py` pass their build timestamp into Parquet and GeoPackage attribution metadata, and `build_cartography.py` accepts `--built-at` and uses the same year rule for all three SVG footer attributions. `.github/workflows/monthly-boundary-sync.yml` captures one UTC `BUILT_AT` timestamp and passes `--built-at "$BUILT_AT"` to all three build commands. Added tests and a mechanical guardrail preventing hardcoded `2026` attribution strings.
