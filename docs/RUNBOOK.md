@@ -100,7 +100,8 @@ Boundary ingestion is decoupled from the **Administrative Bridge** build per [AD
    # CI staging run (uploads to boundaries-cache-staging and prints FAILURE_SUMMARY_JSON={...} on stderr if any Domain fails)
    uv run fetch_enrichments.py --domain itl1 --force --publish --release-tag boundaries-cache-staging
    ```
-   - Builds dual `EPSG:27700` GeoParquets per **Domain** inside temporary staging (`<domain>.parquet` intact and `<domain>_subdivided.parquet` `<= 256` vertices/fragment), repairs invalid MultiPolygons via `ST_MakeValid` *before* `ST_Dump`, checks `EPSG:27700` CRS and BNG bounds, and atomically replaces snapshots and `enrichment_snapshots.json` only after validation passes.
+   - Builds dual `EPSG:27700` GeoParquets per **Domain** in temporary staging (`<domain>.parquet` intact and `<domain>_subdivided.parquet` `<= 256` vertices/fragment). It repairs invalid MultiPolygons via `ST_MakeValid` *before* `ST_Dump`, then checks `EPSG:27700` CRS and BNG bounds.
+   - With `--publish`, each **Domain** uploads the intact snapshot, subdivided snapshot and updated `enrichment_snapshots.json` to the target release before replacing local files or saving the index. A failed upload keeps the previous local snapshots and index entry; other **Domains** can still succeed.
    - A failing upstream agency never overwrites prior snapshots or index entries (`0`-exit only when every requested **Domain** succeeds; partial failures exit `1` and print `FAILURE_SUMMARY_JSON={...}` on `stderr`).
    - Assets `<= LARGE_ASSET_THRESHOLD_BYTES` (see `github_adapter.py`) upload via `gh release upload boundaries-cache ... --clobber`; larger assets skip upload when the remote asset `digest` already matches SHA-256, otherwise delete the stale asset ID and stream via `curl --http1.1 -fsSL` with retries and Bearer tokens redacted from error messages.
 2. **Build the offline bridge (`build_bridge.py`):**
@@ -117,7 +118,7 @@ Boundary ingestion is decoupled from the **Administrative Bridge** build per [AD
    ```bash
    uv run verify_pipeline.py
    ```
-   - Validates `EPSG:27700` CRS, `<= 256` vertices/fragment, and SHA-256 parity between on-disk **Boundary Snapshots** and `enrichment_snapshots.json` across all 7 configured **Domains**, plus all 7 core grid layers, GeoPackage row parity, bridge schema/FK/offshore invariants, and `manifest.json` output & index hashes.
+   - Validates `EPSG:27700` CRS, `<= 256` vertices/fragment and SHA-256 parity between on-disk **Boundary Snapshots** and `enrichment_snapshots.json` for all 7 configured **Domains**. It also checks all 7 core grid layers, GeoPackage row parity, bridge schema/FK/offshore invariants and `manifest.json` output, boundary cache, boundary source metadata and index hashes.
 
 ## UK Open-Data Endpoint Discovery Recipe
 
@@ -155,6 +156,7 @@ Runs on the 1st of each UTC month at `06:00` (`schedule: '0 6 1 * *'`) and suppo
 - Set `run_benchmark: true` to run `uv run benchmark_subdivide.py --resolutions 100km 50km 20km 10km` from `boundaries-cache` and skip the sync job.
 - During a sync with updates, the workflow uploads changed **Boundary Snapshots** (plus `gb_12nm_subdivided.parquet` and `boundary_sources.json` via `fetch_boundaries.py --publish --release-tag boundaries-cache-staging`) to the `boundaries-cache-staging` pre-release.
 - The workflow commits `enrichment_snapshots.json`, `manifest.json`, `datapackage.json` and regenerated `docs/assets/*.svg` to `sync/monthly-boundaries` via `git push --force-with-lease` and creates or edits one rolling PR with an STE-80 Data Diff Summary and reviewer commands. It never modifies `docs/FIELD_NOTES.md`.
+- When a sync pull request closes without merging, the `cleanup-staging` job runs `uv run ci_sync.py cleanup-staging --repo "${{ github.repository }}"` and deletes the **Staging Release**. A merged pull request skips this job because the release workflow owns cleanup after **Promotion**.
 
 ### Failure Handling & `pipeline-alert` Deduplication
 
@@ -164,13 +166,17 @@ Runs on the 1st of each UTC month at `06:00` (`schedule: '0 6 1 * *'`) and suppo
 
 ### Release Workflow (`.github/workflows/release.yml`)
 
-Triggers on `push` to `main` when `manifest.json` changes (or via `workflow_dispatch`):
+Triggers on `push` to `main` when `manifest.json` changes, or via `workflow_dispatch`. The workflow uses this order:
 
-1. Promote changed assets from `boundaries-cache-staging` to `boundaries-cache` via `uv run ci_sync.py promote-staging` (skipping files with matching remote SHA-256 digests).
-2. Hydrate `gb_12nm_subdivided.parquet` and `boundary_sources.json` from `boundaries-cache`, then run `uv run build_grids.py` and `uv run build_bridge.py` using only saved boundary files from `boundaries-cache`, with no requests to external UK agency servers.
-3. Generate `datapackage.json` and `dist/SHA256SUMS` via `uv run ci_sync.py generate-metadata`.
-4. Run `uv run verify_pipeline.py`.
-5. Download the previous **Latest** release's `manifest.json` and `enrichment_snapshots.json` (when available) so data release notes include a `What changed in the data` diff, compute the next bare CalVer tag (`YYYY.0M.MICRO`, eg `2026.12.0`) via `uv run ci_sync.py next-calver`, publish the release marked `Latest` with all `dist/*`, `manifest.json`, `enrichment_snapshots.json`, `datapackage.json` and `SHA256SUMS` assets via `uv run ci_sync.py publish-release` (reusing the verified metadata files and linking to `CHANGELOG.md` for code changes) and mark `boundaries-cache` non-latest.
+1. **Read committed build metadata:** Copy root `manifest.json` and `datapackage.json` to `$RUNNER_TEMP`. Read `built_at` from `manifest.json` into `BUILT_AT` for later steps.
+2. **Validate and Promote staged Release Assets:** Run `uv run ci_sync.py promote-staging --repo charlesroper/OSGB_Grids_Plus --manifest manifest.json --snapshots enrichment_snapshots.json --staging-tag boundaries-cache-staging --target-tag boundaries-cache --json-out /tmp/promote.json`. **Promotion** builds expected SHA-256 digests from checked-out `manifest.json` (`boundary_cache`) and `enrichment_snapshots.json` (intact snapshot, subdivided snapshot and index). It validates every expected staged asset before any upload. A missing or mismatched asset aborts with no uploads and names expected and actual digests. It skips assets that already match the target digest, ignores unreferenced staged assets and deletes the **Staging Release** after a successful **Promotion**.
+3. **Hydrate and rebuild deterministically:** Download `gb_12nm_subdivided.parquet` and `boundary_sources.json` from `boundaries-cache`. Run `uv run build_grids.py --built-at "$BUILT_AT"` and `uv run build_bridge.py --built-at "$BUILT_AT"`. Both scripts use only saved boundary files and the committed timestamp. Run `uv run ci_sync.py generate-metadata --repo charlesroper/OSGB_Grids_Plus` to write root `datapackage.json` and `dist/SHA256SUMS`.
+4. **Generate tag-pinned release metadata:** Run `uv run ci_sync.py next-calver --repo charlesroper/OSGB_Grids_Plus` to compute the bare **CalVer** tag (`YYYY.0M.MICRO`). Run `uv run ci_sync.py generate-metadata --repo charlesroper/OSGB_Grids_Plus --base-url "https://github.com/charlesroper/OSGB_Grids_Plus/releases/download/${CALVER_TAG}" --datapackage-out "dist/release/${CALVER_TAG}/datapackage.json" --sha256sums-out "dist/release/${CALVER_TAG}/SHA256SUMS"`. The pinned `datapackage.json` uses URLs for that tag. The release `SHA256SUMS` covers the 14 core **Release Assets** and the pinned file.
+5. **Verify and gate publishing:** Run `uv run verify_pipeline.py`. Run `uv run ci_sync.py check-release-drift --committed-manifest "${RUNNER_TEMP}/committed-manifest.json" --committed-datapackage "${RUNNER_TEMP}/committed-datapackage.json" --manifest manifest.json --snapshots enrichment_snapshots.json --dist-dir dist`. The drift check requires a byte-identical rebuilt `manifest.json` and matching core asset hashes and sizes against committed root metadata. A verification or drift failure stops the run before release creation.
+6. **Publish draft then mark Latest:** Download the previous **Latest** `manifest.json` and `enrichment_snapshots.json` when available for data diff notes. Run `uv run ci_sync.py publish-release --tag "$CALVER_TAG" --repo charlesroper/OSGB_Grids_Plus --committed-manifest "${RUNNER_TEMP}/committed-manifest.json" --committed-datapackage "${RUNNER_TEMP}/committed-datapackage.json" --prev-manifest /tmp/prev_manifest.json --prev-snapshots /tmp/prev_snapshots.json --json-out /tmp/release.json`. Omit the previous metadata flags when that download fails. `publish-release` creates the release as a draft and uploads all core assets, `manifest.json`, `enrichment_snapshots.json`, the pinned `datapackage.json` and `SHA256SUMS`. It regenerates the same pinned metadata under `dist/release/<tag>/` for upload, then marks the release published and **Latest**. If an upload fails, it deletes the draft release and tag. Publishing keeps `boundaries-cache` non-**Latest** and never commits or pushes to `main`.
+7. **Report failures normally:** **Promotion** validation, metadata drift, verification and upload failures fail the workflow run and step summary. The release workflow does not open a `pipeline-alert` issue.
+
+After a local rebuild and `generate-metadata`, preview **CalVer** release notes with `uv run ci_sync.py publish-release --tag <tag> --dry-run`. A dry run computes pinned metadata in memory and creates no release or files. Run `uv run verify_pipeline.py` and `check-release-drift` locally against saved committed metadata to check the release contract.
 
 ## Visual SVG Inspection
 
