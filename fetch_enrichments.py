@@ -11,6 +11,7 @@ import sys
 import tempfile
 import urllib.parse
 import urllib.request
+from collections.abc import Generator
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -284,126 +285,124 @@ def _describe_sources(enrichment: Enrichment) -> list[dict[str, Any]]:
     return [entry]
 
 
-def build_domain_snapshots(
-    con: duckdb.DuckDBPyConnection,
-    enrichment: Enrichment,
-    force: bool = False,
-    *,
-    store: BoundarySnapshotStore,
-    intact_path: Path | None = None,
-    existing_fetched_at: str | None = None,
-) -> dict[str, Any]:
-    raw_pq = ensure_raw_parquet(enrichment, force=force, con=con)
-    intact_pq = intact_path if intact_path is not None else enrichment.intact_parquet
+@contextlib.contextmanager
+def _domain_stage_dir(enrichment: Enrichment) -> Generator[Path]:
     cache_pq = enrichment.cache_parquet
     cache_pq.parent.mkdir(parents=True, exist_ok=True)
-
-    needs_intact = force or not intact_pq.exists()
-    needs_sub = force or needs_intact or not cache_pq.exists()
-
     stage_prefix = f"stage_{enrichment.domain}_"
     for stale_dir in cache_pq.parent.glob(f"{stage_prefix}*"):
         if stale_dir.is_dir():
             shutil.rmtree(stale_dir, ignore_errors=True)
-
     with tempfile.TemporaryDirectory(dir=cache_pq.parent, prefix=stage_prefix) as stage_dir:
-        stage_root = Path(stage_dir)
-        staged_intact = stage_root / intact_pq.name
-        staged_sub = stage_root / cache_pq.name
-        candidate_intact = staged_intact if needs_intact else intact_pq
-        candidate_sub = staged_sub if needs_sub else cache_pq
+        yield Path(stage_dir)
 
-        if needs_intact:
-            print(f"  Normalising and repairing {enrichment.domain}...", flush=True)
-            where_sql = (
-                f"WHERE {enrichment.where}"
-                if enrichment.where and enrichment.source_type not in ("featureserver", "composite")
-                else ""
-            )
-            _write_parquet(
-                con,
-                f"""
-                WITH src AS (
-                    SELECT
-                        TRIM(CAST("{enrichment.code_column}" AS VARCHAR)) AS entity_code,
-                        TRIM(CAST("{enrichment.name_column}" AS VARCHAR)) AS entity_name,
-                        geometry AS geom
-                    FROM read_parquet('{raw_pq}')
-                    {where_sql}
-                ),
-                repaired AS (
-                    SELECT
-                        entity_code,
-                        entity_name,
-                        -- Repair invalid MultiPolygons before ST_Dump so overlapping enclave rings become holes instead of double-counted parts
-                        CASE WHEN ST_IsValid(geom) THEN geom ELSE ST_MakeValid(geom) END AS geom
-                    FROM src
-                )
-                SELECT
-                    entity_code,
-                    entity_name,
-                    ST_SetCRS(geom, 'EPSG:27700') AS geometry
-                FROM repaired
-                WHERE ST_Area(geom) > 0
-                ORDER BY entity_code, entity_name
-                """,
-                staged_intact,
-            )
-            intact_count = con.execute(
-                f"SELECT COUNT(DISTINCT entity_code) FROM read_parquet('{staged_intact}')"
-            ).fetchone()
-            assert intact_count is not None
-            if intact_count[0] <= 0:
-                raise ValueError(f"{enrichment.domain}: intact snapshot is empty (0 entities)")
 
-        if needs_sub:
-            print(f"  Subdividing {enrichment.domain}...", flush=True)
-            _write_parquet(
-                con,
-                f"""
-                WITH dumped AS (
-                    SELECT
-                        entity_code,
-                        entity_name,
-                        (unnest(ST_Dump(geometry))).geom AS geom
-                    FROM read_parquet('{candidate_intact}')
-                ),
-                subdivided AS (
-                    SELECT
-                        entity_code,
-                        entity_name,
-                        (unnest(ST_Dump(ST_Subdivide(geom, 256)))).geom AS geom
-                    FROM dumped
-                ),
-                areal AS (
-                    SELECT entity_code, entity_name, geom
-                    FROM subdivided
-                    WHERE ST_Area(geom) > 0
-                )
-                SELECT
-                    entity_code,
-                    entity_name,
-                    ST_SetCRS(geom, 'EPSG:27700') AS geom
-                FROM areal
-                ORDER BY ST_Hilbert(geom, {BNG_BOUNDS_SQL})
-                """,
-                staged_sub,
-            )
+def _stage_domain_snapshots(
+    con: duckdb.DuckDBPyConnection,
+    enrichment: Enrichment,
+    force: bool,
+    *,
+    store: BoundarySnapshotStore,
+    stage_root: Path,
+    intact_path: Path | None = None,
+    existing_fetched_at: str | None = None,
+) -> tuple[dict[str, Any], bool, bool]:
+    raw_pq = ensure_raw_parquet(enrichment, force=force, con=con)
+    intact_pq = intact_path if intact_path is not None else enrichment.intact_parquet
+    cache_pq = enrichment.cache_parquet
+    needs_intact = force or not intact_pq.exists()
+    needs_sub = force or needs_intact or not cache_pq.exists()
+    staged_intact = stage_root / intact_pq.name
+    staged_sub = stage_root / cache_pq.name
+    candidate_intact = staged_intact if needs_intact else intact_pq
+    candidate_sub = staged_sub if needs_sub else cache_pq
 
-        entity_count, fragments, max_verts = store.validate_domain_snapshots(
-            con, candidate_intact, candidate_sub
+    if needs_intact:
+        print(f"  Normalising and repairing {enrichment.domain}...", flush=True)
+        where_sql = (
+            f"WHERE {enrichment.where}"
+            if enrichment.where and enrichment.source_type not in ("featureserver", "composite")
+            else ""
         )
-        if needs_intact:
-            _atomic_replace(staged_intact, intact_pq)
-        if needs_sub:
-            _atomic_replace(staged_sub, cache_pq)
+        _write_parquet(
+            con,
+            f"""
+            WITH src AS (
+                SELECT
+                    TRIM(CAST("{enrichment.code_column}" AS VARCHAR)) AS entity_code,
+                    TRIM(CAST("{enrichment.name_column}" AS VARCHAR)) AS entity_name,
+                    geometry AS geom
+                FROM read_parquet('{raw_pq}')
+                {where_sql}
+            ),
+            repaired AS (
+                SELECT
+                    entity_code,
+                    entity_name,
+                    -- Repair invalid MultiPolygons before ST_Dump so overlapping enclave rings become holes instead of double-counted parts
+                    CASE WHEN ST_IsValid(geom) THEN geom ELSE ST_MakeValid(geom) END AS geom
+                FROM src
+            )
+            SELECT
+                entity_code,
+                entity_name,
+                ST_SetCRS(geom, 'EPSG:27700') AS geometry
+            FROM repaired
+            WHERE ST_Area(geom) > 0
+            ORDER BY entity_code, entity_name
+            """,
+            staged_intact,
+        )
+        intact_count = con.execute(
+            f"SELECT COUNT(DISTINCT entity_code) FROM read_parquet('{staged_intact}')"
+        ).fetchone()
+        assert intact_count is not None
+        if intact_count[0] <= 0:
+            raise ValueError(f"{enrichment.domain}: intact snapshot is empty (0 entities)")
 
+    if needs_sub:
+        print(f"  Subdividing {enrichment.domain}...", flush=True)
+        _write_parquet(
+            con,
+            f"""
+            WITH dumped AS (
+                SELECT
+                    entity_code,
+                    entity_name,
+                    (unnest(ST_Dump(geometry))).geom AS geom
+                FROM read_parquet('{candidate_intact}')
+            ),
+            subdivided AS (
+                SELECT
+                    entity_code,
+                    entity_name,
+                    (unnest(ST_Dump(ST_Subdivide(geom, 256)))).geom AS geom
+                FROM dumped
+            ),
+            areal AS (
+                SELECT entity_code, entity_name, geom
+                FROM subdivided
+                WHERE ST_Area(geom) > 0
+            )
+            SELECT
+                entity_code,
+                entity_name,
+                ST_SetCRS(geom, 'EPSG:27700') AS geom
+            FROM areal
+            ORDER BY ST_Hilbert(geom, {BNG_BOUNDS_SQL})
+            """,
+            staged_sub,
+        )
+
+    entity_count, fragments, max_verts = store.validate_domain_snapshots(
+        con, candidate_intact, candidate_sub
+    )
     fetched_at = (
         datetime.now(timezone.utc).isoformat()
         if (needs_intact or needs_sub or existing_fetched_at is None)
         else existing_fetched_at
     )
-    return {
+    meta = {
         "name": enrichment.name,
         "source_type": enrichment.source_type,
         "fetched_at": fetched_at,
@@ -416,16 +415,45 @@ def build_domain_snapshots(
         "intact": {
             "filename": intact_pq.name,
             "path": str(intact_pq),
-            "size_bytes": intact_pq.stat().st_size,
-            "sha256": sha256_file(intact_pq),
+            "size_bytes": candidate_intact.stat().st_size,
+            "sha256": sha256_file(candidate_intact),
         },
         "subdivided": {
             "filename": cache_pq.name,
             "path": str(cache_pq),
-            "size_bytes": cache_pq.stat().st_size,
-            "sha256": sha256_file(cache_pq),
+            "size_bytes": candidate_sub.stat().st_size,
+            "sha256": sha256_file(candidate_sub),
         },
     }
+    return meta, needs_intact, needs_sub
+
+
+def build_domain_snapshots(
+    con: duckdb.DuckDBPyConnection,
+    enrichment: Enrichment,
+    force: bool = False,
+    *,
+    store: BoundarySnapshotStore,
+    intact_path: Path | None = None,
+    existing_fetched_at: str | None = None,
+) -> dict[str, Any]:
+    intact_pq = intact_path if intact_path is not None else enrichment.intact_parquet
+    cache_pq = enrichment.cache_parquet
+    with _domain_stage_dir(enrichment) as stage_root:
+        meta, needs_intact, needs_sub = _stage_domain_snapshots(
+            con,
+            enrichment,
+            force,
+            store=store,
+            stage_root=stage_root,
+            intact_path=intact_path,
+            existing_fetched_at=existing_fetched_at,
+        )
+        if needs_intact:
+            _atomic_replace(stage_root / intact_pq.name, intact_pq)
+        if needs_sub:
+            _atomic_replace(stage_root / cache_pq.name, cache_pq)
+    return meta
 
 
 def select_enrichments(
@@ -486,22 +514,60 @@ def run_ingestion(
             stage = "ingest"
             try:
                 existing_fetched_at = domains_map.get(enrichment.domain, {}).get("fetched_at")
-                meta = build_domain_snapshots(
-                    con,
-                    enrichment,
-                    force=force,
-                    store=store,
-                    existing_fetched_at=existing_fetched_at,
-                )
                 if publish:
-                    stage = "publish"
-                    github.upload_release_assets(
-                        [enrichment.intact_parquet, enrichment.cache_parquet],
-                        release_tag=release_tag,
-                        large_asset_threshold=large_asset_threshold,
-                        create_if_missing=(release_tag != RELEASE_TAG),
+                    with _domain_stage_dir(enrichment) as stage_root:
+                        meta, needs_intact, needs_sub = _stage_domain_snapshots(
+                            con,
+                            enrichment,
+                            force,
+                            store=store,
+                            stage_root=stage_root,
+                            existing_fetched_at=existing_fetched_at,
+                        )
+                        intact_pq = enrichment.intact_parquet
+                        cache_pq = enrichment.cache_parquet
+                        candidate_intact = (
+                            stage_root / intact_pq.name if needs_intact else intact_pq
+                        )
+                        candidate_sub = stage_root / cache_pq.name if needs_sub else cache_pq
+                        updated_at = datetime.now(timezone.utc).isoformat()
+                        staged_index = stage_root / index_path.name
+                        staged_index.write_text(
+                            json.dumps(
+                                {
+                                    **index,
+                                    "schema_version": "1.0",
+                                    "updated_at": updated_at,
+                                    "domains": {**domains_map, enrichment.domain: meta},
+                                },
+                                indent=2,
+                            )
+                            + "\n"
+                        )
+                        stage = "publish"
+                        github.upload_release_assets(
+                            [candidate_intact, candidate_sub, staged_index],
+                            release_tag=release_tag,
+                            large_asset_threshold=large_asset_threshold,
+                            create_if_missing=(release_tag != RELEASE_TAG),
+                        )
+                        if needs_intact:
+                            _atomic_replace(candidate_intact, intact_pq)
+                        if needs_sub:
+                            _atomic_replace(candidate_sub, cache_pq)
+                        domains_map[enrichment.domain] = meta
+                        index["schema_version"] = "1.0"
+                        index["updated_at"] = updated_at
+                        store.save_index(index, index_path)
+                else:
+                    meta = build_domain_snapshots(
+                        con,
+                        enrichment,
+                        force=force,
+                        store=store,
+                        existing_fetched_at=existing_fetched_at,
                     )
-                domains_map[enrichment.domain] = meta
+                    domains_map[enrichment.domain] = meta
                 succeeded.append(enrichment.domain)
             except Exception as exc:
                 failed.append(
@@ -512,26 +578,10 @@ def run_ingestion(
                     )
                 )
 
-    if succeeded:
+    if succeeded and not publish:
         index["schema_version"] = "1.0"
         index["updated_at"] = datetime.now(timezone.utc).isoformat()
         store.save_index(index, index_path)
-        if publish:
-            try:
-                github.upload_release_assets(
-                    [index_path],
-                    release_tag=release_tag,
-                    large_asset_threshold=large_asset_threshold,
-                    create_if_missing=(release_tag != RELEASE_TAG),
-                )
-            except Exception as exc:
-                failed.append(
-                    DomainFailure(
-                        domain="__index__",
-                        stage="publish",
-                        error=f"{type(exc).__name__}: {exc}",
-                    )
-                )
 
     return IngestionReport(index=index, succeeded=succeeded, failed=failed)
 
@@ -623,9 +673,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Updated {index_path}")
 
     if report.failed:
-        failed_domains = [f for f in report.failed if f.domain != "__index__"]
         print(
-            f"FAILED DOMAINS ({len(failed_domains)}/{len(selected)}):",
+            f"FAILED DOMAINS ({len(report.failed)}/{len(selected)}):",
             file=sys.stderr,
         )
         for failure in report.failed:
