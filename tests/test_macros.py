@@ -870,3 +870,44 @@ def test_mechanical_guardrail_gpkg_metadata_catalogue_helpers():
                         f"{script.name}:{node.lineno}: {name} hardcodes upstream attribution; "
                         "use pipeline_common.upstream_attribution()"
                     )
+
+
+_FIELD_NOTES_SECTION_PATTERNS = (
+    re.compile(r"^### 1\. (?:The )?Engineering Problem(?: & Why It Matters)?$"),
+    re.compile(r"^### 2\. Concept Primer$"),
+    re.compile(r"^### 3\. Implementation & Tradeoffs$"),
+    re.compile(r"^### 4\. Empirical Telemetry$"),
+    re.compile(r"^### 5\. Gotchas & Edge Cases(?: Encountered)?$"),
+)
+
+
+def _field_notes_heading_violations(text: str) -> list[str]:
+    entries = re.split(r"(?m)^(?=## )", text)
+    violations: list[str] = []
+    for entry in entries[1:]:
+        title = entry.splitlines()[0]
+        headings = re.findall(r"(?m)^### [1-5]\..+$", entry)
+        if len(headings) != len(_FIELD_NOTES_SECTION_PATTERNS) or any(
+            not pat.match(h) for pat, h in zip(_FIELD_NOTES_SECTION_PATTERNS, headings, strict=True)
+        ):
+            violations.append(f"{title}: got {headings}")
+    return violations
+
+
+def test_mechanical_guardrail_field_notes_headings():
+    bad_sample = (
+        "## Issue #99 — Example\n"
+        "### 1. Engineering problem\n"
+        "### 2. Concept Primer\n"
+        "### 3. Implementation and tradeoffs\n"
+        "### 4. Empirical Telemetry\n"
+        "### 5. Gotchas & Edge Cases\n"
+    )
+    assert _field_notes_heading_violations(bad_sample), "Expected lowercase headings to fail"
+
+    violations = _field_notes_heading_violations(
+        (REPO_ROOT / "docs" / "FIELD_NOTES.md").read_text()
+    )
+    assert not violations, (
+        f"docs/FIELD_NOTES.md entries must use the 5 Title Case '&' headings: {violations}"
+    )

@@ -14,7 +14,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 - **Count open blockers**: `gh api repos/<owner>/<repo>/issues/<n> --jq .issue_dependencies_summary.blocked_by` (open blockers only; 0 means startable; `issue_dependencies_summary` is REST-only, not a `gh issue list --json` field). `gh issue view <n> --json blockedBy` also lists closed blockers, so filter it: `--jq '[.blockedBy.nodes[] | select(.state == "OPEN")] | length'`.
 - **Comment on an issue**: `gh issue comment <number> --body "..."`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
-- **Close**: mark all acceptance checkboxes in the issue body as `- [x]` (for example with `gh issue edit <number> --body-file <file>`), post the explanation with `gh issue comment <number> --body "..."`, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
+- **Close**: tick every `- [ ]` acceptance checkbox in both the issue body (`gh issue edit <number> --body-file <file>`) and the latest `## Agent Brief` comment (`gh api --method PATCH repos/<owner>/<repo>/issues/comments/<comment-id>`) **before** closing or merging a PR with `Closes #<n>`, because `.github/workflows/issue-task-gate.yml` reopens issues with unchecked boxes. Post the closing explanation with `gh issue comment <number> --body "..."`, then run `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` drops the comment and still exits 0.
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
@@ -31,6 +31,13 @@ When set to `yes`, PRs run through the same labels and states as issues, using t
 - **Comment / label / close**: `gh pr comment`, `gh pr edit --add-label`/`--remove-label`, `gh pr close`.
 
 GitHub shares one number space across issues and PRs, so a bare `#42` may be either: resolve with `gh pr view 42` and fall back to `gh issue view 42`.
+
+## External pull requests
+
+1. **Vet first:** Inspect the diff (`gh pr diff <n>`), metadata (`gh pr view <n>`), and author history (`gh api users/<login>`) before running code locally or approving GitHub Actions CI.
+2. **Review locally:** Fetch onto a separate branch (`git fetch origin pull/<n>/head:pr-<n> && git switch pr-<n>`), run Gate 1 (`ruff`, `ty`, `pytest`), run Gate 2 (`uv run verify_pipeline.py`) if local `dist/` exists, and run `/code-review` against `origin/main`.
+3. **Tick checkboxes before merging:** Check off every `- [ ]` task in the linked issue body and latest `## Agent Brief` comment before merging a PR with `Closes #<m>`, so `Issue Task Gate` passes on the first run.
+4. **Merge and credit:** Thank the contributor on the PR, squash-merge (`gh pr merge <n> --squash`) to preserve Git authorship and linear history, and credit external PRs inline in `CHANGELOG.md` (eg ``(`#51`, PR `#59` by `@handle`)``). Remove the temporary `pr-<n>` branch after rebasing `main`.
 
 ## When a skill says "publish to the issue tracker"
 
