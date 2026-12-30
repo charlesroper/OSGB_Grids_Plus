@@ -118,10 +118,34 @@ class GitHubCLIAdapter:
         if has_large:
             rel_res = self.runner(
                 ["gh", "api", f"repos/{self.repo}/releases/tags/{release_tag}"],
-                check=True,
+                check=False,
                 capture_output=True,
                 text=True,
             )
+            if rel_res.returncode != 0:
+                # The tags endpoint omits draft releases; resolve the draft by database id.
+                view_res = self.runner(
+                    [
+                        "gh",
+                        "release",
+                        "view",
+                        release_tag,
+                        "--repo",
+                        self.repo,
+                        "--json",
+                        "databaseId",
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                draft_id = int(json.loads(view_res.stdout)["databaseId"])
+                rel_res = self.runner(
+                    ["gh", "api", f"repos/{self.repo}/releases/{draft_id}"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
             release_data = json.loads(rel_res.stdout)
             release_id = int(release_data["id"])
             existing_assets = {
@@ -292,7 +316,7 @@ class GitHubCLIAdapter:
                 tag,
                 "--repo",
                 self.repo,
-                "--latest",
+                "--draft",
                 "--title",
                 tag,
                 "--notes",
@@ -303,7 +327,41 @@ class GitHubCLIAdapter:
             text=True,
         )
         release_url = create_res.stdout.strip()
-        self.upload_release_assets(assets, release_tag=tag)
+        try:
+            self.upload_release_assets(assets, release_tag=tag)
+        except Exception:
+            # Draft tags may not exist yet, so --cleanup-tag can exit non-zero after deleting.
+            self.runner(
+                [
+                    "gh",
+                    "release",
+                    "delete",
+                    tag,
+                    "--repo",
+                    self.repo,
+                    "--yes",
+                    "--cleanup-tag",
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            raise
+        self.runner(
+            [
+                "gh",
+                "release",
+                "edit",
+                tag,
+                "--repo",
+                self.repo,
+                "--draft=false",
+                "--latest",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
         self.runner(
             ["gh", "release", "edit", RELEASE_TAG, "--repo", self.repo, "--latest=false"],
             check=False,

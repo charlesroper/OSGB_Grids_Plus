@@ -140,6 +140,40 @@ def test_upload_release_assets_uses_gh_and_http11_curl_for_large_assets(tmp_path
     ] in recorded_cmds
 
 
+def test_upload_release_assets_resolves_draft_release_by_database_id(tmp_path: Path):
+    large_pq = tmp_path / "bng_grid_1km.parquet"
+    large_pq.write_bytes(b"PAR1" + b"\x00" * 512)
+    recorded_cmds: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **kwargs):
+        recorded_cmds.append(list(cmd))
+        if cmd[:3] == [
+            "gh",
+            "api",
+            "repos/owner/repo/releases/tags/2026.12.2",
+        ]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="not found")
+        if cmd[:3] == ["gh", "release", "view"]:
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=json.dumps({"databaseId": 55}), stderr=""
+            )
+        if cmd[:3] == ["gh", "api", "repos/owner/repo/releases/55"]:
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=json.dumps({"id": 55, "assets": []}), stderr=""
+            )
+        if cmd[:3] == ["gh", "auth", "token"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="secret-token\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    adapter = github_adapter.GitHubCLIAdapter(repo="owner/repo", runner=_fake_run)
+    adapter.upload_release_assets([large_pq], release_tag="2026.12.2", large_asset_threshold=10)
+    upload_cmds = [cmd for cmd in recorded_cmds if cmd[0] == "curl"]
+    assert len(upload_cmds) == 1
+    assert upload_cmds[0][-1] == (
+        "https://uploads.github.com/repos/owner/repo/releases/55/assets?name=bng_grid_1km.parquet"
+    )
+
+
 def test_upload_release_assets_skips_upload_when_remote_digest_matches(tmp_path: Path):
     large_pq = tmp_path / "vice_county.parquet"
     large_pq.write_bytes(b"PAR1" + b"\x00" * 512)
@@ -220,7 +254,7 @@ def test_list_release_tags_returns_tag_names():
     ]
 
 
-def test_publish_latest_release_creates_release_uploads_and_clears_old_latest(tmp_path: Path):
+def test_publish_latest_release_creates_draft_uploads_then_publishes_latest(tmp_path: Path):
     asset = tmp_path / "small.json"
     asset.write_text("{}\n")
     recorded_cmds: list[list[str]] = []
@@ -246,7 +280,7 @@ def test_publish_latest_release_creates_release_uploads_and_clears_old_latest(tm
         "2026.12.2",
         "--repo",
         "owner/repo",
-        "--latest",
+        "--draft",
         "--title",
         "2026.12.2",
         "--notes",
@@ -266,11 +300,58 @@ def test_publish_latest_release_creates_release_uploads_and_clears_old_latest(tm
         "gh",
         "release",
         "edit",
+        "2026.12.2",
+        "--repo",
+        "owner/repo",
+        "--draft=false",
+        "--latest",
+    ]
+    assert recorded_cmds[3] == [
+        "gh",
+        "release",
+        "edit",
         "boundaries-cache",
         "--repo",
         "owner/repo",
         "--latest=false",
     ]
+
+
+def test_publish_latest_release_upload_failure_deletes_draft_and_preserves_latest(
+    tmp_path: Path,
+):
+    asset = tmp_path / "small.json"
+    asset.write_text("{}\n")
+    recorded_cmds: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **kwargs):
+        recorded_cmds.append(list(cmd))
+        if cmd[:3] == ["gh", "release", "create"]:
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                stdout="https://github.com/owner/repo/releases/tag/2026.12.2\n",
+                stderr="",
+            )
+        if cmd[:3] == ["gh", "release", "upload"]:
+            raise subprocess.CalledProcessError(1, cmd, stderr="upload failed")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    adapter = github_adapter.GitHubCLIAdapter(repo="owner/repo", runner=_fake_run)
+    with pytest.raises(subprocess.CalledProcessError):
+        adapter.publish_latest_release(tag="2026.12.2", notes="Release notes", assets=[asset])
+
+    assert [
+        "gh",
+        "release",
+        "delete",
+        "2026.12.2",
+        "--repo",
+        "owner/repo",
+        "--yes",
+        "--cleanup-tag",
+    ] in recorded_cmds
+    assert not any(cmd[:3] == ["gh", "release", "edit"] for cmd in recorded_cmds)
 
 
 def test_list_release_assets_returns_assets_or_none_for_missing_release():
