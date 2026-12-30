@@ -89,6 +89,11 @@ def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None)
     meta_p.add_argument("--sha256sums-out", type=Path, default=None)
     meta_p.add_argument("--repo", default=DEFAULT_REPO)
     meta_p.add_argument("--version", default=None)
+    meta_p.add_argument(
+        "--base-url",
+        default=None,
+        help="Override datapackage resource base URL (for tag-pinned release metadata).",
+    )
 
     rel_p = sub.add_parser("publish-release", help="Publish bare CalVer release marked Latest.")
     rel_p.add_argument("--tag", required=True)
@@ -231,6 +236,7 @@ def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None)
             sha256sums_path=args.sha256sums_out,
             repo=args.repo,
             version=args.version,
+            base_url=args.base_url,
         )
         return 0
 
