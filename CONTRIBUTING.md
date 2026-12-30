@@ -64,3 +64,9 @@ Match the gates in [AGENTS.md](AGENTS.md):
 Every issue requires gate 1. Non-behavioural refactors also require gate 2 verification when local outputs exist; they do not need a rebuild, manifest update or `docs/FIELD_NOTES.md` entry. Epic or milestone completion, changes to `dist/` outputs, or behavioural changes to `build_grids.py`, `build_bridge.py`, or `verify_pipeline.py`, require all four gates.
 
 Check off each `- [ ]` acceptance criterion in the issue body when it passes. Use the close procedure in [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md) only when the user asks to close the issue or merge the branch.
+
+## External and AI-assisted pull requests
+
+- **AI-assisted contributions:** AI-assisted pull requests are welcome if you review and test the changes yourself. Disclose any AI tools in the pull request description. List the checks you ran.
+- **Field notes:** External pull requests for bug fixes do not need a [docs/FIELD_NOTES.md](docs/FIELD_NOTES.md) entry. Put local benchmark notes in the pull request description unless an issue asks for a field notes update. If you add an entry, follow the five-section template at the top of [docs/FIELD_NOTES.md](docs/FIELD_NOTES.md).
+- **Contributor credit:** Merged commits keep the contributor as Git author. [CHANGELOG.md](CHANGELOG.md) credits external pull requests inline on the entry heading (eg ``(`#51`, PR `#59` by `@handle`)``). [CITATION.cff](CITATION.cff), [LICENSE](LICENSE) and [NOTICE](NOTICE) remain reserved for primary authors and upstream data licences.

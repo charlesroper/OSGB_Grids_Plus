@@ -186,6 +186,34 @@ def test_add_attributes_sqlite3_fallback(con, tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(geopackage.terrio, "convert", _fail_terrio)
 
+    # Force one row per batch and observe real reads and writes. Fetching
+    # every batch before the first insert would still retain the whole table.
+    events = []
+    fetchmany = type(con).fetchmany
+    connect = sqlite3.connect
+
+    def read_batch(cursor, size):
+        assert size == 1
+        rows = fetchmany(cursor, size)
+        if rows:
+            events.append("read")
+        return rows
+
+    def trace(sql):
+        if sql.startswith(("BEGIN", "COMMIT")):
+            events.append(sql.split()[0])
+        elif sql.startswith('INSERT INTO "bng_admin_bridge"'):
+            events.append("insert")
+
+    def traced_connect(path):
+        db = connect(path)
+        db.set_trace_callback(trace)
+        return db
+
+    monkeypatch.setattr(geopackage, "_ATTRIBUTE_BATCH_SIZE", 1, raising=False)
+    monkeypatch.setattr(type(con), "fetchmany", read_batch)
+    monkeypatch.setattr(sqlite3, "connect", traced_connect)
+
     built_at = datetime(2026, 11, 30, 23, 45, tzinfo=timezone.utc)
     with GeoPackageBuilder(gpkg_path, preserve_existing=True, built_at=built_at) as pkg:
         method = pkg.add_attributes(
@@ -194,6 +222,19 @@ def test_add_attributes_sqlite3_fallback(con, tmp_path: Path, monkeypatch):
             index_columns=BRIDGE_INDEX_COLUMNS,
         )
     assert method == "sqlite3"
+    assert events == ["BEGIN", "read", "insert", "read", "insert", "COMMIT"]
+    with contextlib.closing(connect(gpkg_path)) as db:
+        columns = db.execute("PRAGMA table_info(bng_admin_bridge)")
+        assert [(row[1], row[2]) for row in columns] == [
+            ("fid", "INTEGER"),
+            ("bng_ref", "TEXT"),
+            ("resolution", "TEXT"),
+            ("domain", "TEXT"),
+            ("entity_code", "TEXT"),
+            ("entity_name", "TEXT"),
+            ("intersection_area_m2", "REAL"),
+            ("coverage_pct", "REAL"),
+        ]
     _assert_gpkg_bridge_registered(gpkg_path)
     with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
         last_change = gcon.execute(

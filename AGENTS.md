@@ -50,13 +50,13 @@ Every issue requires gate 1. Non-behavioural refactors also require gate 2 verif
 
 For user-facing code, CLI, schema, licensing, metadata, workflow, or data-contract changes (not routine monthly boundary syncs or test-only edits), also add a `What changed` / `Why` entry under `## Unreleased` in `CHANGELOG.md` (see `CONTRIBUTING.md`).
 
-Check off each `- [ ]` acceptance criterion in the GitHub issue body when it passes. Run the close procedure in `docs/agents/issue-tracker.md` only when the user asks to close the issue or merge the branch. Pushing `main` with a `manifest.json` edit triggers `.github/workflows/release.yml` and publishes a live `Latest` **CalVer** release immediately.
+Check off each `- [ ]` acceptance criterion in the issue body and latest `## Agent Brief` comment before closing or merging. Run the close procedure in `docs/agents/issue-tracker.md` only when the user asks to close the issue or merge the branch. Pushing `main` with a `manifest.json` edit triggers `.github/workflows/release.yml` and publishes a live `Latest` **CalVer** release immediately.
 
 ## Agent skills
 
 ### Issue tracker
 
-Issues and specs are tracked as GitHub Issues in `charlesroper/OSGB_Grids_Plus` via `gh`. See `docs/agents/issue-tracker.md`.
+Issues, specs, and external PR review/merge procedures are tracked in `charlesroper/OSGB_Grids_Plus` via `gh`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
