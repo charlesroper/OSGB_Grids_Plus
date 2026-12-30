@@ -15,11 +15,16 @@ from typing import Any
 
 import terrio
 
-from pipeline_common import DEFAULT_REPO, open_duckdb
+from pipeline_common import DEFAULT_REPO, open_duckdb, parse_utc_timestamp
 
 
 def _quote_ident(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
+
+
+def _gpkg_timestamp(timestamp: datetime) -> str:
+    utc = timestamp.astimezone(timezone.utc)
+    return utc.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 def _create_indexes(
@@ -77,9 +82,17 @@ def _read_parquet_rows(
 class GeoPackageBuilder:
     """Build or update a GeoPackage in a temporary sibling and replace it on success."""
 
-    def __init__(self, path: Path, *, preserve_existing: bool = False) -> None:
+    def __init__(
+        self,
+        path: Path,
+        *,
+        preserve_existing: bool = False,
+        built_at: datetime | str | None = None,
+    ) -> None:
         self.path = path
         self.preserve_existing = preserve_existing
+        self.built_at = parse_utc_timestamp(built_at)
+        self._timestamp = _gpkg_timestamp(self.built_at)
         self._tmp_path = path.with_suffix(".tmp.gpkg")
         self._has_layers = False
 
@@ -119,6 +132,12 @@ class GeoPackageBuilder:
         if self._has_layers:
             kwargs["append"] = True
         terrio.convert(str(parquet_path), str(self._tmp_path), **kwargs)
+        with contextlib.closing(sqlite3.connect(self._tmp_path)) as gcon:
+            gcon.execute(
+                "UPDATE gpkg_contents SET last_change = ? WHERE table_name = ?",
+                (self._timestamp, layer_name),
+            )
+            gcon.commit()
         self._has_layers = True
 
     def add_attributes(
@@ -147,13 +166,16 @@ class GeoPackageBuilder:
                 ).fetchone()
                 if row and row[0] == "attributes":
                     _create_indexes(gcon, table_name, index_columns)
+                    gcon.execute(
+                        "UPDATE gpkg_contents SET last_change = ? WHERE table_name = ?",
+                        (self._timestamp, table_name),
+                    )
                     gcon.commit()
                     return "terrio"
         except terrio.TerrioError, OSError:
             pass
 
         columns, rows = _read_parquet_rows(parquet_path)
-        now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         column_defs = ", ".join(
             f"{_quote_ident(name)} {_sqlite_type(typ)}" for name, typ in columns
         )
@@ -176,7 +198,7 @@ class GeoPackageBuilder:
                     min_x, min_y, max_x, max_y, srs_id
                 ) VALUES (?, 'attributes', ?, '', ?, NULL, NULL, NULL, NULL, 0)
                 """,
-                (table_name, table_name, now_iso),
+                (table_name, table_name, self._timestamp),
             )
             _create_indexes(gcon, table_name, index_columns)
             gcon.commit()
@@ -189,8 +211,9 @@ class GeoPackageBuilder:
     def set_contents(self, table_name: str, *, identifier: str, description: str) -> None:
         with contextlib.closing(sqlite3.connect(self._tmp_path)) as gcon:
             gcon.execute(
-                "UPDATE gpkg_contents SET identifier = ?, description = ? WHERE table_name = ?",
-                (identifier, description, table_name),
+                "UPDATE gpkg_contents SET identifier = ?, description = ?, last_change = ? "
+                "WHERE table_name = ?",
+                (identifier, description, self._timestamp, table_name),
             )
             gcon.commit()
 
@@ -241,9 +264,11 @@ class GeoPackageBuilder:
             gcon.execute(
                 """
                 INSERT INTO gpkg_metadata_reference (
-                    reference_scope, table_name, column_name, row_id_value, md_file_id, md_parent_id
-                ) VALUES ('geopackage', NULL, NULL, NULL, 1, NULL)
-                """
+                    reference_scope, table_name, column_name, row_id_value, timestamp,
+                    md_file_id, md_parent_id
+                ) VALUES ('geopackage', NULL, NULL, NULL, ?, 1, NULL)
+                """,
+                (self._timestamp,),
             )
             gcon.commit()
 

@@ -28,6 +28,8 @@ def make_manifest(
             "path": "data/cache/gb_12nm_subdivided.parquet",
             "subdivided_fragments": fragments,
             "sha256": boundary_sha,
+            "boundary_sources_path": "data/cache/boundary_sources.json",
+            "boundary_sources_sha256": "abcd1234ffff",
         },
         "outputs": {
             "bng_grid_100km": {

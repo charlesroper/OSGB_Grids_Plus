@@ -166,6 +166,31 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
     ) in notes
 
 
+def test_generate_datapackage_derives_version_from_manifest_build_timestamp(tmp_path: Path):
+    dist_dir, manifest_path, snapshots_path, dp_path, _ = setup_release_fixture(tmp_path)
+    manifest = json.loads(manifest_path.read_text())
+    manifest["built_at"] = "1999-11-30T23:45:00+00:00"
+    manifest_path.write_text(json.dumps(manifest))
+
+    package = release_packaging.generate_datapackage(
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        out_path=dp_path,
+    )
+    assert package["version"] == "1999.11"
+    assert json.loads(dp_path.read_text())["version"] == "1999.11"
+
+    overridden = release_packaging.generate_datapackage(
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        out_path=dp_path,
+        version="2026.12",
+    )
+    assert overridden["version"] == "2026.12"
+
+
 def test_render_release_notes_derives_licences_and_vice_county_assets_from_catalogue(
     tmp_path: Path, monkeypatch
 ):

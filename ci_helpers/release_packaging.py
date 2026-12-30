@@ -93,7 +93,7 @@ def generate_datapackage(
     )
     resolved_crs = str(manifest.get("crs") or DATASET_CRS)
     resolved_licence = str(manifest.get("licence") or DEFAULT_DATA_LICENCE)
-    resolved_version = version if version is not None else dataset_version()
+    resolved_version = version if version is not None else dataset_version(manifest.get("built_at"))
     resolution_range = f"{GRID_RESOLUTIONS[0].label} to {GRID_RESOLUTIONS[-1].label}"
     permissive_licences = " / ".join([resolved_licence, *_upstream_licences()])
     vice_county_assets = " and ".join(

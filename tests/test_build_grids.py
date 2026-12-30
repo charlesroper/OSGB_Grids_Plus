@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ import pytest
 import build_grids
 import verify_pipeline
 from boundary_snapshots import BoundarySnapshotStore
-from pipeline_common import WorkspacePaths
+from pipeline_common import WorkspacePaths, sha256_file
 
 
 @pytest.fixture
@@ -21,6 +22,17 @@ def synthetic_grid_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Works
     workspace = WorkspacePaths(tmp_path)
     cache_path = workspace.boundary_cache
     cache_path.parent.mkdir(parents=True, exist_ok=True)
+    workspace.raw_meta_path.write_text(
+        json.dumps(
+            {
+                "os_boundary_line": {"api_url": "https://example.test/os"},
+                "marine_12nm": {
+                    "england": {"name": "England 12NM", "query_url": "https://example.test/england"}
+                },
+            }
+        )
+        + "\n"
+    )
 
     con = build_grids.open_duckdb()
     try:
@@ -64,10 +76,13 @@ def test_build_grids_default_filters_to_gb_12nm_extent(
     synthetic_grid_env: WorkspacePaths,
 ) -> None:
     workspace = synthetic_grid_env
+    before = datetime.now(timezone.utc)
     build_grids.main([], workspace=workspace)
+    after = datetime.now(timezone.utc)
 
     dist_dir = workspace.dist_dir
     manifest = json.loads(workspace.manifest_path.read_text())
+    assert before <= datetime.fromisoformat(manifest["built_at"]) <= after
     assert manifest["schema_version"] == "1.0"
     assert manifest["extent"] == "gb_12nm"
     assert manifest["release_tag"] == "latest"
@@ -143,6 +158,45 @@ def test_build_grids_default_filters_to_gb_12nm_extent(
             "Great Britain 12NM extent. Licence: CC-BY-4.0 + OGL-UK-3.0.",
         ),
     }
+
+
+def test_build_grids_uses_explicit_timestamp_digest_and_is_deterministic(
+    synthetic_grid_env: WorkspacePaths,
+) -> None:
+    workspace = synthetic_grid_env
+    built_at = "2026-11-30T23:45:00+00:00"
+
+    build_grids.main(["--built-at", built_at], workspace=workspace)
+    manifest = json.loads(workspace.manifest_path.read_text())
+    assert manifest["built_at"] == built_at
+    assert manifest["boundary_cache"]["boundary_sources_path"] == str(workspace.raw_meta_path)
+    assert manifest["boundary_cache"]["boundary_sources_sha256"] == sha256_file(
+        workspace.raw_meta_path
+    )
+    for layer_meta in manifest["outputs"].values():
+        assert "build_seconds" not in layer_meta
+        assert "gpkg_append_seconds" not in layer_meta
+
+    con = build_grids.open_duckdb()
+    try:
+        for layer in ("bng_grid_100km", "bng_grid_50km"):
+            kv = dict(_read_kv_metadata(con, workspace.dist_dir / f"{layer}.parquet"))
+            assert kv["version"] == "2026.11"
+    finally:
+        con.close()
+
+    expected_ts = "2026-11-30T23:45:00.000Z"
+    with contextlib.closing(sqlite3.connect(workspace.gpkg_path)) as gcon:
+        contents_times = {
+            row[0] for row in gcon.execute("SELECT last_change FROM gpkg_contents").fetchall()
+        }
+    assert contents_times == {expected_ts}
+
+    first_manifest = workspace.manifest_path.read_bytes()
+    first_gpkg = workspace.gpkg_path.read_bytes()
+    build_grids.main(["--built-at", built_at], workspace=workspace)
+    assert workspace.manifest_path.read_bytes() == first_manifest
+    assert workspace.gpkg_path.read_bytes() == first_gpkg
 
 
 def test_build_grids_full_extent_emits_unfiltered_bng_rectangle(

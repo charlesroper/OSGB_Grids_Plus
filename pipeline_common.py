@@ -514,9 +514,19 @@ def collect_upstream_sources(
     return sources
 
 
-def dataset_version() -> str:
+def parse_utc_timestamp(value: datetime | str | None = None) -> datetime:
+    """Resolve an explicit UTC build timestamp, or the current UTC time when omitted."""
+    if value is None:
+        return datetime.now(timezone.utc)
+    ts = value if isinstance(value, datetime) else datetime.fromisoformat(value)
+    if ts.tzinfo is None:
+        raise ValueError("Build timestamp must include a UTC offset")
+    return ts.astimezone(timezone.utc)
+
+
+def dataset_version(timestamp: datetime | str | None = None) -> str:
     """Return the UTC CalVer series (YYYY.0M); release.yml computes the MICRO tag post-build."""
-    ts = datetime.now(timezone.utc)
+    ts = parse_utc_timestamp(timestamp)
     return f"{ts.year}.{ts.month:02d}"
 
 

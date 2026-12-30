@@ -9,7 +9,7 @@ import json
 import tempfile
 import time
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +41,7 @@ from pipeline_common import (
     dataset_version,
     open_duckdb,
     parquet_kv_metadata_sql,
+    parse_utc_timestamp,
     sha256_file,
     spdx_licence,
     target_bridge_file,
@@ -301,7 +302,9 @@ def build_bridge_parquet(
     domains: list[str] | set[str] | None = None,
     snapshot_index: dict[str, Any] | None = None,
     force: bool = False,
+    built_at: datetime | str | None = None,
 ) -> dict:
+    built_at = parse_utc_timestamp(built_at)
     output_path = workspace.bridge_parquet
     selected_domains = set(domains) if domains else None
     if selected_domains is not None:
@@ -378,7 +381,7 @@ def build_bridge_parquet(
                 "join_seconds": round(join_elapsed, 3),
             }
 
-        version = dataset_version()
+        version = dataset_version(built_at)
         _write_bridge_subset(
             con,
             primary_pqs,
@@ -432,7 +435,7 @@ def build_bridge_parquet(
     }
 
 
-def _grid_gpkg_metadata_payload() -> dict[str, str]:
+def _grid_gpkg_metadata_payload(built_at: datetime) -> dict[str, str]:
     asset = RELEASE_ASSETS_BY_NAME[GRID_GPKG_ASSET_NAME]
     return {
         "title": GRID_GPKG_TITLE,
@@ -440,7 +443,7 @@ def _grid_gpkg_metadata_payload() -> dict[str, str]:
         "licence": asset.licence_label,
         "licence_url": LICENCE_DEFS[DEFAULT_DATA_LICENCE]["path"],
         "attribution": GRID_GPKG_ATTRIBUTION,
-        "version": dataset_version(),
+        "version": dataset_version(built_at),
     }
 
 
@@ -450,12 +453,14 @@ def build_vice_county_gpkg(
     gpkg_path: Path,
     *,
     source_url: str | None = None,
+    built_at: datetime | str | None = None,
 ) -> tuple[str, int]:
     """Build the standalone GPL-3.0-only osgb_vice_counties.gpkg atomically."""
     if not boundaries_parquet.exists():
         raise FileNotFoundError(f"Missing vice_county boundaries: {boundaries_parquet}")
     if not bridge_parquet.exists():
         raise FileNotFoundError(f"Missing vice_county bridge: {bridge_parquet}")
+    built_at = parse_utc_timestamp(built_at)
 
     licence_url = LICENCE_DEFS[VICE_COUNTY_LICENCE]["path"]
     source_note = f" ({source_url})" if source_url else ""
@@ -465,12 +470,12 @@ def build_vice_county_gpkg(
         "licence": VICE_COUNTY_LICENCE,
         "licence_url": licence_url,
         "attribution": VICE_COUNTY_BRIDGE_ATTRIBUTION,
-        "version": dataset_version(),
+        "version": dataset_version(built_at),
     }
     if source_url:
         metadata_payload["source"] = source_url
 
-    with GeoPackageBuilder(gpkg_path) as pkg:
+    with GeoPackageBuilder(gpkg_path, built_at=built_at) as pkg:
         # PROMOTE_TO_MULTI gives a uniform MULTIPOLYGON layer type for MapInfo/ArcGIS compatibility.
         pkg.add_layer(
             boundaries_parquet,
@@ -518,10 +523,12 @@ def update_manifest(
     vice_gpkg_method: str | None = None,
     vice_gpkg_seconds: float | None = None,
     vice_boundary_rows: int | None = None,
+    built_at: datetime | str | None = None,
 ) -> None:
     manifest_path = workspace.manifest_path
     if not manifest_path.exists():
         return
+    built_at = parse_utc_timestamp(built_at)
     registry_path = registry_path if registry_path is not None else workspace.enrichments_path
     snapshots_index_path = (
         snapshots_index_path if snapshots_index_path is not None else workspace.snapshots_index_path
@@ -532,20 +539,14 @@ def update_manifest(
     manifest.setdefault("download_url", LATEST_DOWNLOAD_URL)
     manifest.setdefault("crs", DATASET_CRS)
     manifest.setdefault("licence", DEFAULT_DATA_LICENCE)
-    manifest["built_at"] = datetime.now(timezone.utc).isoformat()
-    prev_domains = manifest.get("enrichments", {}).get("domains", {})
+    manifest["built_at"] = built_at.isoformat()
     merged_domains: dict[str, Any] = {}
     for domain_name, meta in telemetry["domains"].items():
-        entry_meta = dict(meta)
-        prev_meta = prev_domains.get(domain_name, {})
-        if (
-            entry_meta.get("join_seconds") == 0.0
-            and prev_meta.get("cache_sha256") == entry_meta.get("cache_sha256")
-            and isinstance(prev_meta.get("join_seconds"), (int, float))
-            and prev_meta["join_seconds"] > 0.0
-        ):
-            entry_meta["join_seconds"] = prev_meta["join_seconds"]
-        merged_domains[domain_name] = entry_meta
+        merged_domains[domain_name] = {
+            key: value
+            for key, value in meta.items()
+            if key not in {"hydrated", "hydrate_seconds", "join_seconds"}
+        }
     enrichments_meta: dict[str, Any] = {
         "registry": str(registry_path),
         "registry_sha256": sha256_file(registry_path),
@@ -562,7 +563,6 @@ def update_manifest(
         "sha256": sha256_file(workspace.bridge_parquet),
         "licence": DEFAULT_DATA_LICENCE,
         "gpkg_registration_method": gpkg_method,
-        "gpkg_registration_seconds": round(gpkg_seconds, 3),
     }
     if workspace.vice_county_bridge_parquet.exists():
         manifest["outputs"]["bng_admin_bridge_vice_county"] = {
@@ -599,8 +599,6 @@ def update_manifest(
             vc_entry["boundary_rows"] = vice_boundary_rows
         if vice_gpkg_method is not None:
             vc_entry["gpkg_registration_method"] = vice_gpkg_method
-        if vice_gpkg_seconds is not None:
-            vc_entry["gpkg_build_seconds"] = round(vice_gpkg_seconds, 3)
         manifest["outputs"]["osgb_vice_counties_gpkg"] = vc_entry
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 
@@ -633,8 +631,14 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
         action="store_true",
         help="Force rebuild of Star Schema bridge joins (all Domains, or only --domain targets).",
     )
+    parser.add_argument(
+        "--built-at",
+        default=None,
+        help="Explicit UTC build timestamp in ISO 8601 (default: current UTC time).",
+    )
     args = parser.parse_args(argv)
     workspace = workspace if workspace is not None else WorkspacePaths()
+    built_at = parse_utc_timestamp(args.built_at)
     registry_path = args.registry if args.registry is not None else workspace.enrichments_path
     snapshots_index_path = (
         args.snapshots_index if args.snapshots_index is not None else workspace.snapshots_index_path
@@ -656,6 +660,7 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
             domains=args.domains,
             snapshot_index=snapshot_index,
             force=args.force,
+            built_at=built_at,
         )
 
     for domain, meta in telemetry["domains"].items():
@@ -675,7 +680,12 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
     has_gpkg_bridge = workspace.gpkg_path.exists() and has_attributes_table(
         workspace.gpkg_path, "bng_admin_bridge"
     )
-    if not args.force and has_gpkg_bridge and prev_bridge_sha == current_bridge_sha:
+    if (
+        not args.force
+        and has_gpkg_bridge
+        and prev_bridge_sha == current_bridge_sha
+        and prev_manifest.get("built_at") == built_at.isoformat()
+    ):
         # shortcut: reuse skips metadata refresh for pre-#36 packages, upgrade if incremental metadata-only rewrite is needed
         method = (
             prev_manifest.get("outputs", {})
@@ -689,7 +699,9 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
         )
         print(f"  Reusing unchanged bng_admin_bridge in {workspace.gpkg_path}", flush=True)
     else:
-        with GeoPackageBuilder(workspace.gpkg_path, preserve_existing=True) as pkg:
+        with GeoPackageBuilder(
+            workspace.gpkg_path, preserve_existing=True, built_at=built_at
+        ) as pkg:
             method = pkg.add_attributes(
                 workspace.bridge_parquet,
                 "bng_admin_bridge",
@@ -705,7 +717,7 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
                     f"Licence: {bridge_asset.licence_label}."
                 ),
             )
-            pkg.set_metadata(_grid_gpkg_metadata_payload())
+            pkg.set_metadata(_grid_gpkg_metadata_payload(built_at))
         gpkg_elapsed = time.perf_counter() - t_gpkg
 
     vice_gpkg_method: str | None = None
@@ -731,6 +743,7 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
             workspace.vice_county_bridge_parquet,
             workspace.vice_county_gpkg_path,
             source_url=vice_source_url,
+            built_at=built_at,
         )
         vice_gpkg_elapsed = time.perf_counter() - t_vice_gpkg
         vice_gpkg_mb = workspace.vice_county_gpkg_path.stat().st_size / (1024 * 1024)
@@ -763,6 +776,7 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
         vice_gpkg_method=vice_gpkg_method,
         vice_gpkg_seconds=vice_gpkg_elapsed,
         vice_boundary_rows=vice_boundary_rows,
+        built_at=built_at,
     )
     print(f"Updated {workspace.manifest_path}")
 
