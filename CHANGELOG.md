@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Fail when `update_manifest()` has no manifest (`#55`)
+
+- **What changed:** `update_manifest()` in `build_bridge.py` now raises `FileNotFoundError` when `manifest.json` is absent instead of returning silently. Added regression tests for both `update_manifest()` and the `build_bridge.py` CLI in `tests/test_bridge.py`.
+- **Why:** Prevents local `build_bridge.py` runs from printing `Updated manifest.json` and exiting `0` when no manifest was written.
+
 ### Ignore sync metadata and SVGs in Pages push trigger (`#52`)
 
 - **What changed:** `.github/workflows/pages.yml` now lists `manifest.json`, `enrichment_snapshots.json`, `datapackage.json`, and `docs/assets/*.svg` under `on.push.paths-ignore`. Updated workflow contract tests in `tests/test_build_site.py` to verify sync-only pushes do not trigger a push deploy while site-source pushes still do.

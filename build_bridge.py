@@ -525,7 +525,7 @@ def update_manifest(
 ) -> None:
     manifest_path = workspace.manifest_path
     if not manifest_path.exists():
-        return
+        raise FileNotFoundError(f"Missing manifest: {manifest_path} (run build_grids.py first)")
     built_at_instant = parse_utc_timestamp(built_at)
     registry_path = registry_path if registry_path is not None else workspace.enrichments_path
     snapshots_index_path = (
