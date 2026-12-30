@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Include national parks bridge SVG in cartography verification (`#57`)
+
+- **What changed:** `check_cartography_outputs()` in `verify_pipeline.py` now generates and validates `national_parks_bridge.svg` alongside `gb_overview.svg` and `coastal_hectad_inset.svg` for valid XML, `viewBox`, and size between 1 KB and 100 KB. Added synthetic cartography verification tests in `tests/test_cartography.py` covering valid, oversized, malformed, and missing-`viewBox` bridge SVGs.
+- **Why:** Prevents an oversized, malformed, or stale `national_parks_bridge.svg` from passing verification.
+
 ### Require per-output licences in manifest verification (`#56`)
 
 - **What changed:** `check_manifest_hashes()` in `verify_pipeline.py` now requires a non-empty `licence` on every `manifest.json` output, requires `GPL-3.0-only` on `vice_county` outputs, and forbids `GPL-3.0-only` on all other outputs. Updated `tests/test_verify_pipeline.py` to test missing, empty, wrong GPL, and permissive-GPL cases.

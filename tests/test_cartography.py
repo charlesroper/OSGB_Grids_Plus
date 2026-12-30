@@ -113,7 +113,9 @@ def _write_synthetic_cartography_inputs(tmp_path: Path) -> tuple[Path, Path]:
 def _parse_valid_svg(svg_path: Path) -> ET.Element:
     assert svg_path.exists()
     size = svg_path.stat().st_size
-    assert 0 < size < 100_000, f"{svg_path.name} size {size} bytes out of budget"
+    assert 1_000 < size < build_cartography.MAX_SVG_BYTES, (
+        f"{svg_path.name} size {size} bytes out of budget"
+    )
     root = ET.fromstring(svg_path.read_text())
     assert root.tag == f"{SVG_NS}svg"
     assert root.attrib.get("viewBox")
@@ -293,3 +295,56 @@ def test_committed_cartography_assets_are_valid_and_under_100kb() -> None:
 
     bridge_root = _parse_valid_svg(assets_dir / "national_parks_bridge.svg")
     assert bridge_root.find(".//*[@id='peak-district-10km']") is not None
+
+
+def test_verify_pipeline_check_cartography_outputs_checks_bridge_svg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import shutil
+
+    import verify_pipeline
+    from pipeline_common import WorkspacePaths
+
+    _dist_dir, country_parquet = _write_synthetic_cartography_inputs(tmp_path)
+    workspace = WorkspacePaths(tmp_path)
+    workspace.country_boundaries_cache.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(country_parquet, workspace.country_boundaries_cache)
+
+    con = verify_pipeline.open_duckdb()
+    try:
+        verify_pipeline.check_cartography_outputs(con, workspace)
+        out = capsys.readouterr().out
+        assert "national_parks_bridge" in out
+
+        def _write_oversized(_con, _dist, _country, output_path: Path, **_kw) -> Path:
+            padding = "x" * build_cartography.MAX_SVG_BYTES
+            output_path.write_text(
+                f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><!-- {padding} --></svg>\n'
+            )
+            return output_path
+
+        monkeypatch.setattr(build_cartography, "generate_national_parks_bridge", _write_oversized)
+        with pytest.raises(AssertionError, match=r"national_parks_bridge\.svg.*outside budget"):
+            verify_pipeline.check_cartography_outputs(con, workspace)
+
+        def _write_malformed(_con, _dist, _country, output_path: Path, **_kw) -> Path:
+            output_path.write_text("<svg viewBox='0 0 10 10'>" + (" " * 1_100))
+            return output_path
+
+        monkeypatch.setattr(build_cartography, "generate_national_parks_bridge", _write_malformed)
+        with pytest.raises(AssertionError, match=r"national_parks_bridge\.svg.*invalid XML"):
+            verify_pipeline.check_cartography_outputs(con, workspace)
+
+        def _write_missing_viewbox(_con, _dist, _country, output_path: Path, **_kw) -> Path:
+            output_path.write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg">' + (" " * 1_100) + "</svg>\n"
+            )
+            return output_path
+
+        monkeypatch.setattr(
+            build_cartography, "generate_national_parks_bridge", _write_missing_viewbox
+        )
+        with pytest.raises(AssertionError, match=r"national_parks_bridge\.svg.*missing viewBox"):
+            verify_pipeline.check_cartography_outputs(con, workspace)
+    finally:
+        con.close()

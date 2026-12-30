@@ -1119,17 +1119,24 @@ def check_cartography_outputs(con: duckdb.DuckDBPyConnection, workspace: Workspa
         inset = build_cartography.generate_coastal_hectad_inset(
             con, workspace.dist_dir, country_pq, tmp / "coastal_hectad_inset.svg"
         )
-        for svg_path in (overview, inset):
+        bridge = build_cartography.generate_national_parks_bridge(
+            con, workspace.dist_dir, country_pq, tmp / "national_parks_bridge.svg"
+        )
+        for svg_path in (overview, inset, bridge):
             size_bytes = svg_path.stat().st_size
             assert 1_000 < size_bytes < build_cartography.MAX_SVG_BYTES, (
                 f"{svg_path.name}: size {size_bytes} bytes outside budget"
             )
-            root = ET.fromstring(svg_path.read_text())
+            try:
+                root = ET.fromstring(svg_path.read_text())
+            except ET.ParseError as exc:
+                raise AssertionError(f"{svg_path.name}: invalid XML: {exc}") from exc
             assert root.attrib.get("viewBox"), f"{svg_path.name}: missing viewBox"
             sizes[svg_path.name] = size_bytes
     print(
-        f"  [PASS] build_cartography: gb_overview ({sizes['gb_overview.svg']:,} B) "
-        f"& coastal_hectad_inset ({sizes['coastal_hectad_inset.svg']:,} B) <100 KB"
+        f"  [PASS] build_cartography: gb_overview ({sizes['gb_overview.svg']:,} B), "
+        f"coastal_hectad_inset ({sizes['coastal_hectad_inset.svg']:,} B) "
+        f"& national_parks_bridge ({sizes['national_parks_bridge.svg']:,} B) <100 KB"
     )
 
 
