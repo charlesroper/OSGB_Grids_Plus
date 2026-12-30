@@ -123,9 +123,14 @@ def test_check_boundary_snapshots_requires_valid_intact_snapshot(con, tmp_path: 
     index_data["domains"]["dom_a"]["intact"]["sha256"] = _sha256(intact_pq)
     index_path.write_text(json.dumps(index_data))
 
+    # Corrupt non-Parquet bytes with wrong SHA-256 fail cleanly as SHA-256 mismatch
+    intact_pq.write_bytes(b"<html>502 Bad Gateway</html>")
+    with pytest.raises(AssertionError, match="SHA-256 mismatch"):
+        verify_pipeline.check_boundary_snapshots(con, ["dom_a"], workspace=workspace)
+
     # Missing intact snapshot fails
     intact_pq.unlink()
-    with pytest.raises(AssertionError, match="missing or empty"):
+    with pytest.raises(AssertionError, match="missing on disk"):
         verify_pipeline.check_boundary_snapshots(con, ["dom_a"], workspace=workspace)
 
     # Zero-byte intact snapshot fails
@@ -305,12 +310,15 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
     with pytest.raises(AssertionError, match="GPL-3.0-only"):
         verify_pipeline.check_manifest_hashes(workspace=workspace)
 
-    # Permissive output declaring GPL-3.0-only must fail
-    gpl_on_permissive = json.loads(json.dumps(manifest_data))
-    gpl_on_permissive["outputs"]["bng_admin_bridge"]["licence"] = "GPL-3.0-only"
-    manifest_path.write_text(json.dumps(gpl_on_permissive))
-    with pytest.raises(AssertionError, match=r"bng_admin_bridge.*must not declare 'GPL-3\.0-only'"):
-        verify_pipeline.check_manifest_hashes(workspace=workspace)
+    # Permissive output declaring GPL-3.0-only (including whitespace-padded) must fail
+    for gpl_value in ("GPL-3.0-only", " GPL-3.0-only "):
+        gpl_on_permissive = json.loads(json.dumps(manifest_data))
+        gpl_on_permissive["outputs"]["bng_admin_bridge"]["licence"] = gpl_value
+        manifest_path.write_text(json.dumps(gpl_on_permissive))
+        with pytest.raises(
+            AssertionError, match=r"bng_admin_bridge.*must not declare 'GPL-3\.0-only'"
+        ):
+            verify_pipeline.check_manifest_hashes(workspace=workspace)
 
     # Missing snapshot_index_sha256 must fail
     del manifest_data["enrichments"]["snapshot_index_sha256"]

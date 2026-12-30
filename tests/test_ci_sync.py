@@ -834,28 +834,12 @@ def test_cli_main_generate_metadata_supports_pinned_base_url(tmp_path: Path):
     assert root_sums.exists()
 
 
-def _extract_inline_py(run_script: str, marker: str) -> str:
-    lines = run_script.splitlines()
-    for idx, line in enumerate(lines):
-        if "<<'PY'" in line or '<<"PY"' in line:
-            body: list[str] = []
-            cursor = idx + 1
-            while cursor < len(lines) and lines[cursor].strip() != "PY":
-                body.append(lines[cursor])
-                cursor += 1
-            block = "\n".join(body)
-            if marker in block:
-                import textwrap
-
-                return textwrap.dedent(block)
-    raise AssertionError(f"Missing inline Python block containing {marker!r}")
-
-
 def test_release_and_sync_workflows_hydrate_intact_snapshots_from_boundaries_cache(tmp_path: Path):
     import http.server
     import threading
 
     import verify_pipeline
+    from boundary_snapshots import BoundarySnapshotStore
     from pipeline_common import WorkspacePaths
 
     repo_root = Path(__file__).resolve().parent.parent
@@ -866,54 +850,54 @@ def test_release_and_sync_workflows_hydrate_intact_snapshots_from_boundaries_cac
         (repo_root / ".github" / "workflows" / "monthly-boundary-sync.yml").read_text()
     )
 
+    hydrate_call = (
+        "uv run python -c 'import sys; from boundary_snapshots import BoundarySnapshotStore; "
+        'BoundarySnapshotStore(release_base_url=sys.argv[1]).hydrate_intact_snapshots()\' "$BASE_URL"'
+    )
     rel_rebuild = next(
         s["run"] for s in release_parsed["jobs"]["release"]["steps"] if s.get("id") == "rebuild"
     )
-    assert "ensure_intact_snapshot" in rel_rebuild
-    assert rel_rebuild.index("build_bridge.py") < rel_rebuild.index("ensure_intact_snapshot")
+    assert hydrate_call in rel_rebuild
+    assert rel_rebuild.index("build_bridge.py") < rel_rebuild.index(hydrate_call)
 
     sync_rebuild = next(
         s["run"] for s in sync_parsed["jobs"]["sync"]["steps"] if s.get("id") == "rebuild"
     )
-    assert "ensure_intact_snapshot" in sync_rebuild
+    assert hydrate_call in sync_rebuild
     assert (
         sync_rebuild.index("build_bridge.py")
-        < sync_rebuild.index("ensure_intact_snapshot")
+        < sync_rebuild.index(hydrate_call)
         < sync_rebuild.index("build_cartography.py")
         < sync_rebuild.index("verify_pipeline.py")
     )
 
-    rel_py = _extract_inline_py(rel_rebuild, "ensure_intact_snapshot")
-    sync_py = _extract_inline_py(sync_rebuild, "ensure_intact_snapshot")
-
     con = verify_pipeline.open_duckdb()
     try:
-        for label, script_py in (("release", rel_py), ("monthly_sync", sync_py)):
-            case_dir = tmp_path / label
-            cache_dir = case_dir / "data" / "cache" / "enrichments"
-            cache_dir.mkdir(parents=True)
-            assets_dir = case_dir / "boundaries_cache_assets"
-            assets_dir.mkdir(parents=True)
+        case_dir = tmp_path / "hydrate_case"
+        cache_dir = case_dir / "data" / "cache" / "enrichments"
+        cache_dir.mkdir(parents=True)
+        assets_dir = case_dir / "boundaries_cache_assets"
+        assets_dir.mkdir(parents=True)
 
-            country_sub = cache_dir / "country_subdivided.parquet"
-            vc_sub = cache_dir / "vice_county_subdivided.parquet"
-            vc_intact = cache_dir / "vice_county.parquet"
-            country_asset = assets_dir / "country.parquet"
-            for pq_path, code, name in (
-                (country_sub, "E92000001", "England"),
-                (vc_sub, "1", "West Cornwall"),
-                (vc_intact, "1", "West Cornwall"),
-                (country_asset, "E92000001", "England"),
-            ):
-                con.execute(f"""
-                    COPY (
-                        SELECT '{code}' AS entity_code, '{name}' AS entity_name,
-                               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
-                    ) TO '{pq_path}' (FORMAT PARQUET)
-                """)
+        country_sub = cache_dir / "country_subdivided.parquet"
+        vc_sub = cache_dir / "vice_county_subdivided.parquet"
+        vc_intact = cache_dir / "vice_county.parquet"
+        country_asset = assets_dir / "country.parquet"
+        for pq_path, code, name in (
+            (country_sub, "E92000001", "England"),
+            (vc_sub, "1", "West Cornwall"),
+            (vc_intact, "1", "West Cornwall"),
+            (country_asset, "E92000001", "England"),
+        ):
+            con.execute(f"""
+                COPY (
+                    SELECT '{code}' AS entity_code, '{name}' AS entity_name,
+                           ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
+                ) TO '{pq_path}' (FORMAT PARQUET)
+            """)
 
-            (case_dir / "enrichments.toml").write_text(
-                """
+        (case_dir / "enrichments.toml").write_text(
+            """
 [[enrichments]]
 domain = "country"
 name = "GB Countries"
@@ -935,82 +919,78 @@ code_column = "entity_code"
 name_column = "entity_name"
 licence = "GPL-3.0"
 """.strip()
-                + "\n"
-            )
-            (case_dir / "enrichment_snapshots.json").write_text(
-                json.dumps(
-                    {
-                        "schema_version": "1.0",
-                        "domains": {
-                            "country": {
-                                "sources": [{"source": "https://invalid.uk.agency.test/country"}],
-                                "subdivided": {
-                                    "filename": "country_subdivided.parquet",
-                                    "path": "data/cache/enrichments/country_subdivided.parquet",
-                                    "sha256": sha256_file(country_sub),
-                                },
-                                "intact": {
-                                    "filename": "country.parquet",
-                                    "path": "data/cache/enrichments/country.parquet",
-                                    "sha256": sha256_file(country_asset),
-                                },
+            + "\n"
+        )
+        (case_dir / "enrichment_snapshots.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": "1.0",
+                    "domains": {
+                        "country": {
+                            "sources": [{"source": "https://invalid.uk.agency.test/country"}],
+                            "subdivided": {
+                                "filename": "country_subdivided.parquet",
+                                "path": "data/cache/enrichments/country_subdivided.parquet",
+                                "sha256": sha256_file(country_sub),
                             },
-                            "vice_county": {
-                                "sources": [
-                                    {"source": "https://invalid.uk.agency.test/vice_county"}
-                                ],
-                                "subdivided": {
-                                    "filename": "vice_county_subdivided.parquet",
-                                    "path": "data/cache/enrichments/vice_county_subdivided.parquet",
-                                    "sha256": sha256_file(vc_sub),
-                                },
-                                "intact": {
-                                    "filename": "vice_county.parquet",
-                                    "path": "data/cache/enrichments/vice_county.parquet",
-                                    "sha256": sha256_file(vc_intact),
-                                },
+                            "intact": {
+                                "filename": "country.parquet",
+                                "path": "data/cache/enrichments/country.parquet",
+                                "sha256": sha256_file(country_asset),
                             },
                         },
-                    }
-                )
+                        "vice_county": {
+                            "sources": [{"source": "https://invalid.uk.agency.test/vice_county"}],
+                            "subdivided": {
+                                "filename": "vice_county_subdivided.parquet",
+                                "path": "data/cache/enrichments/vice_county_subdivided.parquet",
+                                "sha256": sha256_file(vc_sub),
+                            },
+                            "intact": {
+                                "filename": "vice_county.parquet",
+                                "path": "data/cache/enrichments/vice_county.parquet",
+                                "sha256": sha256_file(vc_intact),
+                            },
+                        },
+                    },
+                }
             )
+        )
 
-            requested_paths: list[str] = []
+        requested_paths: list[str] = []
 
-            class _Handler(http.server.SimpleHTTPRequestHandler):
-                def __init__(self, *args: Any, **kwargs: Any) -> None:
-                    super().__init__(*args, directory=str(assets_dir), **kwargs)
+        class _Handler(http.server.SimpleHTTPRequestHandler):
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                super().__init__(*args, directory=str(assets_dir), **kwargs)
 
-                def do_GET(self) -> None:
-                    requested_paths.append(self.path)
-                    super().do_GET()
+            def do_GET(self) -> None:
+                requested_paths.append(self.path)
+                super().do_GET()
 
-                def log_message(self, format: str, *args: Any) -> None:
-                    return
+            def log_message(self, format: str, *args: Any) -> None:
+                return
 
-            server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
-            try:
-                base_url = f"http://127.0.0.1:{server.server_address[1]}"
-                env = {**os.environ, "PYTHONPATH": str(repo_root)}
-                subprocess.run(
-                    [sys.executable, "-c", script_py, base_url],
-                    cwd=case_dir,
-                    env=env,
-                    check=True,
-                )
-            finally:
-                server.shutdown()
-                server.server_close()
-                thread.join(timeout=5)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            workspace = WorkspacePaths(case_dir)
+            base_url = f"http://127.0.0.1:{server.server_address[1]}"
+            hydrated = BoundarySnapshotStore(
+                workspace, release_base_url=base_url
+            ).hydrate_intact_snapshots()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
 
-            assert requested_paths == ["/country.parquet"]
-            hydrated_country = cache_dir / "country.parquet"
-            assert hydrated_country.exists()
-            assert sha256_file(hydrated_country) == sha256_file(country_asset)
-            verify_pipeline.check_boundary_snapshots(
-                con, ["country", "vice_county"], workspace=WorkspacePaths(case_dir)
-            )
+        hydrated_country = cache_dir / "country.parquet"
+        assert hydrated == [hydrated_country, vc_intact]
+        assert requested_paths == ["/country.parquet"]
+        assert hydrated_country.exists()
+        assert sha256_file(hydrated_country) == sha256_file(country_asset)
+        verify_pipeline.check_boundary_snapshots(
+            con, ["country", "vice_county"], workspace=workspace
+        )
     finally:
         con.close()

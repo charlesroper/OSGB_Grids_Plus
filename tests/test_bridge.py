@@ -1043,7 +1043,7 @@ def test_build_bridge_rejects_coverage_over_100_and_cached_slivers(con, tmp_path
     assert not out_pq.exists()
 
 
-def test_main_cli_parses_repeatable_domain_and_snapshots_index(con, tmp_path: Path):
+def _setup_cli_workspace(con, tmp_path: Path) -> tuple[WorkspacePaths, Path, Path]:
     workspace = WorkspacePaths(tmp_path)
     grids_dir = workspace.dist_dir
     grids_dir.mkdir()
@@ -1055,8 +1055,11 @@ def test_main_cli_parses_repeatable_domain_and_snapshots_index(con, tmp_path: Pa
             ) TO '{grids_dir / f"bng_grid_{res_label}.parquet"}' (FORMAT PARQUET)
         """)
 
-    gpkg_path = grids_dir / "osgb_grids.gpkg"
-    terrio.convert(str(grids_dir / "bng_grid_1km.parquet"), str(gpkg_path), nln="bng_grid_1km")
+    terrio.convert(
+        str(grids_dir / "bng_grid_1km.parquet"),
+        str(grids_dir / "osgb_grids.gpkg"),
+        nln="bng_grid_1km",
+    )
 
     sub_pq = tmp_path / "cli_dom_subdivided.parquet"
     _write_subdivided_snapshot(
@@ -1099,6 +1102,11 @@ name_column = "entity_name"
             }
         )
     )
+    return workspace, registry_path, snapshots_index_path
+
+
+def test_main_cli_parses_repeatable_domain_and_snapshots_index(con, tmp_path: Path):
+    workspace, registry_path, snapshots_index_path = _setup_cli_workspace(con, tmp_path)
     workspace.manifest_path.write_text("{}\n")
 
     build_bridge.main(
@@ -1353,63 +1361,7 @@ def test_update_manifest_raises_when_manifest_missing(tmp_path: Path):
 
 
 def test_main_cli_fails_without_printing_updated_when_manifest_missing(con, tmp_path: Path, capsys):
-    workspace = WorkspacePaths(tmp_path)
-    grids_dir = workspace.dist_dir
-    grids_dir.mkdir()
-    for res_label, size in build_bridge.RESOLUTIONS:
-        con.execute(f"""
-            COPY (
-                SELECT 'T1' AS bng_ref,
-                       ST_SetCRS(ST_MakeEnvelope(0, 0, {size}, {size}), 'EPSG:27700') AS geometry
-            ) TO '{grids_dir / f"bng_grid_{res_label}.parquet"}' (FORMAT PARQUET)
-        """)
-    terrio.convert(
-        str(grids_dir / "bng_grid_1km.parquet"),
-        str(grids_dir / "osgb_grids.gpkg"),
-        nln="bng_grid_1km",
-    )
-
-    sub_pq = tmp_path / "cli_dom_subdivided.parquet"
-    _write_subdivided_snapshot(
-        con,
-        sub_pq,
-        """
-        SELECT 'C01' AS entity_code, 'CLI Entity' AS entity_name,
-               ST_SetCRS(ST_MakeEnvelope(0, 0, 1000, 1000), 'EPSG:27700') AS geom
-        """,
-    )
-    registry_path = tmp_path / "enrichments.toml"
-    registry_path.write_text(
-        f"""
-[[enrichments]]
-domain = "cli_dom"
-name = "CLI Domain"
-source_type = "parquet"
-source = "{sub_pq}"
-cache_parquet = "{sub_pq}"
-code_column = "entity_code"
-name_column = "entity_name"
-""".strip()
-        + "\n"
-    )
-    snapshots_index_path = tmp_path / "enrichment_snapshots.json"
-    snapshots_index_path.write_text(
-        json.dumps(
-            {
-                "schema_version": "1.0",
-                "domains": {
-                    "cli_dom": {
-                        "fragments": 1,
-                        "max_vertices": 5,
-                        "subdivided": {
-                            "filename": sub_pq.name,
-                            "sha256": build_bridge.sha256_file(sub_pq),
-                        },
-                    }
-                },
-            }
-        )
-    )
+    workspace, registry_path, snapshots_index_path = _setup_cli_workspace(con, tmp_path)
 
     with pytest.raises(FileNotFoundError, match=r"manifest\.json"):
         build_bridge.main(

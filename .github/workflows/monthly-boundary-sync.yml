@@ -308,15 +308,7 @@ jobs:
           BUILT_AT=$(uv run python -c 'from datetime import datetime, timezone; print(datetime.now(timezone.utc).isoformat())')
           uv run build_grids.py --built-at "$BUILT_AT"
           uv run build_bridge.py --built-at "$BUILT_AT"
-          uv run python - "$BASE_URL" <<'PY'
-          import sys
-          from boundary_snapshots import BoundarySnapshotStore
-
-          store = BoundarySnapshotStore(release_base_url=sys.argv[1])
-          index = store.load_index()
-          for enrichment in store.load_enrichments():
-              store.ensure_intact_snapshot(enrichment, snapshot_index=index)
-          PY
+          uv run python -c 'import sys; from boundary_snapshots import BoundarySnapshotStore; BoundarySnapshotStore(release_base_url=sys.argv[1]).hydrate_intact_snapshots()' "$BASE_URL"
           uv run build_cartography.py --built-at "$BUILT_AT"
           uv run ci_sync.py generate-metadata --repo "$REPO"
           echo "::endgroup::"

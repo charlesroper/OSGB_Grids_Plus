@@ -233,7 +233,7 @@ def check_manifest_hashes(*, workspace: WorkspacePaths) -> None:
                 f"manifest.json outputs.{name} licence must be {VICE_COUNTY_LICENCE!r}"
             )
         else:
-            assert licence != VICE_COUNTY_LICENCE, (
+            assert licence.strip() != VICE_COUNTY_LICENCE, (
                 f"manifest.json outputs.{name} must not declare {VICE_COUNTY_LICENCE!r}"
             )
         _assert_sha256(
@@ -429,7 +429,6 @@ def check_boundary_snapshots(
             domain=domain_name,
             kind="intact",
         )
-        _assert_store_check(store.validate_intact_snapshot, con, intact_path)
         _assert_sha256(
             intact_path,
             _assert_store_check(
@@ -440,6 +439,7 @@ def check_boundary_snapshots(
             ),
             str(index_path),
         )
+        _assert_store_check(store.validate_intact_snapshot, con, intact_path)
         print(
             f"  [PASS] {sub_path}: EPSG:27700 | max {max_pts} vertices/fragment | SHA-256 parity OK"
         )

@@ -404,6 +404,18 @@ class BoundarySnapshotStore:
         )
         return intact_path
 
+    def hydrate_intact_snapshots(
+        self,
+        *,
+        registry_path: Path | None = None,
+        snapshots_index_path: Path | None = None,
+    ) -> list[Path]:
+        index = self.load_index(snapshots_index_path)
+        return [
+            self.ensure_intact_snapshot(enrichment, snapshot_index=index)
+            for enrichment in self.load_enrichments(registry_path)
+        ]
+
     def ensure_subdivided_snapshot(
         self,
         con: duckdb.DuckDBPyConnection,
@@ -492,7 +504,9 @@ class BoundarySnapshotStore:
             raise ValueError(f"{path}: max_vertices={max_vertices} exceeds 256 limit")
         return int(max_vertices)
 
-    def validate_subdivided_snapshot(self, con: duckdb.DuckDBPyConnection, path: Path) -> int:
+    def _validate_subdivided_stats(
+        self, con: duckdb.DuckDBPyConnection, path: Path
+    ) -> tuple[int, int]:
         if not path.exists() or path.stat().st_size <= 0:
             raise ValueError(f"Missing subdivided Boundary Snapshot: {path}")
         self.validate_geoparquet_crs(con, path)
@@ -503,7 +517,11 @@ class BoundarySnapshotStore:
         fragments, max_vertices = row
         if fragments <= 0 or max_vertices is None:
             raise ValueError(f"{path}: subdivided snapshot is empty (0 fragments)")
-        return self._check_max_vertices(path, max_vertices)
+        return int(fragments), self._check_max_vertices(path, max_vertices)
+
+    def validate_subdivided_snapshot(self, con: duckdb.DuckDBPyConnection, path: Path) -> int:
+        _fragments, max_vertices = self._validate_subdivided_stats(con, path)
+        return max_vertices
 
     def validate_intact_snapshot(self, con: duckdb.DuckDBPyConnection, path: Path) -> int:
         if not path.exists() or path.stat().st_size <= 0:
@@ -525,16 +543,5 @@ class BoundarySnapshotStore:
         sub_pq: Path,
     ) -> tuple[int, int, int]:
         entity_count = self.validate_intact_snapshot(con, intact_pq)
-        if not sub_pq.exists() or sub_pq.stat().st_size <= 0:
-            raise ValueError(f"{sub_pq}: subdivided snapshot is missing or empty")
-        self.validate_geoparquet_crs(con, sub_pq)
-
-        stats_row = con.execute(
-            f"SELECT COUNT(*), MAX(ST_NPoints(geom)) FROM read_parquet('{sub_pq}')"
-        ).fetchone()
-        assert stats_row is not None
-        fragments, max_verts = stats_row
-        if fragments <= 0 or max_verts is None:
-            raise ValueError(f"{sub_pq}: subdivided snapshot is empty (0 fragments)")
-        max_vertices = self._check_max_vertices(sub_pq, max_verts)
-        return entity_count, int(fragments), max_vertices
+        fragments, max_vertices = self._validate_subdivided_stats(con, sub_pq)
+        return entity_count, fragments, max_vertices
