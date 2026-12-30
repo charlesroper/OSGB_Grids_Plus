@@ -3,9 +3,12 @@ name: Deploy GitHub Pages site
 on:
   push:
     branches: [main]
-    # Avoid racing release.yml on manifest.json-only pushes; workflow_run deploys after release.
+    # Avoid racing release.yml on sync metadata and SVG pushes; workflow_run deploys after release.
     paths-ignore:
       - 'manifest.json'
+      - 'enrichment_snapshots.json'
+      - 'datapackage.json'
+      - 'docs/assets/*.svg'
   workflow_dispatch:
   workflow_run:
     workflows: ["CalVer Dataset Release"]

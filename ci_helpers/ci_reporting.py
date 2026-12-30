@@ -373,7 +373,7 @@ def render_step_summary(
         "no_diff": "Upstream probes saw metadata activity, but built hashes matched `main`.",
         "pr_updated": "Updated staged Boundary Snapshots and refreshed the monthly sync pull request.",
         "partial_failure": "Updated healthy Domains in the pull request and logged `pipeline-alert` issues for failed Domains.",
-        "failed": "Pipeline stopped because verification or all requested downloads failed.",
+        "failed": "Pipeline stopped because a workflow step, download, or verification failed.",
         "published": "Promoted Boundary Snapshots, rebuilt dataset files from saved boundaries, and published the release.",
         "benchmark_done": "Ran the DuckDB spatial join benchmark against `boundaries-cache`.",
     }

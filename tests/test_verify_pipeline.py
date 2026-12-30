@@ -127,6 +127,10 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
 ):
     out_pq = tmp_path / "out.parquet"
     out_pq.write_bytes(b"parquet-bytes")
+    cache_pq = tmp_path / "gb_12nm_subdivided.parquet"
+    cache_pq.write_bytes(b"cache-bytes")
+    raw_meta = tmp_path / "boundary_sources.json"
+    raw_meta.write_text('{"os_boundary_line": {}}\n')
     snap_idx = tmp_path / "enrichment_snapshots.json"
     snap_idx.write_text("{}\n")
     reg_toml = tmp_path / "enrichments.toml"
@@ -142,6 +146,12 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
         "download_url": "https://github.com/owner/repo/releases/latest/download/",
         "crs": "EPSG:27700",
         "licence": "CC-BY-4.0",
+        "boundary_cache": {
+            "path": str(cache_pq),
+            "sha256": _sha256(cache_pq),
+            "boundary_sources_path": str(raw_meta),
+            "boundary_sources_sha256": _sha256(raw_meta),
+        },
         "outputs": {
             spec.key: {"path": str(out_pq), "sha256": _sha256(out_pq)}
             for spec in RELEASE_ASSETS
@@ -197,6 +207,34 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
     del manifest_data["enrichments"]["snapshot_index_sha256"]
     manifest_path.write_text(json.dumps(manifest_data))
     with pytest.raises(AssertionError, match="missing snapshot_index_sha256"):
+        verify_pipeline.check_manifest_hashes(workspace=workspace)
+
+    # Boundary cache and boundary source metadata digests are required and checked
+    manifest_data["enrichments"]["snapshot_index_sha256"] = _sha256(snap_idx)
+    manifest_path.write_text(json.dumps({**manifest_data, "boundary_cache": {}}))
+    with pytest.raises(AssertionError, match="boundary_cache"):
+        verify_pipeline.check_manifest_hashes(workspace=workspace)
+
+    missing_source_digest = json.loads(json.dumps(manifest_data))
+    missing_source_digest["boundary_cache"].pop("boundary_sources_sha256")
+    manifest_path.write_text(json.dumps(missing_source_digest))
+    with pytest.raises(AssertionError, match="boundary_sources_sha256"):
+        verify_pipeline.check_manifest_hashes(workspace=workspace)
+
+    missing_cache_digest = json.loads(json.dumps(manifest_data))
+    missing_cache_digest["boundary_cache"].pop("sha256")
+    manifest_path.write_text(json.dumps(missing_cache_digest))
+    with pytest.raises(AssertionError, match="sha256"):
+        verify_pipeline.check_manifest_hashes(workspace=workspace)
+
+    manifest_path.write_text(json.dumps(manifest_data))
+    raw_meta.write_text('{"tampered": true}\n')
+    with pytest.raises(AssertionError, match="SHA-256 mismatch.*boundary_sources"):
+        verify_pipeline.check_manifest_hashes(workspace=workspace)
+
+    raw_meta.write_text('{"os_boundary_line": {}}\n')
+    cache_pq.write_bytes(b"tampered-cache")
+    with pytest.raises(AssertionError, match="SHA-256 mismatch.*boundary_cache"):
         verify_pipeline.check_manifest_hashes(workspace=workspace)
 
 

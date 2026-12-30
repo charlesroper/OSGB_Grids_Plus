@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -430,12 +431,16 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
     snapshots_index_path.write_text(json.dumps(snap_data))
     workspace.manifest_path.write_text("{}\n")
 
+    built_at = "2026-11-30T23:45:00+00:00"
+    expected_ts = "2026-11-30T23:45:00.000Z"
     build_bridge.main(
         [
             "--registry",
             str(registry_path),
             "--snapshots-index",
             str(snapshots_index_path),
+            "--built-at",
+            built_at,
         ],
         workspace=workspace,
     )
@@ -504,10 +509,20 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
                 "(ONS), Natural England, Natural Resources Wales (NRW), and NatureScot data "
                 "© Crown copyright and database right 2026, licensed under OGL-UK-3.0."
             ),
-            "version": md["version"],
+            "version": "2026.11",
         }
-        assert md["version"]
+        bridge_time = gcon.execute(
+            "SELECT last_change FROM gpkg_contents WHERE table_name = 'bng_admin_bridge'"
+        ).fetchone()[0]
+        assert bridge_time == expected_ts
+        metadata_time = gcon.execute("SELECT timestamp FROM gpkg_metadata_reference").fetchone()[0]
+        assert metadata_time == expected_ts
     assert terrio.validate_gpkg(gpkg_path)["valid"]
+
+    bridge_kv = verify_pipeline.check_parquet_kv_metadata(
+        con, workspace.bridge_parquet, expected_licence="CC-BY-4.0"
+    )
+    assert bridge_kv["version"] == "2026.11"
 
     vc_gpkg = workspace.vice_county_gpkg_path
     assert vc_gpkg.exists()
@@ -523,6 +538,14 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
         assert vcon.execute('SELECT COUNT(*) FROM "bng_admin_bridge_vice_county"').fetchone()[
             0
         ] == len(build_bridge.RESOLUTIONS)
+        vc_times = {
+            row[0] for row in vcon.execute("SELECT last_change FROM gpkg_contents").fetchall()
+        }
+        assert vc_times == {expected_ts}
+        vc_metadata_time = vcon.execute("SELECT timestamp FROM gpkg_metadata_reference").fetchone()[
+            0
+        ]
+        assert vc_metadata_time == expected_ts
 
     primary_rows = con.execute(
         f"SELECT domain, COUNT(*) FROM read_parquet('{workspace.bridge_parquet}') GROUP BY domain"
@@ -552,6 +575,7 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
     ]
 
     manifest = json.loads(workspace.manifest_path.read_text())
+    assert manifest["built_at"] == built_at
     assert manifest["outputs"]["bng_admin_bridge"]["rows"] == len(build_bridge.RESOLUTIONS)
     assert manifest["outputs"]["bng_admin_bridge_vice_county"]["rows"] == len(
         build_bridge.RESOLUTIONS
@@ -564,7 +588,77 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
     assert vc_gpkg_meta["size_bytes"] == vc_gpkg.stat().st_size
     assert vc_gpkg_meta["sha256"] == build_bridge.sha256_file(vc_gpkg)
     assert vc_gpkg_meta["gpkg_registration_method"] in ("terrio", "sqlite3")
-    assert isinstance(vc_gpkg_meta["gpkg_build_seconds"], float)
+    assert "gpkg_build_seconds" not in vc_gpkg_meta
+    assert "gpkg_registration_seconds" not in manifest["outputs"]["bng_admin_bridge"]
+    for domain_meta in manifest["enrichments"]["domains"].values():
+        assert "join_seconds" not in domain_meta
+        assert "hydrate_seconds" not in domain_meta
+        assert "hydrated" not in domain_meta
+
+    first_manifest = workspace.manifest_path.read_bytes()
+    first_gpkg = gpkg_path.read_bytes()
+    first_vc_gpkg = vc_gpkg.read_bytes()
+    build_bridge.main(
+        [
+            "--registry",
+            str(registry_path),
+            "--snapshots-index",
+            str(snapshots_index_path),
+            "--built-at",
+            built_at,
+        ],
+        workspace=workspace,
+    )
+    assert workspace.manifest_path.read_bytes() == first_manifest
+    assert gpkg_path.read_bytes() == first_gpkg
+    assert vc_gpkg.read_bytes() == first_vc_gpkg
+
+    next_year_ts = "2027-03-15T12:00:00+00:00"
+    build_bridge.main(
+        [
+            "--registry",
+            str(registry_path),
+            "--snapshots-index",
+            str(snapshots_index_path),
+            "--built-at",
+            next_year_ts,
+        ],
+        workspace=workspace,
+    )
+    bridge_kv_2027 = verify_pipeline.check_parquet_kv_metadata(
+        con, workspace.bridge_parquet, expected_licence="CC-BY-4.0"
+    )
+    assert bridge_kv_2027["version"] == "2027.03"
+    assert (
+        "© Crown copyright and database right 2027, licensed under OGL-UK-3.0."
+        in (bridge_kv_2027["attribution"])
+    )
+    assert "2026" not in bridge_kv_2027["attribution"]
+
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        md_2027 = json.loads(gcon.execute("SELECT metadata FROM gpkg_metadata").fetchone()[0])
+    assert md_2027["version"] == "2027.03"
+    assert (
+        "© Crown copyright and database right 2027, licensed under OGL-UK-3.0."
+        in (md_2027["attribution"])
+    )
+    assert "2026" not in md_2027["attribution"]
+
+    first_2027_gpkg = gpkg_path.read_bytes()
+    first_2027_bridge = workspace.bridge_parquet.read_bytes()
+    build_bridge.main(
+        [
+            "--registry",
+            str(registry_path),
+            "--snapshots-index",
+            str(snapshots_index_path),
+            "--built-at",
+            next_year_ts,
+        ],
+        workspace=workspace,
+    )
+    assert gpkg_path.read_bytes() == first_2027_gpkg
+    assert workspace.bridge_parquet.read_bytes() == first_2027_bridge
 
 
 def test_benchmark_subdivide_verifies_parity_and_computes_speedup(con, tmp_path: Path):
@@ -1075,11 +1169,13 @@ def test_build_vice_county_gpkg_builds_layers_indexes_and_metadata(con, tmp_path
         ) TO '{bridge_pq}' (FORMAT PARQUET)
     """)
 
+    built_at = datetime(2026, 11, 30, 23, 45, tzinfo=timezone.utc)
     method, boundary_rows = build_bridge.build_vice_county_gpkg(
         boundaries_pq,
         bridge_pq,
         gpkg_path,
         source_url="https://example.test/vice_county.shp",
+        built_at=built_at,
     )
     assert method in ("terrio", "sqlite3")
     assert boundary_rows == 2
@@ -1151,46 +1247,83 @@ def test_build_vice_county_gpkg_builds_layers_indexes_and_metadata(con, tmp_path
         assert md["source"] == "https://example.test/vice_county.shp"
         assert "Biological Records Centre" in md["attribution"]
         assert md["crs"] == "EPSG:27700"
+        assert md["version"] == "2026.11"
+        contents_times = {
+            row[0] for row in gcon.execute("SELECT last_change FROM gpkg_contents").fetchall()
+        }
+        assert contents_times == {"2026-11-30T23:45:00.000Z"}
+        md_time = gcon.execute("SELECT timestamp FROM gpkg_metadata_reference").fetchone()[0]
+        assert md_time == "2026-11-30T23:45:00.000Z"
     assert terrio.validate_gpkg(gpkg_path)["valid"]
+    first_bytes = gpkg_path.read_bytes()
+    build_bridge.build_vice_county_gpkg(
+        boundaries_pq,
+        bridge_pq,
+        gpkg_path,
+        source_url="https://example.test/vice_county.shp",
+        built_at=built_at,
+    )
+    assert gpkg_path.read_bytes() == first_bytes
 
 
-def test_update_manifest_preserves_join_seconds_on_cache_reuse(tmp_path: Path):
+def test_update_manifest_uses_explicit_timestamp_and_omits_runtime_telemetry(tmp_path: Path):
     workspace = WorkspacePaths(tmp_path)
     workspace.dist_dir.mkdir(parents=True)
     workspace.bridge_parquet.write_bytes(b"bridge")
     workspace.enrichments_path.write_text("enrichments = []\n")
-    workspace.manifest_path.write_text(
-        json.dumps(
-            {
-                "enrichments": {
-                    "domains": {
-                        "country": {
-                            "cache_sha256": "abc123",
-                            "join_seconds": 32.251,
-                        }
-                    }
-                }
-            }
-        )
-    )
+    workspace.manifest_path.write_text("{}\n")
+    built_at = datetime(2026, 11, 30, 23, 45, tzinfo=timezone.utc)
 
-    build_bridge.update_manifest(
-        {
-            "total_rows": 1,
-            "vice_county_rows": 0,
-            "entities_rows": 0,
-            "domains": {
-                "country": {
-                    "cache_sha256": "abc123",
-                    "join_seconds": 0.0,
-                }
-            },
+    telemetry = {
+        "total_rows": 1,
+        "vice_county_rows": 0,
+        "entities_rows": 0,
+        "domains": {
+            "country": {
+                "domain": "country",
+                "cache_sha256": "abc123",
+                "hydrated": True,
+                "hydrate_seconds": 1.25,
+                "join_seconds": 32.251,
+            }
         },
+    }
+    build_bridge.update_manifest(
+        telemetry,
         "terrio",
-        0.5,
         workspace=workspace,
         registry_path=workspace.enrichments_path,
         snapshots_index_path=workspace.snapshots_index_path,
+        built_at=built_at,
     )
-    updated = json.loads(workspace.manifest_path.read_text())
-    assert updated["enrichments"]["domains"]["country"]["join_seconds"] == 32.251
+    first = workspace.manifest_path.read_bytes()
+    updated = json.loads(first.decode())
+    assert updated["built_at"] == "2026-11-30T23:45:00+00:00"
+    assert updated["enrichments"]["domains"]["country"] == {
+        "domain": "country",
+        "cache_sha256": "abc123",
+    }
+    assert "gpkg_registration_seconds" not in updated["outputs"]["bng_admin_bridge"]
+
+    telemetry["domains"]["country"]["join_seconds"] = 0.0
+    telemetry["domains"]["country"]["hydrate_seconds"] = 0.0
+    build_bridge.update_manifest(
+        telemetry,
+        "terrio",
+        workspace=workspace,
+        registry_path=workspace.enrichments_path,
+        snapshots_index_path=workspace.snapshots_index_path,
+        built_at=built_at,
+    )
+    assert workspace.manifest_path.read_bytes() == first
+
+    z_built_at = "2026-11-30T23:45:00Z"
+    build_bridge.update_manifest(
+        telemetry,
+        "terrio",
+        workspace=workspace,
+        registry_path=workspace.enrichments_path,
+        snapshots_index_path=workspace.snapshots_index_path,
+        built_at=z_built_at,
+    )
+    assert json.loads(workspace.manifest_path.read_text())["built_at"] == z_built_at

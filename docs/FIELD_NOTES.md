@@ -670,3 +670,53 @@ On macOS with Python 3.14 and DuckDB 2.0.1, peak Python allocations measured by 
 ### 5. Gotchas & Edge Cases
 
 This measurement excludes native allocations and uses synthetic rows. Actual memory depends on row width. The regression test forces a one-row batch and checks that SQLite inserts the first row before DuckDB fetches the second.
+
+---
+
+## Issue #44 — Release Integrity Integration, Deterministic Rebuild & Verification
+
+### 1. The Engineering Problem & Why It Matters
+
+Spec #37 changed the release contract across Promotion, snapshot publication, deterministic builds, pinned release metadata and draft-then-**Latest** publishing. The final integration ticket must prove those changes work together and that repository-root metadata matches the rebuilt files. Before this rebuild, root `manifest.json` omitted the boundary source metadata digest and contained wall-clock telemetry fields (`build_seconds`, `join_seconds`, `gpkg_registration_seconds`). Repeated rebuilds therefore produced different manifest bytes and GeoPackage hashes, and **Promotion** lacked a digest for `boundary_sources.json`. A deterministic local rebuild with one explicit timestamp closes those gaps and gives the next release a passing drift gate.
+
+### 2. Concept Primer
+
+- **Deterministic Build Timestamp:** `build_grids.py --built-at` and `build_bridge.py --built-at` receive the same UTC timestamp. Parquet `version`, GeoPackage metadata version, layer change times, metadata reference timestamps and fallback attribute timestamps derive from it, so `YYYY.0M` stays fixed across a month boundary.
+- **Boundary Cache Allowlist:** `manifest.json` `boundary_cache` now records both `sha256` for `gb_12nm_subdivided.parquet` and `boundary_sources_sha256` for `boundary_sources.json`. **Promotion** combines those digests with `enrichment_snapshots.json` to validate every staged **Release Asset** before upload.
+- **Root and Pinned Metadata:** Root `datapackage.json` uses **Latest** download URLs, while the release-attached `datapackage.json` uses URLs pinned to its **CalVer** tag. Root `dist/SHA256SUMS` hashes 14 core assets plus root `datapackage.json`; release `SHA256SUMS` hashes the same core assets plus the pinned release descriptor.
+- **Drift Gate:** `ci_sync.py check-release-drift` compares rebuilt `manifest.json` byte-for-byte with committed root metadata and checks every core asset hash and size before publishing can start.
+
+### 3. Implementation & Tradeoffs
+
+- Reused committed `manifest.json` `built_at` (`2026-12-29T00:19:33.619221+00:00`) for both build commands, keeping dataset version `2026.12`. Local bridge caches existed, but the rebuilt grid files had newer mtimes, so `build_bridge.py` reran all seven **Domain** joins and wrote both GeoPackages into an empty `dist/`.
+- `build_grids.py` recorded `boundary_cache.boundary_sources_path` and `boundary_cache.boundary_sources_sha256`; `manifest.json` kept stable provenance, hashes, row counts and per-Domain cache metadata without wall-clock telemetry. `ci_sync.py generate-metadata --repo charlesroper/OSGB_Grids_Plus` regenerated root `datapackage.json` and `dist/SHA256SUMS` with **Latest** URLs.
+- All seven Grid Tile Parquet files and both bridge Parquet files kept their previous hashes because the source data and `2026.12` version were unchanged. Both GeoPackage hashes changed because deterministic timestamps replaced wall-clock layer and metadata times; root metadata was updated to match those exact bytes.
+- `verify_pipeline.py` now checks both boundary cache digests plus root manifest, datapackage and checksum parity. The full pytest suite covers Promotion validation and cleanup, transactional snapshot staging, pinned release metadata, draft-then-**Latest** publishing, workflow step order and drift gate behaviour.
+
+### 4. Empirical Telemetry
+
+Measured on the local rebuild host (Linux, Python `3.14.10`, DuckDB `2.0.1`, Terrio `0.16.0`; 3.4 GiB RAM container with 8 GiB swap):
+
+| Metric | Value |
+| --- | --- |
+| Build timestamp (`--built-at`) | `2026-12-29T00:19:33.619221+00:00` (`YYYY.0M` = `2026.12`) |
+| `build_grids.py` | `48.76 s` pipeline (`52 s` wall), `506,866` tiles across 7 layers |
+| `build_bridge.py` | `216.95 s` pipeline (`221 s` wall); joins `176.94 s`, `osgb_grids.gpkg` registration `22.94 s`, vice-county GPKG `8.12 s` |
+| Bridge rows / **Entities** | `1,464,606` permissive bridge rows; `346,955` `vice_county` rows; `1,057` entities |
+| `ci_sync.py generate-metadata` | about `3 s` wall; root `datapackage.json` `26,828` B, `dist/SHA256SUMS` `1,322` B (`15` entries) |
+| `verify_pipeline.py` | `106 s`; `ALL VERIFICATION CHECKS PASSED.` |
+| `uv run pytest` | `218 passed` in `146.67 s` |
+| `manifest.json` | `9,537` B; SHA-256 `2c2fcd5ff738248733a259d07d495d46693195b89e4760191f3684f1ba3d98e1` |
+| `manifest.json` `boundary_sources_sha256` | `4584b3b38d95e8798339aabab7f3ed07b8e3d3326f5a31fca560b3fdad7d606c` |
+| `datapackage.json` | `26,828` B; SHA-256 `442d673707be0bfe4170c449f9147b4eaf8bb0167766d698cfd9afd5bfd4e2d0` |
+| `osgb_grids.gpkg` | `308,666,368` B; SHA-256 `4df741922aae0fbdf7c9a0bc3f518ef568c2c8aa085b7550f252879c154bbb8a` |
+| `osgb_vice_counties.gpkg` | `92,934,144` B; SHA-256 `c0fac6b9a1154870b6d00eb74ea13c6998b3ec3007928a679a0dd8a2b98550c9` |
+
+### 5. Gotchas & Edge Cases
+
+1. **Dataset Version and Release Tag Month:** Dataset `version` and GeoPackage timestamps follow committed `built_at`, but `ci_sync.py next-calver` still chooses the release tag month from the current UTC month. A rebuild in a later month keeps the committed dataset version inside files while publishing a new month's **CalVer** tag.
+2. **GeoPackage Rebuilds Change Hashes:** Deterministic GeoPackage timestamps produce different bytes from the earlier wall-clock build even when Parquet payloads are byte-identical. Regenerate root `manifest.json`, `datapackage.json` and `dist/SHA256SUMS` together, then run `verify_pipeline.py`; otherwise hash checks fail.
+3. **Wall-Clock Telemetry Is Output Only:** `manifest.json` no longer records build or join durations, so repeated deterministic builds keep identical manifest bytes. Timings appear in command output and engineering notes instead.
+4. **Bridge Cache Reuse Conditions:** `build_bridge.py` reuses cached per-**Domain** bridge Parquet only when its mtime is at least the grid input mtime. A fresh local rebuild refreshes grid files and reruns every join; release runners compute joins from hydrated boundary caches in a temporary directory.
+5. **Pinned Checksum Boundary:** Release `SHA256SUMS` hashes the release-attached pinned `datapackage.json`, not the root **Latest** descriptor. Root `dist/SHA256SUMS` hashes root `datapackage.json`. Keep those files separate during local checks.
+6. **Sequential Verification on Constrained Hosts:** `verify_pipeline.py` took `106 s` and the full test suite `146.67 s` on a 3.4 GiB container. Run rebuild, verification and tests sequentially to avoid memory contention.

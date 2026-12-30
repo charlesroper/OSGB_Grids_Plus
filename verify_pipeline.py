@@ -202,6 +202,22 @@ def check_manifest_hashes(*, workspace: WorkspacePaths) -> None:
     assert extent == "gb_12nm", (
         f"manifest.json extent={extent!r}; rebuild default GB 12NM extent before verify_pipeline.py"
     )
+    boundary_cache = manifest.get("boundary_cache")
+    assert isinstance(boundary_cache, dict), "manifest.json missing boundary_cache"
+    for key in ("path", "sha256", "boundary_sources_path", "boundary_sources_sha256"):
+        assert isinstance(boundary_cache.get(key), str) and boundary_cache[key], (
+            f"manifest.json boundary_cache missing {key}"
+        )
+    _assert_sha256(
+        workspace.resolve_path(Path(boundary_cache["path"])),
+        boundary_cache["sha256"],
+        "manifest.json boundary_cache",
+    )
+    _assert_sha256(
+        workspace.resolve_path(Path(boundary_cache["boundary_sources_path"])),
+        boundary_cache["boundary_sources_sha256"],
+        "manifest.json boundary_cache.boundary_sources",
+    )
     outputs = manifest.get("outputs", {})
     for spec in RELEASE_ASSETS:
         if spec.location == "dist":

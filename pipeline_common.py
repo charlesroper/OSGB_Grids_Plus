@@ -122,8 +122,13 @@ UPSTREAM_PUBLISHERS: dict[str, str] = {
 }
 
 
-def upstream_attribution(publishers: tuple[str, ...]) -> str:
+def upstream_attribution(
+    publishers: tuple[str, ...],
+    *,
+    built_at: datetime | str | None = None,
+) -> str:
     """Format the upstream attribution statement for the given publishers."""
+    year = parse_utc_timestamp(built_at).year
     names = (
         publishers[0]
         if len(publishers) == 1
@@ -131,7 +136,7 @@ def upstream_attribution(publishers: tuple[str, ...]) -> str:
     )
     return (
         f"{ATTRIBUTION_PREFIX} Contains {names} data "
-        f"© Crown copyright and database right 2026, licensed under {OGL_UK_LICENCE}."
+        f"© Crown copyright and database right {year}, licensed under {OGL_UK_LICENCE}."
     )
 
 
@@ -514,9 +519,27 @@ def collect_upstream_sources(
     return sources
 
 
-def dataset_version() -> str:
+def parse_utc_timestamp(value: datetime | str | None = None) -> datetime:
+    """Resolve an explicit UTC build timestamp, or the current UTC time when omitted."""
+    if value is None:
+        return datetime.now(timezone.utc)
+    ts = value if isinstance(value, datetime) else datetime.fromisoformat(value)
+    if ts.tzinfo is None:
+        raise ValueError("Build timestamp must include a UTC offset")
+    return ts.astimezone(timezone.utc)
+
+
+def format_utc_timestamp(value: datetime | str | None = None) -> str:
+    """Preserve an accepted UTC timestamp spelling, or format the current UTC time."""
+    if value is None:
+        return datetime.now(timezone.utc).isoformat()
+    parse_utc_timestamp(value)
+    return value if isinstance(value, str) else value.isoformat()
+
+
+def dataset_version(timestamp: datetime | str | None = None) -> str:
     """Return the UTC CalVer series (YYYY.0M); release.yml computes the MICRO tag post-build."""
-    ts = datetime.now(timezone.utc)
+    ts = parse_utc_timestamp(timestamp)
     return f"{ts.year}.{ts.month:02d}"
 
 

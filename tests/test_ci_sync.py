@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 import ci_helpers.hf_mirror as hf_mirror
@@ -17,6 +22,8 @@ from tests.ci_fixtures import (
     forbid_side_effects,
     make_manifest,
     make_snapshots,
+    setup_drift_fixture,
+    setup_promotion_metadata,
     setup_release_fixture,
 )
 from tests.github_fake import FakeGitHubAdapter
@@ -111,6 +118,17 @@ def test_workflows_contain_required_triggers_permissions_and_safeguards():
     ci_yml = (repo_root / ".github" / "workflows" / "ci.yml").read_text()
     assert "uv sync --dev --group publish" in ci_yml
 
+    sync_parsed = yaml.safe_load(sync_yml)
+    sync_triggers = sync_parsed[True]
+    assert sync_triggers["pull_request"] == {"types": ["closed"], "branches": ["main"]}
+    assert "github.event_name != 'pull_request'" in sync_parsed["jobs"]["benchmark"]["if"]
+    assert "github.event_name != 'pull_request'" in sync_parsed["jobs"]["sync"]["if"]
+    cleanup_job = sync_parsed["jobs"]["cleanup-staging"]
+    assert "github.event_name == 'pull_request'" in cleanup_job["if"]
+    assert "github.event.pull_request.merged == false" in cleanup_job["if"]
+    assert "github.head_ref == 'sync/monthly-boundaries'" in cleanup_job["if"]
+    assert "ci_sync.py cleanup-staging" in sync_yml
+
     rel_parsed = yaml.safe_load(release_yml)
     assert rel_parsed["jobs"]["release"]["outputs"]["tag"] == "${{ steps.publish.outputs.tag }}"
     hf_job = rel_parsed["jobs"]["sync-huggingface"]
@@ -124,6 +142,243 @@ def test_workflows_contain_required_triggers_permissions_and_safeguards():
     assert "ci_reporting.render_data_diff_markdown(" in sync_yml
     assert "osgb_grids.gpkg" not in release_yml
     assert "skipped" in release_yml
+
+
+def test_monthly_sync_summary_reports_failed_on_crashes_and_preserves_statuses(tmp_path: Path):
+    repo_root = Path(__file__).resolve().parent.parent
+    sync_parsed = yaml.safe_load(
+        (repo_root / ".github" / "workflows" / "monthly-boundary-sync.yml").read_text()
+    )
+    steps = sync_parsed["jobs"]["sync"]["steps"]
+    probe_step = next(s for s in steps if s.get("id") == "probe")
+    rebuild_step = next(s for s in steps if s.get("id") == "rebuild")
+    summary_step = next(s for s in steps if s.get("name") == "Write rich STE-80 step summary")
+
+    assert summary_step["if"] == "always()"
+    assert "STATUS=no_changes" not in probe_step["run"].split("uv run check_upstream.py")[0]
+    assert 'echo "STATUS=failed" > /tmp/sync/state.env' in probe_step["run"]
+    assert summary_step.get("env", {}).get("PROBE_OUTCOME") == "${{ steps.probe.outcome }}"
+    assert summary_step.get("env", {}).get("REBUILD_OUTCOME") == "${{ steps.rebuild.outcome }}"
+    assert rebuild_step["if"] == "steps.probe.outputs.has_changes == 'true'"
+    for cmd in (
+        'uv run build_grids.py --built-at "$BUILT_AT"',
+        'uv run build_bridge.py --built-at "$BUILT_AT"',
+        'uv run build_cartography.py --built-at "$BUILT_AT"',
+    ):
+        assert cmd in rebuild_step["run"]
+
+    # Exercise the probe step's inline Python status writer directly.
+    probe_py = probe_step["run"].split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
+    for case, payload, expected_status in (
+        (
+            "probe_no_changes",
+            {"has_changes": False, "boundaries_changed": False, "probe_errors": []},
+            "STATUS=no_changes",
+        ),
+        (
+            "probe_has_changes",
+            {"has_changes": True, "boundaries_changed": False, "probe_errors": []},
+            "STATUS=failed",
+        ),
+    ):
+        case_dir = tmp_path / case
+        case_dir.mkdir(parents=True, exist_ok=True)
+        (case_dir / "probe.json").write_text(json.dumps(payload))
+        (case_dir / "failures.json").write_text("[]")
+        (case_dir / "alert_urls.json").write_text("[]")
+        (case_dir / "state.env").write_text("STATUS=failed\n")
+        gh_out = case_dir / "github_output.txt"
+        gh_out.write_text("")
+        subprocess.run(
+            [sys.executable, "-c", probe_py.replace("/tmp/sync", str(case_dir))],
+            cwd=repo_root,
+            env={
+                **os.environ,
+                "GITHUB_REPOSITORY": "charlesroper/OSGB_Grids_Plus",
+                "RUN_URL": "https://example.test/runs/1",
+                "GITHUB_OUTPUT": str(gh_out),
+            },
+            check=True,
+        )
+        state_lines = (case_dir / "state.env").read_text().strip().splitlines()
+        assert state_lines[-1] == expected_status
+
+    def _run_summary(
+        name: str,
+        *,
+        probe_outcome: str,
+        rebuild_outcome: str,
+        state_lines: list[str] | None = None,
+    ) -> str:
+        run_dir = tmp_path / name
+        sync_dir = run_dir / "sync"
+        sync_dir.mkdir(parents=True, exist_ok=True)
+        if state_lines is not None:
+            (sync_dir / "state.env").write_text("\n".join(state_lines) + "\n")
+        summary_file = run_dir / "summary.md"
+        script = (
+            summary_step["run"]
+            .replace("/tmp/sync", str(sync_dir))
+            .replace("${{ github.repository }}", "charlesroper/OSGB_Grids_Plus")
+            .replace("uv run python", f'"{sys.executable}"')
+            .replace("uv run ci_sync.py", f'"{sys.executable}" "{repo_root / "ci_sync.py"}"')
+        )
+        env = {
+            **os.environ,
+            "GITHUB_STEP_SUMMARY": str(summary_file),
+            "PROBE_OUTCOME": probe_outcome,
+            "REBUILD_OUTCOME": rebuild_outcome,
+        }
+        subprocess.run(["bash", "-c", script], cwd=repo_root, env=env, check=True)
+        return summary_file.read_text()
+
+    # Early crash before probe ran (no state.env)
+    early_crash = _run_summary("early_crash", probe_outcome="skipped", rebuild_outcome="skipped")
+    assert "## OSGB Grids Plus — `monthly-sync` (failed)" in early_crash
+    assert "No upstream changes" not in early_crash
+
+    # Probe crashed (check_upstream.py non-zero) after initializing state.env
+    probe_crash = _run_summary(
+        "probe_crash",
+        probe_outcome="failure",
+        rebuild_outcome="skipped",
+        state_lines=["STATUS=failed"],
+    )
+    assert "## OSGB Grids Plus — `monthly-sync` (failed)" in probe_crash
+    assert "No upstream changes" not in probe_crash
+
+    # Rebuild/verify crashed before writing a terminal status
+    rebuild_crash = _run_summary(
+        "rebuild_crash",
+        probe_outcome="success",
+        rebuild_outcome="failure",
+        state_lines=["STATUS=failed"],
+    )
+    assert "## OSGB Grids Plus — `monthly-sync` (failed)" in rebuild_crash
+    assert "No upstream changes" not in rebuild_crash
+
+    # Step failure overrides even if state.env held a non-failed status
+    stale_status_crash = _run_summary(
+        "stale_status_crash",
+        probe_outcome="success",
+        rebuild_outcome="failure",
+        state_lines=["STATUS=no_changes"],
+    )
+    assert "## OSGB Grids Plus — `monthly-sync` (failed)" in stale_status_crash
+    assert "No upstream changes" not in stale_status_crash
+
+    # Successful probe with no upstream changes still reports no_changes
+    no_changes = _run_summary(
+        "no_changes",
+        probe_outcome="success",
+        rebuild_outcome="skipped",
+        state_lines=["STATUS=failed", "STATUS=no_changes"],
+    )
+    assert "## OSGB Grids Plus — `monthly-sync` (no_changes)" in no_changes
+    assert "No upstream changes detected." in no_changes
+
+    # Existing terminal statuses stay unchanged
+    partial_probe = _run_summary(
+        "partial_probe",
+        probe_outcome="success",
+        rebuild_outcome="skipped",
+        state_lines=["STATUS=failed", "STATUS=partial_failure"],
+    )
+    assert "## OSGB Grids Plus — `monthly-sync` (partial_failure)" in partial_probe
+
+    no_diff = _run_summary(
+        "no_diff",
+        probe_outcome="success",
+        rebuild_outcome="success",
+        state_lines=["STATUS=failed", "VERIFY_STATUS=passed", "STATUS=no_diff"],
+    )
+    assert "## OSGB Grids Plus — `monthly-sync` (no_diff)" in no_diff
+
+    pr_updated = _run_summary(
+        "pr_updated",
+        probe_outcome="success",
+        rebuild_outcome="success",
+        state_lines=[
+            "STATUS=failed",
+            "VERIFY_STATUS=passed",
+            "PR_URL=https://github.com/charlesroper/OSGB_Grids_Plus/pull/99",
+            "STATUS=pr_updated",
+        ],
+    )
+    assert "## OSGB Grids Plus — `monthly-sync` (pr_updated)" in pr_updated
+    assert "https://github.com/charlesroper/OSGB_Grids_Plus/pull/99" in pr_updated
+    assert "`passed`" in pr_updated
+
+
+def test_release_workflow_orders_promotion_rebuild_drift_gate_and_draft_publish():
+    repo_root = Path(__file__).resolve().parent.parent
+    release_yml = (repo_root / ".github" / "workflows" / "release.yml").read_text()
+    parsed = yaml.safe_load(release_yml)
+    assert parsed["permissions"] == {"contents": "write"}
+    assert parsed["jobs"]["sync-huggingface"]["permissions"] == {"contents": "read"}
+    assert "cleanup-staging" not in release_yml
+    assert "ci_sync.py alert" not in release_yml
+    assert "issues:" not in release_yml
+    assert "git push" not in release_yml
+    assert "git commit" not in release_yml
+    assert "git add" not in release_yml
+    assert "GITHUB_STEP_SUMMARY" in release_yml
+    assert "if: always()" in release_yml
+
+    steps = parsed["jobs"]["release"]["steps"]
+    runs = [str(step.get("run", "")) for step in steps]
+    names = [str(step.get("name", "")) for step in steps]
+
+    def _find(predicate, label: str) -> int:
+        found = [idx for idx, run in enumerate(runs) if predicate(run)]
+        assert found, f"release.yml missing {label}"
+        return found[0]
+
+    metadata_idx = _find(
+        lambda r: "manifest.json" in r and "built_at" in r and "GITHUB_OUTPUT" in r,
+        "committed built_at reader",
+    )
+    promote_idx = _find(lambda r: "ci_sync.py promote-staging" in r, "promote-staging")
+    rebuild_idx = _find(
+        lambda r: "build_grids.py" in r and "build_bridge.py" in r and "--built-at" in r,
+        "deterministic rebuild",
+    )
+    pinned_idx = _find(
+        lambda r: (
+            "ci_sync.py generate-metadata" in r and "--base-url" in r and "dist/release/" in r
+        ),
+        "pinned release metadata generation",
+    )
+    verify_idx = _find(
+        lambda r: "verify_pipeline.py" in r and "check-release-drift" in r,
+        "verification and root metadata drift check",
+    )
+    publish_idx = _find(lambda r: "ci_sync.py publish-release" in r, "publish-release")
+    assert metadata_idx < promote_idx < rebuild_idx < pinned_idx < verify_idx < publish_idx
+
+    metadata_run = runs[metadata_idx]
+    assert 'json.load(open("manifest.json"))["built_at"]' in metadata_run
+    assert "committed-manifest.json" in metadata_run
+    assert "committed-datapackage.json" in metadata_run
+    assert "boundaries-cache-staging" in runs[promote_idx]
+
+    rebuild_run = runs[rebuild_idx]
+    assert rebuild_run.count("--built-at") >= 2
+    assert "steps.metadata.outputs.built_at" in rebuild_run
+
+    verify_run = runs[verify_idx]
+    assert verify_run.index("verify_pipeline.py") < verify_run.index("check-release-drift")
+    assert "committed-manifest.json" in verify_run
+    assert "committed-datapackage.json" in verify_run
+    assert "--datapackage datapackage.json" in verify_run
+
+    publish_name = names[publish_idx].lower()
+    assert "draft" in publish_name
+    assert "latest" in publish_name
+    assert "--committed-manifest" in runs[publish_idx]
+    assert "--committed-datapackage" in runs[publish_idx]
+    assert "--datapackage datapackage.json" in runs[publish_idx]
+    assert "gh release create" not in release_yml
 
 
 def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
@@ -158,10 +413,7 @@ def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
     err_file.write_text("assert 15 == 16")
     diff_file = tmp_path / "diff.md"
     diff_file.write_text("| national_park | 15 -> 16 |")
-    fake = FakeGitHubAdapter(
-        alert_url="https://github.com/owner/repo/issues/99",
-        promote_result={"status": "ok", "promoted": ["a.parquet"], "skipped": []},
-    )
+    fake = FakeGitHubAdapter(alert_url="https://github.com/owner/repo/issues/99")
     assert (
         ci_sync.main(
             [
@@ -191,6 +443,23 @@ def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
     assert "| national_park | 15 -> 16 |" in alert_calls[0]["body"]
     assert "https://github.com/owner/repo/issues/99" in capsys.readouterr().out
 
+    manifest_path, snapshots_path, contents = setup_promotion_metadata(tmp_path)
+    target_contents = dict(contents)
+    target_contents["gb_12nm_subdivided.parquet"] = b"old-boundary-cache"
+    for name, data in target_contents.items():
+        fake.add_release_asset(
+            "boundaries-cache",
+            name,
+            content=data,
+            digest=f"sha256:{hashlib.sha256(data).hexdigest()}",
+        )
+    changed_bytes = contents["gb_12nm_subdivided.parquet"]
+    fake.add_release_asset(
+        "boundaries-cache-staging",
+        "gb_12nm_subdivided.parquet",
+        content=changed_bytes,
+        digest=f"sha256:{hashlib.sha256(changed_bytes).hexdigest()}",
+    )
     promote_out = tmp_path / "promote.json"
     assert (
         ci_sync.main(
@@ -198,6 +467,10 @@ def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
                 "promote-staging",
                 "--repo",
                 "owner/repo",
+                "--manifest",
+                str(manifest_path),
+                "--snapshots",
+                str(snapshots_path),
                 "--staging-tag",
                 "boundaries-cache-staging",
                 "--target-tag",
@@ -209,11 +482,17 @@ def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
         )
         == 0
     )
-    promote_calls = [kwargs for name, kwargs in fake.calls if name == "promote_staging_assets"]
-    assert promote_calls == [
-        {"staging_tag": "boundaries-cache-staging", "target_tag": "boundaries-cache"}
+    promote_result = json.loads(promote_out.read_text())
+    assert promote_result["promoted"] == ["gb_12nm_subdivided.parquet"]
+    assert "boundary_sources.json" in promote_result["skipped"]
+    assert promote_result["ignored"] == []
+    assert [payload for name, payload in fake.calls if name == "list_release_assets"] == [
+        {"release_tag": "boundaries-cache-staging"},
+        {"release_tag": "boundaries-cache"},
     ]
-    assert json.loads(promote_out.read_text())["promoted"] == ["a.parquet"]
+    assert [payload for name, payload in fake.calls if name == "delete_release"] == [
+        {"release_tag": "boundaries-cache-staging"}
+    ]
 
     rel_out = tmp_path / "release.json"
     monkeypatch.setattr(
@@ -241,8 +520,13 @@ def test_cli_main_dispatches_alert_has_data_diff_promote_and_publish(
 def test_cli_main_publish_release_forwards_prev_manifests(tmp_path: Path, monkeypatch):
     prev_m = tmp_path / "prev_manifest.json"
     prev_s = tmp_path / "prev_snapshots.json"
+    committed_m = tmp_path / "committed_manifest.json"
+    committed_dp = tmp_path / "committed_datapackage.json"
     prev_m.write_text("{}\n")
     prev_s.write_text("{}\n")
+    committed_m.write_text("{}\n")
+    committed_dp.write_text("{}\n")
+    root_dp = tmp_path / "datapackage.json"
     rel_out = tmp_path / "release.json"
     seen: dict[str, Any] = {}
 
@@ -262,6 +546,12 @@ def test_cli_main_publish_release_forwards_prev_manifests(tmp_path: Path, monkey
             str(prev_m),
             "--prev-snapshots",
             str(prev_s),
+            "--committed-manifest",
+            str(committed_m),
+            "--committed-datapackage",
+            str(committed_dp),
+            "--datapackage",
+            str(root_dp),
             "--json-out",
             str(rel_out),
         ]
@@ -269,6 +559,35 @@ def test_cli_main_publish_release_forwards_prev_manifests(tmp_path: Path, monkey
     assert rc == 0
     assert seen["prev_manifest_path"] == prev_m
     assert seen["prev_snapshots_path"] == prev_s
+    assert seen["committed_manifest_path"] == committed_m
+    assert seen["committed_datapackage_path"] == committed_dp
+    assert seen["datapackage_path"] == root_dp
+
+
+def test_cli_main_dispatches_check_release_drift(tmp_path: Path):
+    dist_dir, manifest_path, snapshots_path, committed_manifest, committed_dp = setup_drift_fixture(
+        tmp_path
+    )
+    args = [
+        "check-release-drift",
+        "--committed-manifest",
+        str(committed_manifest),
+        "--committed-datapackage",
+        str(committed_dp),
+        "--manifest",
+        str(manifest_path),
+        "--snapshots",
+        str(snapshots_path),
+        "--dist-dir",
+        str(dist_dir),
+        "--datapackage",
+        str(tmp_path / "datapackage.json"),
+    ]
+    assert ci_sync.main(args) == 0
+
+    (dist_dir / "bng_grid_1km.parquet").write_bytes(b"drifted")
+    with pytest.raises(RuntimeError, match="core asset bng_grid_1km.parquet"):
+        ci_sync.main(args)
 
 
 def test_cli_main_dispatches_generate_metadata(tmp_path: Path, monkeypatch):
@@ -443,3 +762,45 @@ def test_cli_main_dispatches_sync_huggingface(tmp_path: Path, capsys, monkeypatc
     }
     assert json.loads(json_out.read_text())["tag"] == "2026.12.5"
     assert '"status": "synced"' in capsys.readouterr().out
+
+
+def test_cli_main_generate_metadata_supports_pinned_base_url(tmp_path: Path):
+    dist_dir, manifest_path, snapshots_path, root_dp, root_sums = setup_release_fixture(tmp_path)
+    root_dp_bytes = root_dp.read_bytes()
+    release_dp = tmp_path / "release" / "datapackage.json"
+    release_sums = tmp_path / "release" / "SHA256SUMS"
+    pinned_base = "https://github.com/owner/repo/releases/download/2026.12.5"
+
+    rc = ci_sync.main(
+        [
+            "generate-metadata",
+            "--dist-dir",
+            str(dist_dir),
+            "--manifest",
+            str(manifest_path),
+            "--snapshots",
+            str(snapshots_path),
+            "--datapackage-out",
+            str(release_dp),
+            "--sha256sums-out",
+            str(release_sums),
+            "--repo",
+            "owner/repo",
+            "--base-url",
+            pinned_base,
+        ]
+    )
+
+    assert rc == 0
+    assert root_dp.read_bytes() == root_dp_bytes
+    dp = json.loads(release_dp.read_text())
+    assert all(r["path"].startswith(f"{pinned_base}/") for r in dp["resources"])
+    sums = {
+        name: digest
+        for line in release_sums.read_text().splitlines()
+        if line.strip()
+        for digest, name in [line.split("  ", 1)]
+    }
+    assert sums["datapackage.json"] == sha256_file(release_dp)
+    assert sums["datapackage.json"] != sha256_file(root_dp)
+    assert root_sums.exists()

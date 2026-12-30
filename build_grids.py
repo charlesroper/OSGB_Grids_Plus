@@ -7,7 +7,7 @@ import argparse
 import contextlib
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 
 import duckdb
 import terrio
@@ -23,14 +23,16 @@ from pipeline_common import (
     UPSTREAM_PUBLISHERS,
     WorkspacePaths,
     dataset_version,
+    format_utc_timestamp,
     parquet_kv_metadata_sql,
+    parse_utc_timestamp,
     sha256_file,
     upstream_attribution,
 )
 from pipeline_common import open_duckdb as _open_duckdb
 
-GRID_ATTRIBUTION = upstream_attribution(
-    tuple(UPSTREAM_PUBLISHERS[key] for key in ("os", "mmo", "wnmp", "marine_scotland"))
+GRID_ATTRIBUTION_PUBLISHERS = tuple(
+    UPSTREAM_PUBLISHERS[key] for key in ("os", "mmo", "wnmp", "marine_scotland")
 )
 
 LAYERS: list[tuple[str, int, str]] = [
@@ -101,6 +103,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Emit the unfiltered 700km x 1300km BNG rectangle instead of pruning to GB 12NM.",
     )
+    parser.add_argument(
+        "--built-at",
+        default=None,
+        help="Explicit UTC build timestamp in ISO 8601 (default: current UTC time).",
+    )
     return parser.parse_args(argv)
 
 
@@ -111,12 +118,27 @@ def main(argv: list[str] | None = None, *, workspace: WorkspacePaths | None = No
         raise FileNotFoundError(
             f"Missing subdivided boundary cache at {workspace.boundary_cache}. Run fetch_boundaries.py first."
         )
+    if not workspace.raw_meta_path.exists():
+        raise FileNotFoundError(
+            f"Missing boundary source metadata at {workspace.raw_meta_path}. Run fetch_boundaries.py first."
+        )
+    built_at = parse_utc_timestamp(args.built_at)
+    built_at_text = (
+        format_utc_timestamp(args.built_at) if args.built_at is not None else built_at.isoformat()
+    )
 
     workspace.dist_dir.mkdir(parents=True, exist_ok=True)
 
     t_total = time.perf_counter()
     with contextlib.closing(open_duckdb()) as con:
-        _run_build(con, workspace, full_extent=args.full_extent, t_total=t_total)
+        _run_build(
+            con,
+            workspace,
+            full_extent=args.full_extent,
+            t_total=t_total,
+            built_at=built_at,
+            built_at_text=built_at_text,
+        )
 
 
 def _run_build(
@@ -125,6 +147,8 @@ def _run_build(
     *,
     full_extent: bool,
     t_total: float,
+    built_at: datetime,
+    built_at_text: str | None = None,
 ) -> None:
     join_kind = "LEFT JOIN" if full_extent else "JOIN"
 
@@ -180,9 +204,10 @@ def _run_build(
 
     outputs_meta: dict[str, dict] = {}
     bng_bounds = "ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000))"
-    version = dataset_version()
+    version = dataset_version(built_at)
+    grid_attribution = upstream_attribution(GRID_ATTRIBUTION_PUBLISHERS, built_at=built_at)
 
-    with GeoPackageBuilder(workspace.gpkg_path) as gpkg:
+    with GeoPackageBuilder(workspace.gpkg_path, built_at=built_at) as gpkg:
         for layer_name, size, macro_name in LAYERS:
             t_layer = time.perf_counter()
             parquet_path = workspace.dist_dir / f"{layer_name}.parquet"
@@ -258,7 +283,7 @@ def _run_build(
             kv_sql = parquet_kv_metadata_sql(
                 title=f"OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) {res_label} Grid Tiles",
                 licence="CC-BY-4.0",
-                attribution=GRID_ATTRIBUTION,
+                attribution=grid_attribution,
                 version=version,
             )
             # GEOPARQUET_VERSION 'BOTH' preserves GeoParquet 1.0 'geo' metadata and adds native Parquet GeometryType/geo_bbox stats.
@@ -279,7 +304,6 @@ def _run_build(
                 f"  {layer_name:<16} {row_count:>8,} tiles | {size_mb:>6.2f} MB | {elapsed:>5.2f}s"
             )
 
-            t_gpkg = time.perf_counter()
             gpkg.add_layer(parquet_path, layer_name)
             gpkg.set_contents(
                 layer_name,
@@ -288,7 +312,6 @@ def _run_build(
                     f"{asset.description.format(crs=DATASET_CRS)} Licence: {asset.licence_label}."
                 ),
             )
-            gpkg_elapsed = time.perf_counter() - t_gpkg
 
             outputs_meta[layer_name] = {
                 "path": str(parquet_path),
@@ -296,8 +319,6 @@ def _run_build(
                 "size_bytes": parquet_path.stat().st_size,
                 "sha256": sha256_file(parquet_path),
                 "licence": DEFAULT_DATA_LICENCE,
-                "build_seconds": round(elapsed, 3),
-                "gpkg_append_seconds": round(gpkg_elapsed, 3),
             }
 
     gpkg_size_mb = workspace.gpkg_path.stat().st_size / (1024 * 1024)
@@ -306,9 +327,7 @@ def _run_build(
         f"Packaged {workspace.gpkg_path} ({gpkg_size_mb:.2f} MB) | total pipeline: {total_elapsed:.2f}s"
     )
 
-    upstream_meta = (
-        json.loads(workspace.raw_meta_path.read_text()) if workspace.raw_meta_path.exists() else {}
-    )
+    upstream_meta = json.loads(workspace.raw_meta_path.read_text())
     manifest = {
         "schema_version": "1.0",
         "extent": "full" if full_extent else "gb_12nm",
@@ -316,7 +335,7 @@ def _run_build(
         "download_url": LATEST_DOWNLOAD_URL,
         "crs": DATASET_CRS,
         "licence": DEFAULT_DATA_LICENCE,
-        "built_at": datetime.now(timezone.utc).isoformat(),
+        "built_at": built_at_text if built_at_text is not None else built_at.isoformat(),
         "versions": {
             "duckdb": duckdb.__version__,
             "terrio": getattr(terrio, "__version__", "unknown"),
@@ -326,6 +345,8 @@ def _run_build(
             "subdivided_fragments": b_rows,
             "size_bytes": workspace.boundary_cache.stat().st_size,
             "sha256": sha256_file(workspace.boundary_cache),
+            "boundary_sources_path": str(workspace.raw_meta_path),
+            "boundary_sources_sha256": sha256_file(workspace.raw_meta_path),
         },
         "upstream_sources": upstream_meta,
         "outputs": {

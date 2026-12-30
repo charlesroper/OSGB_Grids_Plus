@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -70,6 +71,39 @@ def _assert_gpkg_bridge_registered(gpkg_path: Path) -> None:
             ("TQ38", "10km", "country", "E92000001", "England", 100_000_000.0, 100.0),
         ]
         verify_pipeline.check_gpkg_bridge_indexes(gcon)
+
+
+def test_builder_uses_explicit_timestamp_for_deterministic_bytes(con, tmp_path: Path):
+    grid_pq = tmp_path / "grid.parquet"
+    bridge_pq = tmp_path / "bridge.parquet"
+    _write_grid_layer(con, grid_pq)
+    _write_bridge_parquet(con, bridge_pq)
+    built_at = datetime(2026, 11, 30, 23, 45, tzinfo=timezone.utc)
+    expected_ts = "2026-11-30T23:45:00.000Z"
+
+    def _build(filename: str) -> Path:
+        gpkg_path = tmp_path / filename
+        with GeoPackageBuilder(gpkg_path, built_at=built_at) as pkg:
+            pkg.add_layer(grid_pq, "bng_grid_10km")
+            pkg.add_attributes(
+                bridge_pq,
+                "bng_admin_bridge",
+                index_columns=BRIDGE_INDEX_COLUMNS,
+            )
+            pkg.set_metadata({"title": "Test GeoPackage", "version": "2026.11"})
+        return gpkg_path
+
+    first = _build("first.gpkg")
+    second = _build("second.gpkg")
+    assert first.read_bytes() == second.read_bytes()
+    with contextlib.closing(sqlite3.connect(first)) as gcon:
+        contents_times = {
+            row[0] for row in gcon.execute("SELECT last_change FROM gpkg_contents").fetchall()
+        }
+        ref_time = gcon.execute("SELECT timestamp FROM gpkg_metadata_reference").fetchone()[0]
+    assert contents_times == {expected_ts}
+    assert ref_time == expected_ts
+    assert terrio.validate_gpkg(first)["valid"]
 
 
 def test_builder_appends_layers_and_replaces_atomically(con, tmp_path: Path):
@@ -180,7 +214,8 @@ def test_add_attributes_sqlite3_fallback(con, tmp_path: Path, monkeypatch):
     monkeypatch.setattr(type(con), "fetchmany", read_batch)
     monkeypatch.setattr(sqlite3, "connect", traced_connect)
 
-    with GeoPackageBuilder(gpkg_path, preserve_existing=True) as pkg:
+    built_at = datetime(2026, 11, 30, 23, 45, tzinfo=timezone.utc)
+    with GeoPackageBuilder(gpkg_path, preserve_existing=True, built_at=built_at) as pkg:
         method = pkg.add_attributes(
             bridge_pq,
             "bng_admin_bridge",
@@ -201,6 +236,11 @@ def test_add_attributes_sqlite3_fallback(con, tmp_path: Path, monkeypatch):
             ("coverage_pct", "REAL"),
         ]
     _assert_gpkg_bridge_registered(gpkg_path)
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        last_change = gcon.execute(
+            "SELECT last_change FROM gpkg_contents WHERE table_name = 'bng_admin_bridge'"
+        ).fetchone()[0]
+    assert last_change == "2026-11-30T23:45:00.000Z"
 
 
 def test_add_attributes_sqlite3_fallback_when_terrio_marks_features(

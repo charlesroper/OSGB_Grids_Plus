@@ -4,6 +4,31 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Ignore sync metadata and SVGs in Pages push trigger (`#52`)
+
+- **What changed:** `.github/workflows/pages.yml` now lists `manifest.json`, `enrichment_snapshots.json`, `datapackage.json`, and `docs/assets/*.svg` under `on.push.paths-ignore`. Updated workflow contract tests in `tests/test_build_site.py` to verify sync-only pushes do not trigger a push deploy while site-source pushes still do.
+- **Why:** Prevents merged Monthly Boundary Sync pull requests from deploying GitHub Pages with new manifest metadata and the old **Latest** release tag before `release.yml` finishes.
+
+### Derive copyright attribution year from build timestamp (`#54`)
+
+- **What changed:** `pipeline_common.upstream_attribution()` now accepts `built_at` and derives the Crown copyright year from the UTC build timestamp instead of hardcoding `2026`. `build_grids.py` and `build_bridge.py` pass their build timestamp into Parquet and GeoPackage attribution metadata, and `build_cartography.py` accepts `--built-at` and uses the same year rule for all three SVG footer attributions. `.github/workflows/monthly-boundary-sync.yml` captures one UTC `BUILT_AT` timestamp and passes `--built-at "$BUILT_AT"` to all three build commands. Added tests and a mechanical guardrail preventing hardcoded `2026` attribution strings.
+- **Why:** Ensures builds in future years publish the correct attribution year while keeping deterministic release rebuilds byte-identical across year boundaries.
+
+### Pin `svgo@4.1.0` in cartography (`#50`)
+
+- **What changed:** `build_cartography.py` now invokes `npx --yes svgo@4.1.0` via `SVGO_PACKAGE` instead of an unpinned `svgo` package. Added unit and guardrail tests in `tests/test_cartography.py` and `tests/test_macros.py` asserting the exact version pin, SVG ID/class/description preservation, and 100 KB size budget.
+- **Why:** Prevents unpinned npm package updates from altering generated preview SVGs or running unreviewed code during Monthly Boundary Sync runs.
+
+### Report monthly sync crashes as failed (`#45`)
+
+- **What changed:** `.github/workflows/monthly-boundary-sync.yml` now initializes `/tmp/sync/state.env` and the `always()` step summary fallback to `STATUS=failed`, and writes `STATUS=no_changes` only after a clean probe finds no upstream changes. The summary step also overrides `STATUS` to `failed` if the probe step does not succeed or the rebuild step fails or is cancelled. Updated the `failed` summary headline in `ci_helpers/ci_reporting.py` and added workflow contract tests in `tests/test_ci_sync.py`.
+- **Why:** Prevents crashes in `check_upstream.py`, rebuild steps, or verification from producing a misleading `no_changes` step summary.
+
+### Verified Promotion, deterministic CalVer releases and transactional snapshots (`#37`)
+
+- **What changed:** `manifest.json` now records `boundary_cache.boundary_sources_sha256`, and `verify_pipeline.py` checks it. `build_grids.py` and `build_bridge.py` accept `--built-at` and derive the `YYYY.0M` version and GeoPackage timestamps from it. `ci_sync.py promote-staging` validates staged **Release Assets** against checked-out `main` metadata before upload. It skips unchanged assets, ignores extra staged files and deletes the **Staging Release** on success; `ci_sync.py cleanup-staging` deletes it when an unmerged sync pull request closes. Snapshot publishing uploads the intact snapshot, subdivided snapshot and index file for each **Domain** before replacing local files. `release.yml` promotes before it rebuilds with committed `built_at`, then generates tag-pinned metadata and runs `verify_pipeline.py` and `check-release-drift`. It creates a draft release and marks it published and **Latest** only after all uploads succeed. A failed upload deletes the draft release and tag. Root `manifest.json` and `datapackage.json` are regenerated for the new contract.
+- **Why:** Stale staged files, partial snapshot uploads, non-deterministic rebuilds and mutable release descriptors can no longer break checksums or expose incomplete **Latest** releases. Root metadata matches the **Latest** release files exactly, while each pinned **CalVer** release keeps verifiable metadata and checksums.
+
 ### Bounded GeoPackage attribute imports (`#51`, PR `#59` by `@rishikrrontala-bot`)
 
 - **What changed:** The `sqlite3` fallback in `geopackage.py` (`GeoPackageBuilder.add_attributes()`) now streams Parquet rows from DuckDB in batches of 8,192 inside a single transaction.

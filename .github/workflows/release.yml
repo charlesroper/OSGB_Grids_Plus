@@ -28,18 +28,37 @@ jobs:
           python-version: "3.14"
       - run: uv sync
 
-      - name: Promote staged Boundary Snapshots to boundaries-cache
+      - name: Read committed build timestamp and root metadata
+        id: metadata
         run: |
           set -euo pipefail
-          echo "::group::Promote changed assets from boundaries-cache-staging"
+          echo "::group::Read committed built_at and preserve root metadata"
+          cp manifest.json "${RUNNER_TEMP}/committed-manifest.json"
+          cp datapackage.json "${RUNNER_TEMP}/committed-datapackage.json"
+          BUILT_AT=$(uv run python -c 'import json; print(json.load(open("manifest.json"))["built_at"])')
+          echo "built_at=${BUILT_AT}" >> "$GITHUB_OUTPUT"
+          echo "Committed built_at: ${BUILT_AT}"
+          echo "::endgroup::"
+
+      - name: Validate and Promote staged Release Assets to boundaries-cache
+        id: promote
+        run: |
+          set -euo pipefail
+          echo "::group::Validate and Promote staged assets from boundaries-cache-staging"
           uv run ci_sync.py promote-staging \
             --repo "${{ github.repository }}" \
+            --manifest manifest.json \
+            --snapshots enrichment_snapshots.json \
+            --staging-tag boundaries-cache-staging \
+            --target-tag boundaries-cache \
             --json-out /tmp/promote.json
           echo "::endgroup::"
 
-      - name: Hydrate boundary cache and rebuild datasets from boundaries-cache
+      - name: Hydrate boundary cache and rebuild datasets deterministically from boundaries-cache
+        id: rebuild
         run: |
           set -euo pipefail
+          BUILT_AT="${{ steps.metadata.outputs.built_at }}"
           BASE_URL="https://github.com/${{ github.repository }}/releases/download/boundaries-cache"
 
           echo "::group::Hydrate gb_12nm_subdivided.parquet and metadata from boundaries-cache"
@@ -49,31 +68,55 @@ jobs:
           echo "::endgroup::"
 
           echo "::group::Rebuild core BNG grid layers"
-          uv run build_grids.py
+          uv run build_grids.py --built-at "$BUILT_AT"
           echo "::endgroup::"
 
           echo "::group::Rebuild Administrative Bridge from saved Boundary Snapshots"
-          uv run build_bridge.py
+          uv run build_bridge.py --built-at "$BUILT_AT"
           echo "::endgroup::"
 
-          echo "::group::Generate datapackage.json and SHA256SUMS"
+          echo "::group::Generate root datapackage.json and dist/SHA256SUMS for verification"
           uv run ci_sync.py generate-metadata --repo "${{ github.repository }}"
           echo "::endgroup::"
 
-      - name: Verify datasets and invariants
+      - name: Generate pinned release metadata
+        id: pinned
+        run: |
+          set -euo pipefail
+          echo "::group::Compute bare CalVer tag and generate tag-pinned release metadata"
+          CALVER_TAG=$(uv run ci_sync.py next-calver --repo "${{ github.repository }}")
+          PINNED_BASE_URL="https://github.com/${{ github.repository }}/releases/download/${CALVER_TAG}"
+          uv run ci_sync.py generate-metadata \
+            --repo "${{ github.repository }}" \
+            --base-url "$PINNED_BASE_URL" \
+            --datapackage-out "dist/release/${CALVER_TAG}/datapackage.json" \
+            --sha256sums-out "dist/release/${CALVER_TAG}/SHA256SUMS"
+          echo "tag=${CALVER_TAG}" >> "$GITHUB_OUTPUT"
+          echo "::endgroup::"
+
+      - name: Verify datasets, invariants, and root metadata drift
         id: verify
         run: |
           set -euo pipefail
           echo "::group::Run verify_pipeline.py"
           uv run verify_pipeline.py
           echo "::endgroup::"
+          echo "::group::Check rebuilt metadata against committed root metadata"
+          uv run ci_sync.py check-release-drift \
+            --committed-manifest "${RUNNER_TEMP}/committed-manifest.json" \
+            --committed-datapackage "${RUNNER_TEMP}/committed-datapackage.json" \
+            --manifest manifest.json \
+            --snapshots enrichment_snapshots.json \
+            --dist-dir dist \
+            --datapackage datapackage.json
+          echo "::endgroup::"
           echo "status=passed" >> "$GITHUB_OUTPUT"
 
-      - name: Publish bare CalVer GitHub Release marked Latest
+      - name: Publish bare CalVer GitHub Release as draft then mark Latest
         id: publish
         run: |
           set -euo pipefail
-          echo "::group::Compute bare CalVer tag and publish Release"
+          echo "::group::Publish draft CalVer Release and mark Latest"
           PREV_BASE="https://github.com/${{ github.repository }}/releases/latest/download"
           PREV_ARGS=()
           if curl -fsSL --retry 3 --retry-delay 5 -o /tmp/prev_manifest.json "${PREV_BASE}/manifest.json" \
@@ -82,10 +125,13 @@ jobs:
           else
             echo "Previous Latest manifests unavailable; publishing without data diff."
           fi
-          CALVER_TAG=$(uv run ci_sync.py next-calver --repo "${{ github.repository }}")
+          CALVER_TAG="${{ steps.pinned.outputs.tag }}"
           uv run ci_sync.py publish-release \
             --tag "$CALVER_TAG" \
             --repo "${{ github.repository }}" \
+            --committed-manifest "${RUNNER_TEMP}/committed-manifest.json" \
+            --committed-datapackage "${RUNNER_TEMP}/committed-datapackage.json" \
+            --datapackage datapackage.json \
             "${PREV_ARGS[@]}" \
             --json-out /tmp/release.json
           RELEASE_URL=$(uv run python -c 'import json; print(json.loads(open("/tmp/release.json").read())["url"])')

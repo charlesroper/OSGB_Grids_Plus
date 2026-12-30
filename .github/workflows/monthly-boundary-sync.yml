@@ -3,6 +3,9 @@ name: Monthly Boundary Sync
 on:
   schedule:
     - cron: '0 6 1 * *'
+  pull_request:
+    types: [closed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       force:
@@ -27,7 +30,7 @@ concurrency:
 
 jobs:
   benchmark:
-    if: inputs.run_benchmark == true
+    if: github.event_name != 'pull_request' && inputs.run_benchmark == true
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -70,7 +73,7 @@ jobs:
             --out "$GITHUB_STEP_SUMMARY"
 
   sync:
-    if: inputs.run_benchmark != true
+    if: github.event_name != 'pull_request' && inputs.run_benchmark != true
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
@@ -93,7 +96,7 @@ jobs:
           cp enrichment_snapshots.json /tmp/baseline/enrichment_snapshots.json
           echo '[]' > /tmp/sync/failures.json
           echo '[]' > /tmp/sync/alert_urls.json
-          echo "STATUS=no_changes" >> /tmp/sync/state.env
+          echo "STATUS=failed" > /tmp/sync/state.env
 
           FORCE_FLAG=""
           if [ "${{ inputs.force }}" = "true" ]; then
@@ -140,9 +143,10 @@ jobs:
 
           Path("/tmp/sync/failures.json").write_text(json.dumps(failures))
           Path("/tmp/sync/alert_urls.json").write_text(json.dumps(alerts))
-          if failures and not probe["has_changes"]:
+          if not probe["has_changes"]:
+              status = "partial_failure" if failures else "no_changes"
               with open("/tmp/sync/state.env", "a") as sf:
-                  sf.write("STATUS=partial_failure\n")
+                  sf.write(f"STATUS={status}\n")
 
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"has_changes={'true' if probe['has_changes'] else 'false'}\n")
@@ -150,6 +154,7 @@ jobs:
           PY
 
       - name: Fetch changed boundaries, rebuild datasets, verify, and update PR
+        id: rebuild
         if: steps.probe.outputs.has_changes == 'true'
         run: |
           set -euo pipefail
@@ -301,13 +306,14 @@ jobs:
           fi
 
           echo "::group::Rebuild core grids, Administrative Bridge, and SVGs"
-          uv run build_grids.py
-          uv run build_bridge.py
+          BUILT_AT=$(uv run python -c 'from datetime import datetime, timezone; print(datetime.now(timezone.utc).isoformat())')
+          uv run build_grids.py --built-at "$BUILT_AT"
+          uv run build_bridge.py --built-at "$BUILT_AT"
           if [ ! -f data/cache/enrichments/country.parquet ]; then
             mkdir -p data/cache/enrichments
             curl -fsSL --retry 3 --retry-delay 5 -o data/cache/enrichments/country.parquet "${BASE_URL}/country.parquet"
           fi
-          uv run build_cartography.py
+          uv run build_cartography.py --built-at "$BUILT_AT"
           uv run ci_sync.py generate-metadata --repo "$REPO"
           echo "::endgroup::"
 
@@ -427,14 +433,20 @@ jobs:
 
       - name: Write rich STE-80 step summary
         if: always()
+        env:
+          PROBE_OUTCOME: ${{ steps.probe.outcome }}
+          REBUILD_OUTCOME: ${{ steps.rebuild.outcome }}
         run: |
           set -euo pipefail
-          STATUS="no_changes"
+          STATUS="failed"
           VERIFY_STATUS=""
           PR_URL=""
           if [ -f /tmp/sync/state.env ]; then
             # shellcheck disable=SC1091
             source /tmp/sync/state.env
+          fi
+          if [ "${PROBE_OUTCOME:-}" != "success" ] || [ "${REBUILD_OUTCOME:-}" = "failure" ] || [ "${REBUILD_OUTCOME:-}" = "cancelled" ]; then
+            STATUS="failed"
           fi
 
           ALERT_ARGS=$(uv run python -c 'import json; urls = json.loads(open("/tmp/sync/alert_urls.json").read()) if __import__("pathlib").Path("/tmp/sync/alert_urls.json").exists() else []; print(" ".join(f"--alert-url {u}" for u in urls))')
@@ -450,3 +462,21 @@ jobs:
           [ -n "$PR_URL" ] && ARGS+=(--pr-url "$PR_URL")
           # shellcheck disable=SC2086
           uv run ci_sync.py step-summary "${ARGS[@]}" $ALERT_ARGS
+
+  cleanup-staging:
+    if: github.event_name == 'pull_request' && github.event.pull_request.merged == false && github.head_ref == 'sync/monthly-boundaries'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.14"
+      - run: uv sync
+      - name: Delete Staging Release for closed unmerged sync pull request
+        run: |
+          set -euo pipefail
+          echo "::group::Delete Staging Release"
+          uv run ci_sync.py cleanup-staging --repo "${{ github.repository }}"
+          echo "::endgroup::"

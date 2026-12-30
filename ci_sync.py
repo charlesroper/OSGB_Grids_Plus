@@ -75,9 +75,19 @@ def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None)
 
     prom_p = sub.add_parser("promote-staging", help="Promote staged snapshots to boundaries-cache.")
     prom_p.add_argument("--repo", default=DEFAULT_REPO)
+    prom_p.add_argument("--manifest", type=Path, default=Path("manifest.json"))
+    prom_p.add_argument("--snapshots", type=Path, default=Path("enrichment_snapshots.json"))
     prom_p.add_argument("--staging-tag", default=STAGING_RELEASE_TAG)
     prom_p.add_argument("--target-tag", default=RELEASE_TAG)
     prom_p.add_argument("--json-out", type=Path, default=None)
+
+    cleanup_p = sub.add_parser(
+        "cleanup-staging",
+        help="Delete the Staging Release after an unmerged sync pull request closes.",
+    )
+    cleanup_p.add_argument("--repo", default=DEFAULT_REPO)
+    cleanup_p.add_argument("--staging-tag", default=STAGING_RELEASE_TAG)
+    cleanup_p.add_argument("--json-out", type=Path, default=None)
 
     meta_p = sub.add_parser(
         "generate-metadata", help="Generate Frictionless datapackage.json and SHA256SUMS."
@@ -89,12 +99,31 @@ def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None)
     meta_p.add_argument("--sha256sums-out", type=Path, default=None)
     meta_p.add_argument("--repo", default=DEFAULT_REPO)
     meta_p.add_argument("--version", default=None)
+    meta_p.add_argument(
+        "--base-url",
+        default=None,
+        help="Override datapackage resource base URL (for tag-pinned release metadata).",
+    )
+
+    drift_p = sub.add_parser(
+        "check-release-drift",
+        help="Compare rebuilt manifest and core Release Assets with committed root metadata.",
+    )
+    drift_p.add_argument("--committed-manifest", type=Path, required=True)
+    drift_p.add_argument("--committed-datapackage", type=Path, required=True)
+    drift_p.add_argument("--manifest", type=Path, default=Path("manifest.json"))
+    drift_p.add_argument("--snapshots", type=Path, default=Path("enrichment_snapshots.json"))
+    drift_p.add_argument("--dist-dir", type=Path, default=Path("dist"))
+    drift_p.add_argument("--datapackage", type=Path, default=Path("datapackage.json"))
 
     rel_p = sub.add_parser("publish-release", help="Publish bare CalVer release marked Latest.")
     rel_p.add_argument("--tag", required=True)
     rel_p.add_argument("--repo", default=DEFAULT_REPO)
     rel_p.add_argument("--prev-manifest", type=Path, default=None)
     rel_p.add_argument("--prev-snapshots", type=Path, default=None)
+    rel_p.add_argument("--committed-manifest", type=Path, default=None)
+    rel_p.add_argument("--committed-datapackage", type=Path, default=None)
+    rel_p.add_argument("--datapackage", type=Path, default=Path("datapackage.json"))
     rel_p.add_argument("--json-out", type=Path, default=None)
     rel_p.add_argument(
         "--dry-run",
@@ -212,10 +241,27 @@ def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None)
         return 0
 
     if args.command == "promote-staging":
-        github = adapter if adapter is not None else GitHubCLIAdapter(repo=args.repo)
-        result = github.promote_staging_assets(
-            staging_tag=args.staging_tag, target_tag=args.target_tag
+        result = release_packaging.promote_staging(
+            manifest_path=args.manifest,
+            snapshots_path=args.snapshots,
+            staging_tag=args.staging_tag,
+            target_tag=args.target_tag,
+            repo=args.repo,
+            adapter=adapter,
         )
+        if args.json_out is not None:
+            args.json_out.parent.mkdir(parents=True, exist_ok=True)
+            args.json_out.write_text(json.dumps(result, indent=2) + "\n")
+        print(json.dumps(result), flush=True)
+        return 0
+
+    if args.command == "cleanup-staging":
+        github = adapter if adapter is not None else GitHubCLIAdapter(repo=args.repo)
+        deleted = github.delete_release(args.staging_tag)
+        result = {
+            "status": "deleted" if deleted else "no_staging_release",
+            "staging_tag": args.staging_tag,
+        }
         if args.json_out is not None:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(json.dumps(result, indent=2) + "\n")
@@ -231,7 +277,20 @@ def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None)
             sha256sums_path=args.sha256sums_out,
             repo=args.repo,
             version=args.version,
+            base_url=args.base_url,
         )
+        return 0
+
+    if args.command == "check-release-drift":
+        release_packaging.check_release_drift(
+            committed_manifest_path=args.committed_manifest,
+            committed_datapackage_path=args.committed_datapackage,
+            manifest_path=args.manifest,
+            snapshots_path=args.snapshots,
+            dist_dir=args.dist_dir,
+            datapackage_path=args.datapackage,
+        )
+        print("Root metadata drift check passed.", flush=True)
         return 0
 
     if args.command == "publish-release":
@@ -240,6 +299,9 @@ def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None)
             repo=args.repo,
             prev_manifest_path=args.prev_manifest,
             prev_snapshots_path=args.prev_snapshots,
+            committed_manifest_path=args.committed_manifest,
+            committed_datapackage_path=args.committed_datapackage,
+            datapackage_path=args.datapackage,
             dry_run=args.dry_run,
             adapter=adapter,
         )
