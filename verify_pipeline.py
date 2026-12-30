@@ -222,12 +222,20 @@ def check_manifest_hashes(*, workspace: WorkspacePaths) -> None:
     for spec in RELEASE_ASSETS:
         if spec.location == "dist":
             assert spec.key in outputs, f"manifest.json outputs missing {spec.key!r}"
-    for gpl_out in (a.key for a in RELEASE_ASSETS if a.licences == (VICE_COUNTY_LICENCE,)):
-        if "licence" in outputs[gpl_out]:
-            assert outputs[gpl_out]["licence"] == VICE_COUNTY_LICENCE, (
-                f"manifest.json outputs.{gpl_out} licence must be {VICE_COUNTY_LICENCE!r}"
-            )
+    gpl_outputs = {a.key for a in RELEASE_ASSETS if a.licences == (VICE_COUNTY_LICENCE,)}
     for name, entry in outputs.items():
+        licence = entry.get("licence")
+        assert isinstance(licence, str) and licence.strip(), (
+            f"manifest.json outputs.{name} missing or empty licence"
+        )
+        if name in gpl_outputs:
+            assert licence == VICE_COUNTY_LICENCE, (
+                f"manifest.json outputs.{name} licence must be {VICE_COUNTY_LICENCE!r}"
+            )
+        else:
+            assert licence != VICE_COUNTY_LICENCE, (
+                f"manifest.json outputs.{name} must not declare {VICE_COUNTY_LICENCE!r}"
+            )
         _assert_sha256(
             workspace.resolve_path(Path(entry["path"])),
             entry["sha256"],

@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Require per-output licences in manifest verification (`#56`)
+
+- **What changed:** `check_manifest_hashes()` in `verify_pipeline.py` now requires a non-empty `licence` on every `manifest.json` output, requires `GPL-3.0-only` on `vice_county` outputs, and forbids `GPL-3.0-only` on all other outputs. Updated `tests/test_verify_pipeline.py` to test missing, empty, wrong GPL, and permissive-GPL cases.
+- **Why:** Prevents manifest licensing metadata from disappearing silently or mislabelling permissive **Release Assets** as `GPL-3.0-only`.
+
 ### Fail when `update_manifest()` has no manifest (`#55`)
 
 - **What changed:** `update_manifest()` in `build_bridge.py` now raises `FileNotFoundError` when `manifest.json` is absent instead of returning silently. Added regression tests for both `update_manifest()` and the `build_bridge.py` CLI in `tests/test_bridge.py`.

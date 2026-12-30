@@ -136,7 +136,7 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
     reg_toml = tmp_path / "enrichments.toml"
     reg_toml.write_text("enrichments = []\n")
 
-    from pipeline_common import RELEASE_ASSETS
+    from pipeline_common import DEFAULT_DATA_LICENCE, RELEASE_ASSETS, VICE_COUNTY_LICENCE
 
     manifest_path = tmp_path / "manifest.json"
     manifest_data = {
@@ -153,7 +153,15 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
             "boundary_sources_sha256": _sha256(raw_meta),
         },
         "outputs": {
-            spec.key: {"path": str(out_pq), "sha256": _sha256(out_pq)}
+            spec.key: {
+                "path": str(out_pq),
+                "sha256": _sha256(out_pq),
+                "licence": (
+                    VICE_COUNTY_LICENCE
+                    if spec.licences == (VICE_COUNTY_LICENCE,)
+                    else DEFAULT_DATA_LICENCE
+                ),
+            }
             for spec in RELEASE_ASSETS
             if spec.location == "dist"
         },
@@ -164,7 +172,6 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
             "snapshot_index_sha256": _sha256(snap_idx),
         },
     }
-    manifest_data["outputs"]["osgb_vice_counties_gpkg"]["licence"] = "GPL-3.0-only"
     manifest_path.write_text(json.dumps(manifest_data))
     workspace = WorkspacePaths(tmp_path)
 
@@ -190,6 +197,24 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
     with pytest.raises(AssertionError, match="bng_admin_bridge_vice_county"):
         verify_pipeline.check_manifest_hashes(workspace=workspace)
 
+    # Missing or empty output licence must fail for both vice-county and permissive outputs
+    for output_key in (
+        "bng_admin_bridge_vice_county",
+        "osgb_vice_counties_gpkg",
+        "bng_grid_100km",
+    ):
+        missing_licence = json.loads(json.dumps(manifest_data))
+        del missing_licence["outputs"][output_key]["licence"]
+        manifest_path.write_text(json.dumps(missing_licence))
+        with pytest.raises(AssertionError, match=rf"{output_key}.*licence"):
+            verify_pipeline.check_manifest_hashes(workspace=workspace)
+
+    empty_licence = json.loads(json.dumps(manifest_data))
+    empty_licence["outputs"]["bng_grid_100km"]["licence"] = "   "
+    manifest_path.write_text(json.dumps(empty_licence))
+    with pytest.raises(AssertionError, match=r"bng_grid_100km.*licence"):
+        verify_pipeline.check_manifest_hashes(workspace=workspace)
+
     # Bad vice_county output licence must fail
     bad_vc_licence = json.loads(json.dumps(manifest_data))
     bad_vc_licence["outputs"]["bng_admin_bridge_vice_county"]["licence"] = "CC-BY-4.0"
@@ -201,6 +226,13 @@ def test_check_manifest_hashes_verifies_outputs_and_requires_snapshot_index_sha2
     bad_vc_gpkg_licence["outputs"]["osgb_vice_counties_gpkg"]["licence"] = "CC-BY-4.0"
     manifest_path.write_text(json.dumps(bad_vc_gpkg_licence))
     with pytest.raises(AssertionError, match="GPL-3.0-only"):
+        verify_pipeline.check_manifest_hashes(workspace=workspace)
+
+    # Permissive output declaring GPL-3.0-only must fail
+    gpl_on_permissive = json.loads(json.dumps(manifest_data))
+    gpl_on_permissive["outputs"]["bng_admin_bridge"]["licence"] = "GPL-3.0-only"
+    manifest_path.write_text(json.dumps(gpl_on_permissive))
+    with pytest.raises(AssertionError, match=r"bng_admin_bridge.*must not declare 'GPL-3\.0-only'"):
         verify_pipeline.check_manifest_hashes(workspace=workspace)
 
     # Missing snapshot_index_sha256 must fail
