@@ -8,6 +8,7 @@ import json
 import math
 import urllib.error
 import urllib.parse
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,71 @@ import fetch_enrichments
 from boundary_snapshots import DEFAULT_OGL_ATTRIBUTION, BoundarySnapshotStore, Enrichment
 from pipeline_common import WorkspacePaths
 from tests.github_fake import FakeGitHubAdapter
+
+
+class _PublishFake(FakeGitHubAdapter):
+    def __init__(
+        self,
+        *,
+        fail_on: set[str] | None = None,
+        probe: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__()
+        self.fail_on = set(fail_on or ())
+        self.probe = probe
+        self.uploads: list[tuple[list[str], dict[str, bytes]]] = []
+
+    def upload_release_assets(
+        self,
+        paths: list[Path],
+        *,
+        release_tag: str | None = None,
+        large_asset_threshold: int | None = None,
+        create_if_missing: bool = False,
+    ) -> None:
+        if self.probe is not None:
+            self.probe()
+        names = [p.name for p in paths]
+        contents = {p.name: p.read_bytes() for p in paths}
+        self.uploads.append((names, contents))
+        super().upload_release_assets(
+            paths,
+            release_tag=release_tag,
+            large_asset_threshold=large_asset_threshold,
+            create_if_missing=create_if_missing,
+        )
+        failed = self.fail_on & set(names)
+        if failed:
+            raise RuntimeError(f"simulated upload failure for {sorted(failed)}")
+
+
+def _write_parquet_domain(con, path: Path, code: str, name: str, x0: int) -> None:
+    con.execute(
+        f"""
+        COPY (
+            SELECT '{code}' AS code, '{name}' AS name,
+                   ST_SetCRS(ST_MakeEnvelope({x0}, 0, {x0 + 1000}, 1000), 'EPSG:27700') AS geometry
+        ) TO '{path}' (FORMAT PARQUET)
+        """
+    )
+
+
+def _domain_registry(toml_path: Path, snapshots_dir: Path, raws: dict[str, Path]) -> None:
+    blocks = []
+    for domain, raw in raws.items():
+        blocks.append(
+            f"""
+[[enrichments]]
+domain = "{domain}"
+name = "Domain {domain}"
+source_type = "parquet"
+source = "{raw}"
+cache_parquet = "{snapshots_dir / f"{domain}_subdivided.parquet"}"
+code_column = "code"
+name_column = "name"
+""".strip()
+        )
+    toml_path.write_text("\n\n".join(blocks) + "\n")
 
 
 def _store() -> BoundarySnapshotStore:
@@ -931,6 +997,259 @@ name_column = "NAME"
         "dom_ok_subdivided.parquet",
         "enrichment_snapshots.json",
     ]
+
+
+def test_publish_uploads_snapshots_and_updated_index_before_replacing_local_files(
+    con, tmp_path: Path, monkeypatch
+):
+    snapshots_dir = tmp_path / "snapshots"
+    index_path = tmp_path / "enrichment_snapshots.json"
+    toml_path = tmp_path / "enrichments.toml"
+    raw_a = tmp_path / "a.parquet"
+    _write_parquet_domain(con, raw_a, "A1", "Alpha", 0)
+    _domain_registry(toml_path, snapshots_dir, {"dom_a": raw_a})
+
+    assert (
+        fetch_enrichments.main(["--registry", str(toml_path), "--snapshots-index", str(index_path)])
+        == 0
+    )
+    intact_pq = snapshots_dir / "dom_a.parquet"
+    sub_pq = snapshots_dir / "dom_a_subdivided.parquet"
+    prior_intact_sha = _sha256(intact_pq)
+    prior_index = json.loads(index_path.read_text())
+
+    _write_parquet_domain(con, raw_a, "A2", "Alpha Updated", 0)
+    observations: list[tuple[str, dict]] = []
+    fake = _PublishFake(
+        probe=lambda: observations.append((_sha256(intact_pq), json.loads(index_path.read_text())))
+    )
+    monkeypatch.setattr(fetch_enrichments, "GitHubCLIAdapter", lambda **_kw: fake)
+
+    rc = fetch_enrichments.main(
+        [
+            "--registry",
+            str(toml_path),
+            "--snapshots-index",
+            str(index_path),
+            "--publish",
+            "--release-tag",
+            "boundaries-cache-staging",
+            "--force",
+        ]
+    )
+    assert rc == 0
+
+    assert observations == [(prior_intact_sha, prior_index)]
+    assert len(fake.uploads) == 1
+    names, contents = fake.uploads[0]
+    assert names == ["dom_a.parquet", "dom_a_subdivided.parquet", "enrichment_snapshots.json"]
+    assert fake.calls[0][1]["release_tag"] == "boundaries-cache-staging"
+    assert fake.calls[0][1]["create_if_missing"] is True
+
+    final_intact_sha = _sha256(intact_pq)
+    assert final_intact_sha != prior_intact_sha
+    assert hashlib.sha256(contents["dom_a.parquet"]).hexdigest() == final_intact_sha
+    assert hashlib.sha256(contents["dom_a_subdivided.parquet"]).hexdigest() == _sha256(sub_pq)
+    final_index = json.loads(index_path.read_text())
+    assert json.loads(contents["enrichment_snapshots.json"]) == final_index
+    assert final_index["domains"]["dom_a"]["intact"]["sha256"] == final_intact_sha
+
+
+@pytest.mark.parametrize(
+    "failed_asset",
+    ["dom_a.parquet", "dom_a_subdivided.parquet", "enrichment_snapshots.json"],
+)
+def test_failed_publish_preserves_prior_snapshots_and_index_and_retry_succeeds(
+    con, tmp_path: Path, monkeypatch, capsys, failed_asset: str
+):
+    snapshots_dir = tmp_path / "snapshots"
+    index_path = tmp_path / "enrichment_snapshots.json"
+    toml_path = tmp_path / "enrichments.toml"
+    raw_a = tmp_path / "a.parquet"
+    _write_parquet_domain(con, raw_a, "A1", "Alpha", 0)
+    _domain_registry(toml_path, snapshots_dir, {"dom_a": raw_a})
+
+    assert (
+        fetch_enrichments.main(["--registry", str(toml_path), "--snapshots-index", str(index_path)])
+        == 0
+    )
+    capsys.readouterr()
+    intact_pq = snapshots_dir / "dom_a.parquet"
+    sub_pq = snapshots_dir / "dom_a_subdivided.parquet"
+    prior_intact_sha = _sha256(intact_pq)
+    prior_sub_sha = _sha256(sub_pq)
+    prior_index = json.loads(index_path.read_text())
+
+    _write_parquet_domain(con, raw_a, "A2", "Alpha Updated", 0)
+    fake = _PublishFake(fail_on={failed_asset})
+    monkeypatch.setattr(fetch_enrichments, "GitHubCLIAdapter", lambda **_kw: fake)
+    rc = fetch_enrichments.main(
+        [
+            "--registry",
+            str(toml_path),
+            "--snapshots-index",
+            str(index_path),
+            "--publish",
+            "--release-tag",
+            "boundaries-cache-staging",
+            "--force",
+        ]
+    )
+    assert rc == 1
+    captured = capsys.readouterr()
+    summary_lines = [
+        line for line in captured.err.splitlines() if line.startswith("FAILURE_SUMMARY_JSON=")
+    ]
+    assert len(summary_lines) == 1
+    summary = json.loads(summary_lines[0].removeprefix("FAILURE_SUMMARY_JSON="))
+    assert summary["succeeded"] == []
+    assert len(summary["failed"]) == 1
+    assert summary["failed"][0]["domain"] == "dom_a"
+    assert summary["failed"][0]["stage"] == "publish"
+    assert "simulated upload failure" in summary["failed"][0]["error"]
+    assert _sha256(intact_pq) == prior_intact_sha
+    assert _sha256(sub_pq) == prior_sub_sha
+    assert json.loads(index_path.read_text()) == prior_index
+
+    retry_observations: list[tuple[str, dict]] = []
+    retry_fake = _PublishFake(
+        probe=lambda: retry_observations.append(
+            (_sha256(intact_pq), json.loads(index_path.read_text()))
+        )
+    )
+    monkeypatch.setattr(fetch_enrichments, "GitHubCLIAdapter", lambda **_kw: retry_fake)
+    rc_retry = fetch_enrichments.main(
+        [
+            "--registry",
+            str(toml_path),
+            "--snapshots-index",
+            str(index_path),
+            "--publish",
+            "--release-tag",
+            "boundaries-cache-staging",
+            "--force",
+        ]
+    )
+    assert rc_retry == 0
+    assert retry_observations == [(prior_intact_sha, prior_index)]
+    assert len(retry_fake.uploads) == 1
+    names, contents = retry_fake.uploads[0]
+    assert names == ["dom_a.parquet", "dom_a_subdivided.parquet", "enrichment_snapshots.json"]
+    final_index = json.loads(index_path.read_text())
+    assert _sha256(intact_pq) != prior_intact_sha
+    assert json.loads(contents["enrichment_snapshots.json"]) == final_index
+    assert final_index["domains"]["dom_a"]["intact"]["sha256"] == _sha256(intact_pq)
+
+
+def test_publish_partial_success_preserves_failed_domain_and_uploads_per_domain_index(
+    con, tmp_path: Path, monkeypatch, capsys
+):
+    snapshots_dir = tmp_path / "snapshots"
+    index_path = tmp_path / "enrichment_snapshots.json"
+    toml_path = tmp_path / "enrichments.toml"
+    raws = {
+        "dom_a": tmp_path / "a.parquet",
+        "dom_b": tmp_path / "b.parquet",
+        "dom_c": tmp_path / "c.parquet",
+    }
+    _write_parquet_domain(con, raws["dom_a"], "A1", "Alpha", 0)
+    _write_parquet_domain(con, raws["dom_b"], "B1", "Beta", 2000)
+    _write_parquet_domain(con, raws["dom_c"], "C1", "Gamma", 4000)
+    _domain_registry(toml_path, snapshots_dir, raws)
+
+    assert (
+        fetch_enrichments.main(["--registry", str(toml_path), "--snapshots-index", str(index_path)])
+        == 0
+    )
+    capsys.readouterr()
+    prior_index = json.loads(index_path.read_text())
+    prior_intact_shas = {domain: _sha256(snapshots_dir / f"{domain}.parquet") for domain in raws}
+    prior_sub_sha_b = _sha256(snapshots_dir / "dom_b_subdivided.parquet")
+
+    _write_parquet_domain(con, raws["dom_a"], "A2", "Alpha Updated", 0)
+    _write_parquet_domain(con, raws["dom_b"], "B2", "Beta Updated", 2000)
+    _write_parquet_domain(con, raws["dom_c"], "C2", "Gamma Updated", 4000)
+
+    observations: list[tuple[dict, dict[str, str]]] = []
+
+    def _probe() -> None:
+        observations.append(
+            (
+                json.loads(index_path.read_text()),
+                {domain: _sha256(snapshots_dir / f"{domain}.parquet") for domain in raws},
+            )
+        )
+
+    fake = _PublishFake(fail_on={"dom_b_subdivided.parquet"}, probe=_probe)
+    monkeypatch.setattr(fetch_enrichments, "GitHubCLIAdapter", lambda **_kw: fake)
+    rc = fetch_enrichments.main(
+        [
+            "--registry",
+            str(toml_path),
+            "--snapshots-index",
+            str(index_path),
+            "--publish",
+            "--release-tag",
+            "boundaries-cache-staging",
+            "--force",
+        ]
+    )
+    assert rc == 1
+    captured = capsys.readouterr()
+    summary_lines = [
+        line for line in captured.err.splitlines() if line.startswith("FAILURE_SUMMARY_JSON=")
+    ]
+    assert len(summary_lines) == 1
+    summary = json.loads(summary_lines[0].removeprefix("FAILURE_SUMMARY_JSON="))
+    assert summary["succeeded"] == ["dom_a", "dom_c"]
+    assert len(summary["failed"]) == 1
+    assert summary["failed"][0]["domain"] == "dom_b"
+    assert summary["failed"][0]["stage"] == "publish"
+
+    assert len(fake.uploads) == 3
+    assert [names for names, _ in fake.uploads] == [
+        [f"{domain}.parquet", f"{domain}_subdivided.parquet", "enrichment_snapshots.json"]
+        for domain in ("dom_a", "dom_b", "dom_c")
+    ]
+    assert len(observations) == 3
+    assert observations[0] == (prior_index, prior_intact_shas)
+
+    final_index = json.loads(index_path.read_text())
+    uploaded_a_index = json.loads(fake.uploads[0][1]["enrichment_snapshots.json"])
+    uploaded_c_index = json.loads(fake.uploads[2][1]["enrichment_snapshots.json"])
+    assert uploaded_a_index["domains"]["dom_a"] == final_index["domains"]["dom_a"]
+    assert uploaded_a_index["domains"]["dom_b"] == prior_index["domains"]["dom_b"]
+    assert uploaded_a_index["domains"]["dom_c"] == prior_index["domains"]["dom_c"]
+    assert uploaded_c_index == final_index
+    assert uploaded_c_index["domains"]["dom_b"] == prior_index["domains"]["dom_b"]
+    assert final_index["domains"]["dom_b"] == prior_index["domains"]["dom_b"]
+    assert final_index["domains"]["dom_a"] != prior_index["domains"]["dom_a"]
+    assert final_index["domains"]["dom_c"] != prior_index["domains"]["dom_c"]
+
+    new_a_sha = _sha256(snapshots_dir / "dom_a.parquet")
+    new_c_sha = _sha256(snapshots_dir / "dom_c.parquet")
+    assert observations[1] == (
+        uploaded_a_index,
+        {
+            "dom_a": new_a_sha,
+            "dom_b": prior_intact_shas["dom_b"],
+            "dom_c": prior_intact_shas["dom_c"],
+        },
+    )
+    assert observations[2] == (
+        uploaded_a_index,
+        {
+            "dom_a": new_a_sha,
+            "dom_b": prior_intact_shas["dom_b"],
+            "dom_c": prior_intact_shas["dom_c"],
+        },
+    )
+    assert new_a_sha != prior_intact_shas["dom_a"]
+    assert new_c_sha != prior_intact_shas["dom_c"]
+    assert _sha256(snapshots_dir / "dom_b.parquet") == prior_intact_shas["dom_b"]
+    assert _sha256(snapshots_dir / "dom_b_subdivided.parquet") == prior_sub_sha_b
+    assert hashlib.sha256(fake.uploads[0][1]["dom_a.parquet"]).hexdigest() == new_a_sha
+    assert hashlib.sha256(fake.uploads[2][1]["dom_c.parquet"]).hexdigest() == new_c_sha
 
 
 def test_describe_sources_uses_authoritative_os_url(tmp_path: Path):
