@@ -13,6 +13,7 @@ from pipeline_common import (
     MANIFEST_ASSET_NAME,
     RELEASE_ASSETS,
     RELEASE_ASSETS_BY_NAME,
+    RELEASE_TAG,
     STAGING_RELEASE_TAG,
     fmt_code_list,
 )
@@ -183,6 +184,18 @@ def render_pr_body(
 ) -> str:
     """Render the STE-80 pull request body with data diff and copy-paste reviewer actions."""
     staging_base = f"https://github.com/{repo}/releases/download/{staging_tag}"
+    old_bc = old_manifest.get("boundary_cache", {})
+    new_bc = new_manifest.get("boundary_cache", {})
+    boundary_cache_changed = old_bc.get("sha256") != new_bc.get("sha256") or old_bc.get(
+        "boundary_sources_sha256"
+    ) != new_bc.get("boundary_sources_sha256")
+    cache_tag = staging_tag if boundary_cache_changed else RELEASE_TAG
+    cache_base = f"https://github.com/{repo}/releases/download/{cache_tag}"
+    cache_step_label = (
+        f"2. Download the staged boundary cache and metadata from `{cache_tag}`:"
+        if boundary_cache_changed
+        else f"2. Download the boundary cache and metadata from `{cache_tag}`:"
+    )
     lines = [
         "## Monthly Boundary Sync",
         "",
@@ -247,10 +260,11 @@ def render_pr_body(
             f"   git checkout {branch}",
             "   uv sync",
             "   ```",
-            "2. If `gb_12nm_subdivided.parquet` changed, download the staged boundary cache and metadata:",
+            cache_step_label,
             "   ```bash",
-            f"   curl -fsSL -o data/cache/gb_12nm_subdivided.parquet {staging_base}/gb_12nm_subdivided.parquet",
-            f"   curl -fsSL -o data/cache/boundary_sources.json {staging_base}/boundary_sources.json",
+            "   mkdir -p data/cache",
+            f"   curl -fsSL -o data/cache/gb_12nm_subdivided.parquet {cache_base}/gb_12nm_subdivided.parquet",
+            f"   curl -fsSL -o data/cache/boundary_sources.json {cache_base}/boundary_sources.json",
             "   ```",
             "3. Rebuild grid layers, build the **Administrative Bridge** from the staged release, and verify:",
             "   ```bash",

@@ -150,3 +150,67 @@ def test_has_meaningful_data_diff_and_fetch_boundaries_alert_command():
     assert "uv run fetch_boundaries.py --force --publish" in alert_md
     assert "--domain gb_12nm_boundaries" not in alert_md
     assert "old -> new" in alert_md
+
+
+def test_render_pr_body_reviewer_commands_unconditional_boundary_cache_download():
+    repo = "charlesroper/OSGB_Grids_Plus"
+    prod_base = f"https://github.com/{repo}/releases/download/boundaries-cache"
+    staging_base = f"https://github.com/{repo}/releases/download/boundaries-cache-staging"
+    old_s = make_snapshots(park_sha="aaaa00001111")
+    new_s = make_snapshots(park_sha="bbbb99998888")
+
+    # Domain-only sync: boundary cache unchanged -> unconditional download from boundaries-cache.
+    old_m = make_manifest(boundary_sha="11111111aaaa")
+    new_m_same = make_manifest(boundary_sha="11111111aaaa")
+    body_unchanged = ci_reporting.render_pr_body(old_m, new_m_same, old_s, new_s, repo=repo)
+    assert "If `gb_12nm_subdivided.parquet` changed" not in body_unchanged
+    mkdir_cmd = "mkdir -p data/cache"
+    prod_pq_cmd = (
+        f"curl -fsSL -o data/cache/gb_12nm_subdivided.parquet "
+        f"{prod_base}/gb_12nm_subdivided.parquet"
+    )
+    prod_meta_cmd = (
+        f"curl -fsSL -o data/cache/boundary_sources.json {prod_base}/boundary_sources.json"
+    )
+    build_grids_cmd = "uv run build_grids.py"
+    assert mkdir_cmd in body_unchanged
+    assert prod_pq_cmd in body_unchanged
+    assert prod_meta_cmd in body_unchanged
+    assert f"{staging_base}/gb_12nm_subdivided.parquet" not in body_unchanged
+    assert (
+        body_unchanged.index(mkdir_cmd)
+        < body_unchanged.index(prod_pq_cmd)
+        < body_unchanged.index(prod_meta_cmd)
+        < body_unchanged.index(build_grids_cmd)
+    )
+
+    # Boundary cache changed -> unconditional download from boundaries-cache-staging.
+    new_m_changed = make_manifest(boundary_sha="99999999zzzz")
+    body_changed = ci_reporting.render_pr_body(old_m, new_m_changed, old_s, new_s, repo=repo)
+    assert "If `gb_12nm_subdivided.parquet` changed" not in body_changed
+    staging_pq_cmd = (
+        f"curl -fsSL -o data/cache/gb_12nm_subdivided.parquet "
+        f"{staging_base}/gb_12nm_subdivided.parquet"
+    )
+    staging_meta_cmd = (
+        f"curl -fsSL -o data/cache/boundary_sources.json {staging_base}/boundary_sources.json"
+    )
+    assert mkdir_cmd in body_changed
+    assert staging_pq_cmd in body_changed
+    assert staging_meta_cmd in body_changed
+    assert f"{prod_base}/gb_12nm_subdivided.parquet" not in body_changed
+    assert (
+        body_changed.index(mkdir_cmd)
+        < body_changed.index(staging_pq_cmd)
+        < body_changed.index(staging_meta_cmd)
+        < body_changed.index(build_grids_cmd)
+    )
+
+    # Boundary source metadata changed -> also downloads from boundaries-cache-staging.
+    new_m_meta_changed = make_manifest(boundary_sha="11111111aaaa")
+    new_m_meta_changed["boundary_cache"]["boundary_sources_sha256"] = "eeee99990000"
+    body_meta_changed = ci_reporting.render_pr_body(
+        old_m, new_m_meta_changed, old_s, new_s, repo=repo
+    )
+    assert staging_pq_cmd in body_meta_changed
+    assert staging_meta_cmd in body_meta_changed
