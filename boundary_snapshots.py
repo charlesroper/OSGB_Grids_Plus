@@ -505,24 +505,29 @@ class BoundarySnapshotStore:
             raise ValueError(f"{path}: subdivided snapshot is empty (0 fragments)")
         return self._check_max_vertices(path, max_vertices)
 
+    def validate_intact_snapshot(self, con: duckdb.DuckDBPyConnection, path: Path) -> int:
+        if not path.exists() or path.stat().st_size <= 0:
+            raise ValueError(f"{path}: intact snapshot is missing or empty")
+        self.validate_geoparquet_crs(con, path)
+        row = con.execute(
+            f"SELECT COUNT(*), COUNT(DISTINCT entity_code) FROM read_parquet('{path}')"
+        ).fetchone()
+        assert row is not None
+        total_intact, entity_count = row
+        if total_intact <= 0 or entity_count <= 0:
+            raise ValueError(f"{path}: intact snapshot is empty ({entity_count} entities)")
+        return int(entity_count)
+
     def validate_domain_snapshots(
         self,
         con: duckdb.DuckDBPyConnection,
         intact_pq: Path,
         sub_pq: Path,
     ) -> tuple[int, int, int]:
-        for label, pq_path in (("intact", intact_pq), ("subdivided", sub_pq)):
-            if not pq_path.exists() or pq_path.stat().st_size <= 0:
-                raise ValueError(f"{pq_path}: {label} snapshot is missing or empty")
-            self.validate_geoparquet_crs(con, pq_path)
-
-        intact_row = con.execute(
-            f"SELECT COUNT(*), COUNT(DISTINCT entity_code) FROM read_parquet('{intact_pq}')"
-        ).fetchone()
-        assert intact_row is not None
-        total_intact, entity_count = intact_row
-        if total_intact <= 0 or entity_count <= 0:
-            raise ValueError(f"{intact_pq}: intact snapshot is empty ({entity_count} entities)")
+        entity_count = self.validate_intact_snapshot(con, intact_pq)
+        if not sub_pq.exists() or sub_pq.stat().st_size <= 0:
+            raise ValueError(f"{sub_pq}: subdivided snapshot is missing or empty")
+        self.validate_geoparquet_crs(con, sub_pq)
 
         stats_row = con.execute(
             f"SELECT COUNT(*), MAX(ST_NPoints(geom)) FROM read_parquet('{sub_pq}')"
@@ -532,4 +537,4 @@ class BoundarySnapshotStore:
         if fragments <= 0 or max_verts is None:
             raise ValueError(f"{sub_pq}: subdivided snapshot is empty (0 fragments)")
         max_vertices = self._check_max_vertices(sub_pq, max_verts)
-        return int(entity_count), int(fragments), max_vertices
+        return entity_count, int(fragments), max_vertices

@@ -76,6 +76,18 @@ jobs:
           uv run build_bridge.py --built-at "$BUILT_AT"
           echo "::endgroup::"
 
+          echo "::group::Hydrate intact Boundary Snapshots from boundaries-cache"
+          uv run python - "$BASE_URL" <<'PY'
+          import sys
+          from boundary_snapshots import BoundarySnapshotStore
+
+          store = BoundarySnapshotStore(release_base_url=sys.argv[1])
+          index = store.load_index()
+          for enrichment in store.load_enrichments():
+              store.ensure_intact_snapshot(enrichment, snapshot_index=index)
+          PY
+          echo "::endgroup::"
+
           echo "::group::Generate root datapackage.json and dist/SHA256SUMS for verification"
           uv run ci_sync.py generate-metadata --repo "${{ github.repository }}"
           echo "::endgroup::"

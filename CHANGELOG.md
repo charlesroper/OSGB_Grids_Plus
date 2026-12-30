@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Require intact Boundary Snapshots and vice-county boundaries in verification (`#46`)
+
+- **What changed:** `BoundarySnapshotStore.validate_intact_snapshot()` and `verify_pipeline.check_boundary_snapshots()` now require every configured **Domain**'s intact **Boundary Snapshot** to exist, be non-empty, carry `EPSG:27700` CRS metadata, and match its recorded SHA-256 hash in `enrichment_snapshots.json`. `verify_pipeline.check_vice_county_gpkg()` now requires the `vice_county` boundaries Parquet to exist and match the GeoPackage polygon row count. `.github/workflows/release.yml` and `.github/workflows/monthly-boundary-sync.yml` now hydrate missing intact snapshots from `boundaries-cache` before verification. Added tests in `tests/test_verify_pipeline.py` and `tests/test_ci_sync.py`.
+- **Why:** Prevents missing, empty, or stale intact **Boundary Snapshots** and missing vice-county boundary inputs from bypassing verification without contacting upstream UK agency servers during release rebuilds.
+
 ### Include national parks bridge SVG in cartography verification (`#57`)
 
 - **What changed:** `check_cartography_outputs()` in `verify_pipeline.py` now generates and validates `national_parks_bridge.svg` alongside `gb_overview.svg` and `coastal_hectad_inset.svg` for valid XML, `viewBox`, and size between 1 KB and 100 KB. Added synthetic cartography verification tests in `tests/test_cartography.py` covering valid, oversized, malformed, and missing-`viewBox` bridge SVGs.

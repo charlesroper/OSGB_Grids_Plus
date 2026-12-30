@@ -92,6 +92,83 @@ def test_check_boundary_snapshots_passes_and_rejects_hash_mismatch(
         verify_pipeline.check_boundary_snapshots(con, ["dom_a"], workspace=workspace)
 
 
+def test_check_boundary_snapshots_requires_valid_intact_snapshot(con, tmp_path: Path):
+    sub_pq = tmp_path / "dom_a_subdivided.parquet"
+    intact_pq = tmp_path / "dom_a.parquet"
+    _write_snapshot(con, sub_pq)
+    _write_snapshot(con, intact_pq)
+
+    index_path = tmp_path / "enrichment_snapshots.json"
+    index_data = {
+        "schema_version": "1.0",
+        "domains": {
+            "dom_a": {
+                "sources": [{"source": "https://example.test/dom_a"}],
+                "subdivided": {"path": str(sub_pq), "sha256": _sha256(sub_pq)},
+                "intact": {"path": str(intact_pq), "sha256": _sha256(intact_pq)},
+            }
+        },
+    }
+    index_path.write_text(json.dumps(index_data))
+    workspace = WorkspacePaths(tmp_path)
+
+    # Valid intact + subdivided snapshots pass
+    verify_pipeline.check_boundary_snapshots(con, ["dom_a"], workspace=workspace)
+
+    # Mismatched intact SHA-256 fails
+    index_data["domains"]["dom_a"]["intact"]["sha256"] = "0" * 64
+    index_path.write_text(json.dumps(index_data))
+    with pytest.raises(AssertionError, match="SHA-256 mismatch"):
+        verify_pipeline.check_boundary_snapshots(con, ["dom_a"], workspace=workspace)
+    index_data["domains"]["dom_a"]["intact"]["sha256"] = _sha256(intact_pq)
+    index_path.write_text(json.dumps(index_data))
+
+    # Missing intact snapshot fails
+    intact_pq.unlink()
+    with pytest.raises(AssertionError, match="missing or empty"):
+        verify_pipeline.check_boundary_snapshots(con, ["dom_a"], workspace=workspace)
+
+    # Zero-byte intact snapshot fails
+    intact_pq.write_bytes(b"")
+    index_data["domains"]["dom_a"]["intact"]["sha256"] = _sha256(intact_pq)
+    index_path.write_text(json.dumps(index_data))
+    with pytest.raises(AssertionError, match="missing or empty"):
+        verify_pipeline.check_boundary_snapshots(con, ["dom_a"], workspace=workspace)
+
+    # Empty (0-row) intact GeoParquet snapshot fails
+    geo_meta = json.dumps(
+        {
+            "version": "1.1.0",
+            "primary_column": "geometry",
+            "columns": {
+                "geometry": {
+                    "encoding": "WKB",
+                    "geometry_types": ["Polygon"],
+                    "crs": {"id": {"authority": "EPSG", "code": 27700}},
+                }
+            },
+        }
+    )
+    con.execute(f"""
+        COPY (
+            SELECT 'E1' AS entity_code, 'Entity 1' AS entity_name,
+                   CAST(NULL AS BLOB) AS geometry
+            WHERE FALSE
+        ) TO '{intact_pq}' (FORMAT PARQUET, KV_METADATA {{'geo': '{geo_meta}'}})
+    """)
+    index_data["domains"]["dom_a"]["intact"]["sha256"] = _sha256(intact_pq)
+    index_path.write_text(json.dumps(index_data))
+    with pytest.raises(AssertionError, match="intact snapshot is empty"):
+        verify_pipeline.check_boundary_snapshots(con, ["dom_a"], workspace=workspace)
+
+    # Missing PROJJSON CRS on intact snapshot fails
+    _write_snapshot(con, intact_pq, crs=None)
+    index_data["domains"]["dom_a"]["intact"]["sha256"] = _sha256(intact_pq)
+    index_path.write_text(json.dumps(index_data))
+    with pytest.raises(AssertionError, match="no PROJJSON CRS"):
+        verify_pipeline.check_boundary_snapshots(con, ["dom_a"], workspace=workspace)
+
+
 def test_check_boundary_snapshots_rejects_missing_domain_and_bad_crs(
     con, tmp_path: Path, monkeypatch
 ):
@@ -720,6 +797,61 @@ def test_check_vice_county_gpkg_validates_layers_indexes_and_metadata(con, tmp_p
         gcon.execute("DELETE FROM gpkg_extensions WHERE extension_name = 'gpkg_rtree_index'")
         gcon.commit()
     with pytest.raises(AssertionError, match="gpkg_rtree_index"):
+        verify_pipeline.check_vice_county_gpkg(
+            con,
+            workspace=WorkspacePaths(tmp_path),
+            gpkg_path=gpkg_path,
+            boundaries_parquet=boundaries_pq,
+            bridge_parquet=bridge_pq,
+            expected_boundary_rows=1,
+        )
+
+
+def test_check_vice_county_gpkg_requires_boundaries_parquet_and_row_parity(con, tmp_path: Path):
+    import build_bridge
+
+    boundaries_pq = tmp_path / "vice_county.parquet"
+    bridge_pq = tmp_path / "bng_admin_bridge_vice_county.parquet"
+    gpkg_path = tmp_path / "osgb_vice_counties.gpkg"
+
+    con.execute(f"""
+        COPY (
+            SELECT '1' AS entity_code, 'West Cornwall' AS entity_name,
+                   ST_SetCRS(ST_MakeEnvelope(130000, 20000, 180000, 50000), 'EPSG:27700') AS geometry
+        ) TO '{boundaries_pq}' (FORMAT PARQUET)
+    """)
+    con.execute(f"""
+        COPY (
+            SELECT 'SW43' AS bng_ref, '10km' AS resolution, 'vice_county' AS domain,
+                   '1' AS entity_code, 'West Cornwall' AS entity_name,
+                   50000000.0 AS intersection_area_m2, 50.0 AS coverage_pct
+        ) TO '{bridge_pq}' (FORMAT PARQUET)
+    """)
+    build_bridge.build_vice_county_gpkg(boundaries_pq, bridge_pq, gpkg_path)
+
+    # Missing boundaries Parquet must fail instead of skipping parity
+    boundaries_pq.unlink()
+    with pytest.raises(AssertionError, match=r"Missing.*vice_county\.parquet"):
+        verify_pipeline.check_vice_county_gpkg(
+            con,
+            workspace=WorkspacePaths(tmp_path),
+            gpkg_path=gpkg_path,
+            boundaries_parquet=boundaries_pq,
+            bridge_parquet=bridge_pq,
+            expected_boundary_rows=1,
+        )
+
+    # Row count mismatch between GeoPackage and boundaries Parquet must fail
+    con.execute(f"""
+        COPY (
+            SELECT '1' AS entity_code, 'West Cornwall' AS entity_name,
+                   ST_SetCRS(ST_MakeEnvelope(130000, 20000, 180000, 50000), 'EPSG:27700') AS geometry
+            UNION ALL
+            SELECT '2' AS entity_code, 'East Cornwall' AS entity_name,
+                   ST_SetCRS(ST_MakeEnvelope(180000, 20000, 220000, 60000), 'EPSG:27700') AS geometry
+        ) TO '{boundaries_pq}' (FORMAT PARQUET)
+    """)
+    with pytest.raises(AssertionError, match=r"vice_county \(1\) !=.*\(2\)"):
         verify_pipeline.check_vice_county_gpkg(
             con,
             workspace=WorkspacePaths(tmp_path),

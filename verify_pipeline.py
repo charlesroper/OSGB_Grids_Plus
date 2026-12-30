@@ -429,18 +429,17 @@ def check_boundary_snapshots(
             domain=domain_name,
             kind="intact",
         )
-        if intact_path.exists():
-            _assert_store_check(store.validate_geoparquet_crs, con, intact_path)
-            _assert_sha256(
-                intact_path,
-                _assert_store_check(
-                    store.snapshot_sha256,
-                    intact_meta,
-                    domain=domain_name,
-                    kind="intact",
-                ),
-                str(index_path),
-            )
+        _assert_store_check(store.validate_intact_snapshot, con, intact_path)
+        _assert_sha256(
+            intact_path,
+            _assert_store_check(
+                store.snapshot_sha256,
+                intact_meta,
+                domain=domain_name,
+                kind="intact",
+            ),
+            str(index_path),
+        )
         print(
             f"  [PASS] {sub_path}: EPSG:27700 | max {max_pts} vertices/fragment | SHA-256 parity OK"
         )
@@ -584,6 +583,8 @@ def check_vice_county_gpkg(
         bridge_parquet if bridge_parquet is not None else workspace.vice_county_bridge_parquet
     )
     assert gpkg_path.exists(), f"Missing {gpkg_path}"
+    assert boundaries_parquet.exists(), f"Missing {boundaries_parquet}"
+    assert bridge_parquet.exists(), f"Missing {bridge_parquet}"
     with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
         srs_ids = {r[0] for r in gcon.execute("SELECT srs_id FROM gpkg_spatial_ref_sys").fetchall()}
         assert 27700 in srs_ids, f"{gpkg_path}: gpkg_spatial_ref_sys missing EPSG:27700"
@@ -650,13 +651,10 @@ def check_vice_county_gpkg(
         assert rtree_rows == vc_rows, (
             f"{gpkg_path}: rtree_vice_county_{geom_col} ({rtree_rows}) != vice_county ({vc_rows})"
         )
-        if boundaries_parquet.exists():
-            pq_vc_rows = int(
-                _one(con, f"SELECT COUNT(*) FROM read_parquet('{boundaries_parquet}')")[0]
-            )
-            assert vc_rows == pq_vc_rows, (
-                f"{gpkg_path}: vice_county ({vc_rows}) != {boundaries_parquet} ({pq_vc_rows})"
-            )
+        pq_vc_rows = int(_one(con, f"SELECT COUNT(*) FROM read_parquet('{boundaries_parquet}')")[0])
+        assert vc_rows == pq_vc_rows, (
+            f"{gpkg_path}: vice_county ({vc_rows}) != {boundaries_parquet} ({pq_vc_rows})"
+        )
 
         br_rows = int(
             gcon.execute('SELECT COUNT(*) FROM "bng_admin_bridge_vice_county"').fetchone()[0]
