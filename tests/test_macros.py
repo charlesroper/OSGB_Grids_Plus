@@ -297,13 +297,17 @@ def _workflow_inline_python_blocks(workflow_text: str) -> list[str]:
     lines = workflow_text.splitlines()
     index = 0
     while index < len(lines):
-        if "<<'PY'" in lines[index] or '<<"PY"' in lines[index]:
+        line = lines[index]
+        if "<<'PY'" in line or '<<"PY"' in line:
             body: list[str] = []
             index += 1
             while index < len(lines) and lines[index].strip() != "PY":
                 body.append(lines[index])
                 index += 1
             blocks.append(textwrap.dedent("\n".join(body)))
+        else:
+            for match in re.finditer(r"\bpython(?:3)?\s+-c\s+'([^']+)'", line):
+                blocks.append(match.group(1))
         index += 1
     return blocks
 
@@ -320,17 +324,25 @@ def _attribute_chain(node: ast.Attribute) -> list[str]:
     return []
 
 
+def _shared_helper_roots() -> set[str]:
+    return {p.parent.name if p.parent != REPO_ROOT else p.stem for p in SHARED_HELPERS}
+
+
 def _workflow_inline_python_violations(snippet: str) -> list[str]:
     tree = ast.parse(snippet)
     violations: list[str] = []
-    aliases: dict[str, types.ModuleType] = {}
+    aliases: dict[str, object] = {}
+    shared_roots = _shared_helper_roots()
+
+    def _is_shared(mod_name: str) -> bool:
+        return mod_name.split(".", 1)[0] in shared_roots
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "ci_sync" or alias.name.startswith("ci_sync."):
                     violations.append(f"imports CLI-only module {alias.name}")
-                elif alias.name == "ci_helpers" or alias.name.startswith("ci_helpers."):
+                elif _is_shared(alias.name):
                     module = importlib.import_module(alias.name)
                     root = importlib.import_module(alias.name.split(".", 1)[0])
                     if alias.asname:
@@ -340,7 +352,7 @@ def _workflow_inline_python_violations(snippet: str) -> list[str]:
         elif isinstance(node, ast.ImportFrom) and node.module:
             if node.module == "ci_sync" or node.module.startswith("ci_sync."):
                 violations.append(f"imports CLI-only module {node.module}")
-            elif node.module == "ci_helpers" or node.module.startswith("ci_helpers."):
+            elif _is_shared(node.module):
                 module = importlib.import_module(node.module)
                 for alias in node.names:
                     if alias.name == "*":
@@ -349,16 +361,12 @@ def _workflow_inline_python_violations(snippet: str) -> list[str]:
                     try:
                         value = getattr(module, alias.name)
                     except AttributeError:
-                        if node.module == "ci_helpers":
-                            try:
-                                value = importlib.import_module(f"{node.module}.{alias.name}")
-                            except ModuleNotFoundError:
-                                violations.append(f"missing symbol {node.module}.{alias.name}")
-                                continue
-                        else:
+                        try:
+                            value = importlib.import_module(f"{node.module}.{alias.name}")
+                        except ModuleNotFoundError:
                             violations.append(f"missing symbol {node.module}.{alias.name}")
                             continue
-                    if isinstance(value, types.ModuleType):
+                    if isinstance(value, (types.ModuleType, type)):
                         aliases[alias.asname or alias.name] = value
 
     for node in ast.walk(tree):
@@ -371,6 +379,14 @@ def _workflow_inline_python_violations(snippet: str) -> list[str]:
                         violations.append(f"missing attribute {'.'.join(chain)}")
                         break
                     obj = getattr(obj, part)
+            elif (
+                isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name)
+                and node.value.func.id in aliases
+            ):
+                target = aliases[node.value.func.id]
+                if not hasattr(target, node.attr):
+                    violations.append(f"missing attribute {node.value.func.id}.{node.attr}")
     return sorted(set(violations))
 
 
@@ -387,6 +403,20 @@ def test_mechanical_guardrail_workflow_inline_python_uses_current_modules():
         )
         == []
     )
+    assert _workflow_inline_python_violations(
+        "from boundary_snapshots import BoundarySnapshotStore\n"
+        "BoundarySnapshotStore().missing_method()\n"
+    ) == ["missing attribute BoundarySnapshotStore.missing_method"]
+    assert (
+        _workflow_inline_python_violations(
+            "from boundary_snapshots import BoundarySnapshotStore\n"
+            "BoundarySnapshotStore().hydrate_intact_snapshots()\n"
+        )
+        == []
+    )
+    assert _workflow_inline_python_blocks(
+        "uv run python -c 'from boundary_snapshots import BoundarySnapshotStore' arg\n"
+    ) == ["from boundary_snapshots import BoundarySnapshotStore"]
 
     workflows = sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml"))
     assert workflows
@@ -396,7 +426,25 @@ def test_mechanical_guardrail_workflow_inline_python_uses_current_modules():
             found_blocks += 1
             violations = _workflow_inline_python_violations(block)
             assert not violations, f"{wf.name}: inline Python violations: {violations}"
-    assert found_blocks, "Expected inline Python heredocs in workflow files"
+    assert found_blocks, "Expected inline Python snippets in workflow files"
+
+
+def test_mechanical_guardrail_commit_msg_hook(tmp_path: Path):
+    import subprocess
+
+    hook = REPO_ROOT / ".githooks" / "commit-msg"
+    assert hook.is_file(), "Missing .githooks/commit-msg"
+    assert hook.stat().st_mode & 0o111, ".githooks/commit-msg must be executable"
+
+    def _run(message: str) -> subprocess.CompletedProcess[str]:
+        msg_file = tmp_path / "COMMIT_EDITMSG"
+        msg_file.write_text(message)
+        return subprocess.run([str(hook), str(msg_file)], capture_output=True, text=True)
+
+    assert _run("fix(verify): check intact snapshots\n\nBody paragraph.\n").returncode == 0
+    assert _run("fix(verify): note backticked `\\n` token\n").returncode == 0
+    assert _run(f"fix(verify): {'x' * 70}\n").returncode != 0
+    assert _run("fix(verify): bad body\n\n- point 1\\n- point 2\n").returncode != 0
 
 
 def test_mechanical_guardrail_licensing_and_attribution_files_exist():

@@ -1,0 +1,15 @@
+#!/usr/bin/env sh
+set -eu
+
+msg=$(sed '/^# ------------------------ >8 ------------------------$/q' "$1" | grep -v '^#' || true)
+subject=$(printf '%s\n' "$msg" | head -n 1)
+
+if [ "${#subject}" -gt 72 ]; then
+  echo "commit-msg: subject exceeds 72 characters (${#subject}): $subject" >&2
+  exit 1
+fi
+
+if printf '%s\n' "$msg" | grep -Eq '(^|[^`])\\n([^`]|$)'; then
+  echo "commit-msg: literal newline escape found in commit message; use multiple -m flags or -F" >&2
+  exit 1
+fi
