@@ -584,12 +584,14 @@ def test_check_release_drift_passes_then_reports_manifest_mismatch(tmp_path: Pat
     dist_dir, manifest_path, snapshots_path, committed_manifest, committed_dp = setup_drift_fixture(
         tmp_path
     )
+    datapackage_path = tmp_path / "datapackage.json"
     release_packaging.check_release_drift(
         committed_manifest_path=committed_manifest,
         committed_datapackage_path=committed_dp,
         manifest_path=manifest_path,
         snapshots_path=snapshots_path,
         dist_dir=dist_dir,
+        datapackage_path=datapackage_path,
     )
 
     manifest = json.loads(manifest_path.read_text())
@@ -604,6 +606,7 @@ def test_check_release_drift_passes_then_reports_manifest_mismatch(tmp_path: Pat
             manifest_path=manifest_path,
             snapshots_path=snapshots_path,
             dist_dir=dist_dir,
+            datapackage_path=datapackage_path,
         )
     message = str(exc_info.value)
     assert "built_at" in message
@@ -627,6 +630,7 @@ def test_check_release_drift_rejects_core_asset_hash_mismatch_with_digests(tmp_p
             manifest_path=manifest_path,
             snapshots_path=snapshots_path,
             dist_dir=dist_dir,
+            datapackage_path=tmp_path / "datapackage.json",
         )
     message = str(exc_info.value)
     assert expected_digest in message
@@ -653,10 +657,111 @@ def test_check_release_drift_rejects_stale_committed_datapackage(tmp_path: Path)
             manifest_path=manifest_path,
             snapshots_path=snapshots_path,
             dist_dir=dist_dir,
+            datapackage_path=tmp_path / "datapackage.json",
         )
     message = str(exc_info.value)
     assert "0" * 64 in message
     assert sha256_file(dist_dir / "bng_entities.parquet") in message
+
+
+def test_check_release_drift_reports_root_datapackage_metadata_drift(tmp_path: Path):
+    dist_dir, manifest_path, snapshots_path, committed_manifest, committed_dp = setup_drift_fixture(
+        tmp_path
+    )
+    package = json.loads(committed_dp.read_text())
+    package["version"] = "1999.01"
+    committed_dp.write_text(json.dumps(package, indent=2) + "\n")
+
+    with pytest.raises(RuntimeError, match="datapackage.json") as exc_info:
+        release_packaging.check_release_drift(
+            committed_manifest_path=committed_manifest,
+            committed_datapackage_path=committed_dp,
+            manifest_path=manifest_path,
+            snapshots_path=snapshots_path,
+            dist_dir=dist_dir,
+            datapackage_path=tmp_path / "datapackage.json",
+        )
+    message = str(exc_info.value)
+    assert "version" in message
+    assert "1999.01" in message
+
+
+def test_check_release_drift_reports_manifest_size_drift(tmp_path: Path):
+    dist_dir, manifest_path, snapshots_path, committed_manifest, committed_dp = setup_drift_fixture(
+        tmp_path
+    )
+    manifest = json.loads(manifest_path.read_text())
+    manifest["outputs"]["bng_grid_100km"]["size_bytes"] += 1
+    manifest_text = json.dumps(manifest, indent=2) + "\n"
+    manifest_path.write_text(manifest_text)
+    committed_manifest.write_text(manifest_text)
+
+    with pytest.raises(RuntimeError, match="size drift") as exc_info:
+        release_packaging.check_release_drift(
+            committed_manifest_path=committed_manifest,
+            committed_datapackage_path=committed_dp,
+            manifest_path=manifest_path,
+            snapshots_path=snapshots_path,
+            dist_dir=dist_dir,
+            datapackage_path=tmp_path / "datapackage.json",
+        )
+    message = str(exc_info.value)
+    assert "bng_grid_100km.parquet" in message
+    assert "committed" in message
+
+
+def test_check_release_drift_hashes_each_core_asset_once(tmp_path: Path, monkeypatch):
+    dist_dir, manifest_path, snapshots_path, committed_manifest, committed_dp = setup_drift_fixture(
+        tmp_path
+    )
+    datapackage_path = tmp_path / "datapackage.json"
+    real_sha256_file = release_packaging.sha256_file
+    hashed: list[str] = []
+
+    def _counting_sha256_file(path: Path) -> str:
+        hashed.append(Path(path).name)
+        return real_sha256_file(path)
+
+    monkeypatch.setattr(release_packaging, "sha256_file", _counting_sha256_file)
+    release_packaging.check_release_drift(
+        committed_manifest_path=committed_manifest,
+        committed_datapackage_path=committed_dp,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        dist_dir=dist_dir,
+        datapackage_path=datapackage_path,
+    )
+    assert hashed
+    assert len(hashed) == len(set(hashed))
+    assert hashed.count("bng_grid_100km.parquet") == 1
+
+
+def test_check_release_drift_ignores_tag_pinned_release_datapackage(tmp_path: Path):
+    dist_dir, manifest_path, snapshots_path, committed_manifest, committed_dp = setup_drift_fixture(
+        tmp_path
+    )
+    release_dir = dist_dir / "release" / "2026.12.3"
+    release_packaging.generate_metadata(
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        datapackage_path=release_dir / "datapackage.json",
+        sha256sums_path=release_dir / "SHA256SUMS",
+        repo="owner/repo",
+        base_url="https://github.com/owner/repo/releases/download/2026.12.3",
+    )
+    assert (release_dir / "datapackage.json").read_bytes() != (
+        tmp_path / "datapackage.json"
+    ).read_bytes()
+
+    release_packaging.check_release_drift(
+        committed_manifest_path=committed_manifest,
+        committed_datapackage_path=committed_dp,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        dist_dir=dist_dir,
+        datapackage_path=tmp_path / "datapackage.json",
+    )
 
 
 def test_publish_calver_release_stops_before_adapter_on_root_drift(tmp_path: Path):

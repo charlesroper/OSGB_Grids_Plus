@@ -201,12 +201,14 @@ def test_release_workflow_orders_promotion_rebuild_drift_gate_and_draft_publish(
     assert verify_run.index("verify_pipeline.py") < verify_run.index("check-release-drift")
     assert "committed-manifest.json" in verify_run
     assert "committed-datapackage.json" in verify_run
+    assert "--datapackage datapackage.json" in verify_run
 
     publish_name = names[publish_idx].lower()
     assert "draft" in publish_name
     assert "latest" in publish_name
     assert "--committed-manifest" in runs[publish_idx]
     assert "--committed-datapackage" in runs[publish_idx]
+    assert "--datapackage datapackage.json" in runs[publish_idx]
     assert "gh release create" not in release_yml
 
 
@@ -355,6 +357,7 @@ def test_cli_main_publish_release_forwards_prev_manifests(tmp_path: Path, monkey
     prev_s.write_text("{}\n")
     committed_m.write_text("{}\n")
     committed_dp.write_text("{}\n")
+    root_dp = tmp_path / "datapackage.json"
     rel_out = tmp_path / "release.json"
     seen: dict[str, Any] = {}
 
@@ -378,6 +381,8 @@ def test_cli_main_publish_release_forwards_prev_manifests(tmp_path: Path, monkey
             str(committed_m),
             "--committed-datapackage",
             str(committed_dp),
+            "--datapackage",
+            str(root_dp),
             "--json-out",
             str(rel_out),
         ]
@@ -387,6 +392,7 @@ def test_cli_main_publish_release_forwards_prev_manifests(tmp_path: Path, monkey
     assert seen["prev_snapshots_path"] == prev_s
     assert seen["committed_manifest_path"] == committed_m
     assert seen["committed_datapackage_path"] == committed_dp
+    assert seen["datapackage_path"] == root_dp
 
 
 def test_cli_main_dispatches_check_release_drift(tmp_path: Path):
@@ -405,6 +411,8 @@ def test_cli_main_dispatches_check_release_drift(tmp_path: Path):
         str(snapshots_path),
         "--dist-dir",
         str(dist_dir),
+        "--datapackage",
+        str(tmp_path / "datapackage.json"),
     ]
     assert ci_sync.main(args) == 0
 

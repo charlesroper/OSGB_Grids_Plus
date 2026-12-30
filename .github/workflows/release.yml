@@ -107,7 +107,8 @@ jobs:
             --committed-datapackage "${RUNNER_TEMP}/committed-datapackage.json" \
             --manifest manifest.json \
             --snapshots enrichment_snapshots.json \
-            --dist-dir dist
+            --dist-dir dist \
+            --datapackage datapackage.json
           echo "::endgroup::"
           echo "status=passed" >> "$GITHUB_OUTPUT"
 
@@ -130,6 +131,7 @@ jobs:
             --repo "${{ github.repository }}" \
             --committed-manifest "${RUNNER_TEMP}/committed-manifest.json" \
             --committed-datapackage "${RUNNER_TEMP}/committed-datapackage.json" \
+            --datapackage datapackage.json \
             "${PREV_ARGS[@]}" \
             --json-out /tmp/release.json
           RELEASE_URL=$(uv run python -c 'import json; print(json.loads(open("/tmp/release.json").read())["url"])')

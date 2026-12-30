@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from boundary_snapshots import BoundarySnapshotStore
 from ci_helpers.ci_reporting import (
     has_meaningful_data_diff,
     render_data_diff_markdown,
@@ -29,6 +30,7 @@ from pipeline_common import (
     RELEASE_TAG,
     STAGING_RELEASE_TAG,
     VICE_COUNTY_LICENCE,
+    WorkspacePaths,
     asset_licence_label,
     atomic_write_text,
     collect_upstream_sources,
@@ -353,7 +355,8 @@ def _bare_digest(value: Any) -> str | None:
 
 def _expected_promotion_digests(manifest_path: Path, snapshots_path: Path) -> dict[str, str]:
     manifest = json.loads(manifest_path.read_text())
-    snapshots = json.loads(snapshots_path.read_text())
+    store = BoundarySnapshotStore(WorkspacePaths())
+    snapshots = store.load_index(snapshots_path)
     expected: dict[str, str] = {}
 
     def _record(name: str, digest: Any, label: str) -> None:
@@ -381,30 +384,24 @@ def _expected_promotion_digests(manifest_path: Path, snapshots_path: Path) -> di
         "boundary_cache.boundary_sources_sha256",
     )
 
-    domains = snapshots.get("domains")
-    if not isinstance(domains, dict):
-        raise ValueError(f"snapshot index file {snapshots_path} is missing domains")
-    for domain, entry in domains.items():
-        if not isinstance(entry, dict):
-            raise ValueError(f"snapshot index Domain {domain!r} is not an object")
-        for kind in ("intact", "subdivided"):
-            meta = entry.get(kind)
-            if not isinstance(meta, dict):
-                raise ValueError(f"Domain {domain!r} is missing {kind} metadata")
+    snapshots_file = store.workspace.resolve_path(snapshots_path)
+    for domain in snapshots.get("domains", {}):
+        for kind, meta_loader in (
+            ("intact", store.intact_meta),
+            ("subdivided", store.subdivided_meta),
+        ):
+            meta = meta_loader(snapshots, domain)
             filename = meta.get("filename")
             if not isinstance(filename, str) or not filename:
                 raw_path = meta.get("path")
                 if not isinstance(raw_path, str) or not raw_path:
                     raise ValueError(f"Domain {domain!r} is missing {kind} filename")
                 filename = Path(raw_path).name
-            _record(
-                filename,
-                meta.get("sha256"),
-                f"{domain}.{kind}.sha256",
-            )
+            digest = store.snapshot_sha256(meta, domain=domain, kind=kind)
+            _record(filename, digest, f"{domain}.{kind}.sha256")
     _record(
         ENRICHMENT_SNAPSHOTS_ASSET_NAME,
-        sha256_file(snapshots_path),
+        sha256_file(snapshots_file),
         "snapshot index",
     )
     return expected
@@ -432,7 +429,8 @@ def promote_staging(
 
     errors: list[str] = []
     skipped: list[str] = []
-    to_fetch: dict[str, bool] = {}
+    verify_without_upload: set[str] = set()
+    promote_after_verify: set[str] = set()
     for name in sorted(expected):
         exp = expected[name]
         staged = staging_assets.get(name)
@@ -455,19 +453,20 @@ def promote_staging(
         if target_digest == exp:
             skipped.append(name)
             if staged_digest is None:
-                to_fetch[name] = False
+                verify_without_upload.add(name)
         else:
-            to_fetch[name] = True
+            promote_after_verify.add(name)
 
     if errors:
         raise RuntimeError("Promotion validation failed: " + "; ".join(errors))
 
     promoted: list[str] = []
-    if to_fetch:
+    download_names = sorted(verify_without_upload | promote_after_verify)
+    if download_names:
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_root = Path(tmpdir)
             downloaded: dict[str, Path] = {}
-            for name in sorted(to_fetch):
+            for name in download_names:
                 asset = staging_assets[name]
                 url = asset.get("browser_download_url")
                 if not isinstance(url, str) or not url:
@@ -484,13 +483,22 @@ def promote_staging(
                 downloaded[name] = dst
             if errors:
                 raise RuntimeError("Promotion validation failed: " + "; ".join(errors))
-            upload_paths = [downloaded[name] for name in sorted(to_fetch) if to_fetch[name]]
+            upload_paths = [downloaded[name] for name in sorted(promote_after_verify)]
             if upload_paths:
                 github.upload_release_assets(upload_paths, release_tag=target_tag)
                 promoted = [path.name for path in upload_paths]
 
     if staging_list is not None:
-        github.delete_release(staging_tag)
+        try:
+            deleted = github.delete_release(staging_tag)
+        except Exception as exc:
+            raise RuntimeError(
+                f"Promotion succeeded but cleanup of Staging Release {staging_tag} failed: {exc}"
+            ) from exc
+        if not deleted:
+            raise RuntimeError(
+                f"Promotion succeeded but Staging Release {staging_tag} was not deleted"
+            )
     status = "no_staging_release" if staging_list is None else "ok"
     return {
         "status": status,
@@ -524,13 +532,15 @@ def check_release_drift(
     manifest_path: Path = Path(MANIFEST_ASSET_NAME),
     snapshots_path: Path = Path(ENRICHMENT_SNAPSHOTS_ASSET_NAME),
     dist_dir: Path = Path("dist"),
+    datapackage_path: Path = Path("datapackage.json"),
 ) -> None:
-    """Fail if the rebuilt manifest or core Release Asset hashes differ from committed root metadata."""
+    """Fail if rebuilt root metadata or core Release Asset hashes differ from committed copies."""
     for path in (
         committed_manifest_path,
         committed_datapackage_path,
         manifest_path,
         snapshots_path,
+        datapackage_path,
     ):
         if not path.exists():
             raise FileNotFoundError(f"Missing metadata file: {path}")
@@ -548,68 +558,99 @@ def check_release_drift(
             f"!= rebuilt sha256 {sha256_file(manifest_path)}"
         )
 
+    committed_datapackage_bytes = committed_datapackage_path.read_bytes()
+    rebuilt_datapackage_bytes = datapackage_path.read_bytes()
+    committed_datapackage = json.loads(committed_datapackage_bytes)
+    rebuilt_datapackage = json.loads(rebuilt_datapackage_bytes)
+    datapackage_label = datapackage_path.name
+    if committed_datapackage != rebuilt_datapackage:
+        errors.extend(
+            _json_differences(committed_datapackage, rebuilt_datapackage, datapackage_label)
+        )
+    elif committed_datapackage_bytes != rebuilt_datapackage_bytes:
+        errors.append(
+            f"{datapackage_label}: committed sha256 "
+            f"{sha256_file(committed_datapackage_path)} "
+            f"!= rebuilt sha256 {sha256_file(datapackage_path)}"
+        )
+
     assets = {
         path.name: path for path in core_release_assets(dist_dir, manifest_path, snapshots_path)
     }
+    asset_facts: dict[str, tuple[str, int] | None] = {}
+
+    def _asset_facts(name: str) -> tuple[str, int] | None:
+        if name not in asset_facts:
+            asset_path = assets.get(name)
+            if asset_path is None or not asset_path.exists():
+                asset_facts[name] = None
+            else:
+                asset_facts[name] = (sha256_file(asset_path), asset_path.stat().st_size)
+        return asset_facts[name]
+
     committed_outputs = committed_manifest.get("outputs", {})
     for spec in RELEASE_ASSETS:
         if spec.location != "dist":
             continue
-        asset_path = dist_dir / spec.filename
         entry = committed_outputs.get(spec.key, {}) if isinstance(committed_outputs, dict) else {}
         expected = entry.get("sha256") if isinstance(entry, dict) else None
-        if not asset_path.exists():
+        facts = _asset_facts(spec.filename)
+        if facts is None:
             errors.append(f"missing core asset {spec.filename}: expected {expected or 'present'}")
             continue
-        actual = sha256_file(asset_path)
+        actual, actual_size = facts
         if not isinstance(expected, str) or not expected:
             errors.append(f"{spec.filename}: missing committed outputs.{spec.key}.sha256")
         elif actual != expected.lower():
             errors.append(
                 f"core asset {spec.filename} output drift: committed {expected} != rebuilt {actual}"
             )
+        expected_size = entry.get("size_bytes") if isinstance(entry, dict) else None
+        if expected_size is not None and expected_size != actual_size:
+            errors.append(
+                f"core asset {spec.filename} size drift: "
+                f"committed {expected_size} != rebuilt {actual_size}"
+            )
 
-    committed_datapackage = json.loads(committed_datapackage_path.read_text())
     resources = committed_datapackage.get("resources")
     if not isinstance(resources, list):
-        errors.append(f"{committed_datapackage_path.name}: missing resources list")
+        errors.append(f"{datapackage_label}: missing resources list")
         resources = []
     resource_by_name: dict[str, dict[str, Any]] = {}
     for resource in resources:
         if not isinstance(resource, dict):
-            errors.append(f"{committed_datapackage_path.name}: invalid resource {resource!r}")
+            errors.append(f"{datapackage_label}: invalid resource {resource!r}")
             continue
         url = resource.get("path")
         if not isinstance(url, str) or "/" not in url:
-            errors.append(f"{committed_datapackage_path.name}: invalid resource path {url!r}")
+            errors.append(f"{datapackage_label}: invalid resource path {url!r}")
             continue
         name = url.rsplit("/", 1)[-1]
         if name in resource_by_name:
-            errors.append(f"{committed_datapackage_path.name}: duplicate resource {name}")
+            errors.append(f"{datapackage_label}: duplicate resource {name}")
             continue
         resource_by_name[name] = resource
         if name not in assets:
-            errors.append(f"{committed_datapackage_path.name}: unexpected core asset {name}")
+            errors.append(f"{datapackage_label}: unexpected core asset {name}")
     for name in sorted(set(assets) - set(resource_by_name)):
-        errors.append(f"{committed_datapackage_path.name}: missing core asset {name}")
+        errors.append(f"{datapackage_label}: missing core asset {name}")
     for name, resource in sorted(resource_by_name.items()):
         if name not in assets:
             continue
-        asset_path = assets[name]
         expected_hash = _bare_digest(resource.get("hash"))
-        if not asset_path.exists():
+        facts = _asset_facts(name)
+        if facts is None:
             errors.append(f"missing core asset {name}: expected {expected_hash or 'present'}")
             continue
-        actual_hash = sha256_file(asset_path)
+        actual_hash, actual_bytes = facts
         if expected_hash is None:
-            errors.append(f"{committed_datapackage_path.name} {name}: missing sha256 hash")
+            errors.append(f"{datapackage_label} {name}: missing sha256 hash")
         elif actual_hash != expected_hash:
             errors.append(
                 f"core asset {name} datapackage drift: "
                 f"committed {expected_hash} != rebuilt {actual_hash}"
             )
         expected_bytes = resource.get("bytes")
-        actual_bytes = asset_path.stat().st_size
         if expected_bytes != actual_bytes:
             errors.append(
                 f"core asset {name} size drift: "
@@ -653,6 +694,7 @@ def publish_calver_release(
             manifest_path=manifest_path,
             snapshots_path=snapshots_path,
             dist_dir=dist_dir,
+            datapackage_path=datapackage_path,
         )
 
     if not (datapackage_path.exists() and sums_path.exists()):

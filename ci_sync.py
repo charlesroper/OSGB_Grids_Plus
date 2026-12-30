@@ -114,6 +114,7 @@ def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None)
     drift_p.add_argument("--manifest", type=Path, default=Path("manifest.json"))
     drift_p.add_argument("--snapshots", type=Path, default=Path("enrichment_snapshots.json"))
     drift_p.add_argument("--dist-dir", type=Path, default=Path("dist"))
+    drift_p.add_argument("--datapackage", type=Path, default=Path("datapackage.json"))
 
     rel_p = sub.add_parser("publish-release", help="Publish bare CalVer release marked Latest.")
     rel_p.add_argument("--tag", required=True)
@@ -122,6 +123,7 @@ def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None)
     rel_p.add_argument("--prev-snapshots", type=Path, default=None)
     rel_p.add_argument("--committed-manifest", type=Path, default=None)
     rel_p.add_argument("--committed-datapackage", type=Path, default=None)
+    rel_p.add_argument("--datapackage", type=Path, default=Path("datapackage.json"))
     rel_p.add_argument("--json-out", type=Path, default=None)
     rel_p.add_argument(
         "--dry-run",
@@ -286,6 +288,7 @@ def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None)
             manifest_path=args.manifest,
             snapshots_path=args.snapshots,
             dist_dir=args.dist_dir,
+            datapackage_path=args.datapackage,
         )
         print("Root metadata drift check passed.", flush=True)
         return 0
@@ -298,6 +301,7 @@ def main(argv: list[str] | None = None, *, adapter: GitHubAdapter | None = None)
             prev_snapshots_path=args.prev_snapshots,
             committed_manifest_path=args.committed_manifest,
             committed_datapackage_path=args.committed_datapackage,
+            datapackage_path=args.datapackage,
             dry_run=args.dry_run,
             adapter=adapter,
         )
