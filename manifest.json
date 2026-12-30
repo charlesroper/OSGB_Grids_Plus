@@ -8,7 +8,7 @@
   "built_at": "2026-12-29T00:19:33.619221+00:00",
   "versions": {
     "duckdb": "2.0.1",
-    "terrio": "0.16.0"
+    "terrio": "0.16.1"
   },
   "boundary_cache": {
     "path": "data/cache/gb_12nm_subdivided.parquet",

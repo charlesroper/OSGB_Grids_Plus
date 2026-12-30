@@ -725,7 +725,7 @@
       "format": "json",
       "mediatype": "application/json",
       "bytes": 9537,
-      "hash": "sha256:2c2fcd5ff738248733a259d07d495d46693195b89e4760191f3684f1ba3d98e1",
+      "hash": "sha256:1578e0d118ceaf552e4513ec709962c2c51f92163481eb4c412d4a15c8c031a5",
       "description": "Build manifest with provenance, versions, CRS, licences, and SHA-256 digests.",
       "licenses": [
         {
