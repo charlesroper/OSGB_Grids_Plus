@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
@@ -129,6 +128,7 @@ def test_build_cartography_generates_valid_svgs_on_synthetic_data(tmp_path: Path
     dist_dir, country_parquet = _write_synthetic_cartography_inputs(tmp_path)
     out_dir = tmp_path / "assets"
 
+    before = datetime.now(timezone.utc)
     build_cartography.main(
         [
             "--output-dir",
@@ -141,6 +141,8 @@ def test_build_cartography_generates_valid_svgs_on_synthetic_data(tmp_path: Path
             "SS48",
         ]
     )
+    after = datetime.now(timezone.utc)
+    allowed_years = {before.year, after.year}
 
     overview_root = _parse_valid_svg(out_dir / "gb_overview.svg")
     assert overview_root.find(".//*[@id='extent-12nm']") is not None
@@ -149,8 +151,6 @@ def test_build_cartography_generates_valid_svgs_on_synthetic_data(tmp_path: Path
     overview_texts = {(el.text or "").strip() for el in overview_root.findall(f".//{SVG_NS}text")}
     assert "SS" in overview_texts
     assert any("1 × 100 km Grid Tiles · 1 hectads" in t for t in overview_texts)
-    current_year = datetime.now(timezone.utc).year
-    assert any(f"© Crown copyright {current_year}" in t for t in overview_texts)
 
     inset_root = _parse_valid_svg(out_dir / "coastal_hectad_inset.svg")
     assert inset_root.find(".//*[@id='tiles-1km']") is not None
@@ -169,6 +169,17 @@ def test_build_cartography_generates_valid_svgs_on_synthetic_data(tmp_path: Path
     assert bridge_root.find(".//*[@id='peak-district-10km']") is not None
     bridge_texts = {(el.text or "").strip() for el in bridge_root.findall(f".//{SVG_NS}text")}
     assert any("1 squares ≥10% in a national park (1 in Peak District)" in t for t in bridge_texts)
+
+    for root in (overview_root, inset_root, bridge_root):
+        attr_texts = [
+            (el.text or "").strip()
+            for el in root.findall(f".//{SVG_NS}text")
+            if el.attrib.get("class") == "attr"
+        ]
+        assert len(attr_texts) == 1
+        assert any(
+            f"© Crown copyright {year} (OGL v3.0)." in attr_texts[0] for year in allowed_years
+        )
 
 
 def test_optimise_svgs_invokes_exact_pinned_svgo_version(
@@ -193,10 +204,7 @@ def test_optimise_svgs_invokes_exact_pinned_svgo_version(
     assert isinstance(cmd, list)
     assert captured["check"] is True
     assert cmd[:2] == ["/usr/bin/npx", "--yes"]
-    assert re.fullmatch(r"svgo@\d+\.\d+\.\d+", cmd[2]), (
-        f"Expected pinned svgo@x.y.z, got {cmd[2]!r}"
-    )
-    assert cmd[2] == "svgo@4.1.0"
+    assert cmd[2] == build_cartography.SVGO_PACKAGE
     assert cmd[-1] == str(svg_path)
     config = str(captured["config"])
     for override in (

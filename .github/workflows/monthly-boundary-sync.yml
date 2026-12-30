@@ -306,13 +306,14 @@ jobs:
           fi
 
           echo "::group::Rebuild core grids, Administrative Bridge, and SVGs"
-          uv run build_grids.py
-          uv run build_bridge.py
+          BUILT_AT=$(uv run python -c 'from datetime import datetime, timezone; print(datetime.now(timezone.utc).isoformat())')
+          uv run build_grids.py --built-at "$BUILT_AT"
+          uv run build_bridge.py --built-at "$BUILT_AT"
           if [ ! -f data/cache/enrichments/country.parquet ]; then
             mkdir -p data/cache/enrichments
             curl -fsSL --retry 3 --retry-delay 5 -o data/cache/enrichments/country.parquet "${BASE_URL}/country.parquet"
           fi
-          uv run build_cartography.py
+          uv run build_cartography.py --built-at "$BUILT_AT"
           uv run ci_sync.py generate-metadata --repo "$REPO"
           echo "::endgroup::"
 

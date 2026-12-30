@@ -113,7 +113,8 @@ def test_build_grids_default_filters_to_gb_12nm_extent(
             assert kv["licence"] == "CC-BY-4.0"
             assert "Ordnance Survey" in kv["attribution"]
             assert "OGL-UK-3.0" in kv["attribution"]
-            assert f"© Crown copyright and database right {before.year}," in kv["attribution"]
+            built_year = datetime.fromisoformat(manifest["built_at"]).year
+            assert f"© Crown copyright and database right {built_year}," in kv["attribution"]
             assert kv["version"]
             # GEOPARQUET_VERSION 'BOTH' writes native Parquet GeometryType + geo_bbox stats
             lt_row = con.execute(

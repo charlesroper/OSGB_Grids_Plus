@@ -880,7 +880,7 @@ def test_mechanical_guardrail_svgo_version_pinned():
         f"{build_cartography.SVGO_PACKAGE!r}"
     )
 
-    floating_pattern = re.compile(r"""npx\s+--yes\s+svgo(?!@\d+\.\d+\.\d+)""")
+    floating_pattern = re.compile(r"""npx\s+(?:--yes\s+|-y\s+)?svgo(?!@\d+\.\d+\.\d+)""")
     for path in (
         *CLI_SCRIPTS,
         *SHARED_HELPERS,
@@ -888,7 +888,7 @@ def test_mechanical_guardrail_svgo_version_pinned():
     ):
         text = path.read_text()
         assert not floating_pattern.search(text), (
-            f"{path.name}: unpinned 'npx --yes svgo' found; pin an exact svgo@x.y.z version"
+            f"{path.name}: unpinned 'npx svgo' found; pin an exact svgo@x.y.z version"
         )
         if path.suffix == ".py":
             tree = ast.parse(text, filename=str(path))
@@ -899,7 +899,7 @@ def test_mechanical_guardrail_svgo_version_pinned():
                         for elt in node.elts
                         if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
                     ]
-                    assert not ("--yes" in strs and "svgo" in strs), (
+                    assert not (({"--yes", "-y", "npx"} & set(strs)) and "svgo" in strs), (
                         f"{path.name}:{getattr(node, 'lineno', '?')}: unpinned 'svgo' in npx args"
                     )
 

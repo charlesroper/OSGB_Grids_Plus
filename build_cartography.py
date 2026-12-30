@@ -524,7 +524,7 @@ def generate_national_parks_bridge(
 
 
 def _optimise_svgs(paths: list[Path]) -> None:
-    """Optimise SVGs with pinned npx svgo when available, preserving IDs, classes, and descriptions."""
+    """Optimise SVGs with pinned SVGO via npx when available, preserving IDs, classes, and descriptions."""
     npx = shutil.which("npx")
     if npx is None:
         print("Skipping svgo optimisation (npx not found)")

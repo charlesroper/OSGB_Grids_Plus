@@ -6,7 +6,7 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ### Derive copyright attribution year from build timestamp (`#54`)
 
-- **What changed:** `pipeline_common.upstream_attribution()` now accepts `built_at` and derives the Crown copyright year from the UTC build timestamp instead of hardcoding `2026`. `build_grids.py` and `build_bridge.py` pass their build timestamp into Parquet and GeoPackage attribution metadata, and `build_cartography.py` accepts `--built-at` and uses the same year rule for all three SVG footer attributions. Added tests and a mechanical guardrail preventing hardcoded `2026` attribution strings.
+- **What changed:** `pipeline_common.upstream_attribution()` now accepts `built_at` and derives the Crown copyright year from the UTC build timestamp instead of hardcoding `2026`. `build_grids.py` and `build_bridge.py` pass their build timestamp into Parquet and GeoPackage attribution metadata, and `build_cartography.py` accepts `--built-at` and uses the same year rule for all three SVG footer attributions. `.github/workflows/monthly-boundary-sync.yml` captures one UTC `BUILT_AT` timestamp and passes `--built-at "$BUILT_AT"` to all three build commands. Added tests and a mechanical guardrail preventing hardcoded `2026` attribution strings.
 - **Why:** Ensures builds in future years publish the correct attribution year while keeping deterministic release rebuilds byte-identical across year boundaries.
 
 ### Pin `svgo@4.1.0` in cartography (`#50`)
@@ -16,7 +16,7 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ### Report monthly sync crashes as failed (`#45`)
 
-- **What changed:** `.github/workflows/monthly-boundary-sync.yml` now initializes `/tmp/sync/state.env` and the `always()` step summary fallback to `STATUS=failed`, writes `STATUS=no_changes` only after a clean probe with no upstream changes, and overrides `STATUS` to `failed` whenever the probe step does not succeed or the rebuild step fails or is cancelled. Updated the `failed` summary headline in `ci_helpers/ci_reporting.py` and added workflow contract tests in `tests/test_ci_sync.py`.
+- **What changed:** `.github/workflows/monthly-boundary-sync.yml` now initializes `/tmp/sync/state.env` and the `always()` step summary fallback to `STATUS=failed`, and writes `STATUS=no_changes` only after a clean probe finds no upstream changes. The summary step also overrides `STATUS` to `failed` if the probe step does not succeed or the rebuild step fails or is cancelled. Updated the `failed` summary headline in `ci_helpers/ci_reporting.py` and added workflow contract tests in `tests/test_ci_sync.py`.
 - **Why:** Prevents crashes in `check_upstream.py`, rebuild steps, or verification from producing a misleading `no_changes` step summary.
 
 ### Verified Promotion, deterministic CalVer releases and transactional snapshots (`#37`)

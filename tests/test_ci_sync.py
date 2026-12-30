@@ -160,6 +160,12 @@ def test_monthly_sync_summary_reports_failed_on_crashes_and_preserves_statuses(t
     assert summary_step.get("env", {}).get("PROBE_OUTCOME") == "${{ steps.probe.outcome }}"
     assert summary_step.get("env", {}).get("REBUILD_OUTCOME") == "${{ steps.rebuild.outcome }}"
     assert rebuild_step["if"] == "steps.probe.outputs.has_changes == 'true'"
+    for cmd in (
+        'uv run build_grids.py --built-at "$BUILT_AT"',
+        'uv run build_bridge.py --built-at "$BUILT_AT"',
+        'uv run build_cartography.py --built-at "$BUILT_AT"',
+    ):
+        assert cmd in rebuild_step["run"]
 
     # Exercise the probe step's inline Python status writer directly.
     probe_py = probe_step["run"].split("<<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
