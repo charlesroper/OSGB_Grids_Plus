@@ -154,8 +154,9 @@ def test_publish_calver_release_uploads_split_bridge_and_entities_assets(
     assert "346,955" in notes
     assert "1,057" in notes
     assert sums_map["bng_admin_bridge.parquet"] in notes
-    assert sums_map["datapackage.json"] in notes
-    assert sha256_file(sha256sums_path) in notes
+    uploaded = {path.name: path for path in publish_calls[0]["assets"]}
+    assert sha256_file(uploaded["datapackage.json"]) in notes
+    assert sha256_file(uploaded["SHA256SUMS"]) in notes
     assert "MIT" in notes
     assert "CC-BY-4.0" in notes
     assert "OGL-UK-3.0" in notes
@@ -374,3 +375,205 @@ def test_publish_calver_release_dry_run_fails_on_missing_inputs(
             dry_run=True,
         )
     assert not target.exists()
+
+
+def _parse_sums(path: Path) -> dict[str, str]:
+    return {
+        name: digest
+        for line in path.read_text().splitlines()
+        if line.strip()
+        for digest, name in [line.split("  ", 1)]
+    }
+
+
+def test_generate_metadata_pinned_base_url_preserves_latest_root_and_shares_core(tmp_path: Path):
+    dist_dir, manifest_path, snapshots_path, root_dp_path, root_sums_path = setup_release_fixture(
+        tmp_path
+    )
+    root_dp_bytes = root_dp_path.read_bytes()
+    root_package = json.loads(root_dp_bytes)
+    release_dir = tmp_path / "release"
+    release_dp_path = release_dir / "datapackage.json"
+    release_sums_path = release_dir / "SHA256SUMS"
+    pinned_base = "https://github.com/owner/repo/releases/download/2026.12.5"
+
+    all_assets, sums_out = release_packaging.generate_metadata(
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        datapackage_path=release_dp_path,
+        sha256sums_path=release_sums_path,
+        repo="owner/repo",
+        base_url=pinned_base,
+    )
+
+    assert sums_out == release_sums_path
+    assert release_dp_path in all_assets
+    assert release_sums_path in all_assets
+    assert root_dp_path.read_bytes() == root_dp_bytes
+    assert _parse_sums(root_sums_path)["datapackage.json"] == sha256_file(root_dp_path)
+
+    release_package = json.loads(release_dp_path.read_text())
+    for key in root_package:
+        if key != "resources":
+            assert release_package[key] == root_package[key]
+    root_resources = {r["name"]: r for r in root_package["resources"]}
+    release_resources = {r["name"]: r for r in release_package["resources"]}
+    assert set(release_resources) == set(root_resources)
+    for name, root_res in root_resources.items():
+        release_res = release_resources[name]
+        assert release_res["path"] == f"{pinned_base}/{root_res['path'].rsplit('/', 1)[-1]}"
+        assert root_res["path"].startswith(
+            "https://github.com/owner/repo/releases/latest/download/"
+        )
+        assert {k: v for k, v in release_res.items() if k != "path"} == {
+            k: v for k, v in root_res.items() if k != "path"
+        }
+
+    release_sums = _parse_sums(release_sums_path)
+    core_names = {root_res["path"].rsplit("/", 1)[-1] for root_res in root_resources.values()}
+    assert set(release_sums) == core_names | {"datapackage.json"}
+    assert release_sums["datapackage.json"] == sha256_file(release_dp_path)
+    assert release_sums["datapackage.json"] != sha256_file(root_dp_path)
+    asset_paths = {
+        "manifest.json": manifest_path,
+        "enrichment_snapshots.json": snapshots_path,
+    }
+    for name, digest in release_sums.items():
+        if name == "datapackage.json":
+            continue
+        path = asset_paths.get(name, dist_dir / name)
+        assert digest == sha256_file(path)
+
+
+def test_release_metadata_tamper_rejected_by_verification(tmp_path: Path):
+    import shutil
+
+    import verify_pipeline
+    from pipeline_common import WorkspacePaths, core_release_assets
+
+    dist_dir, manifest_path, snapshots_path, _, _ = setup_release_fixture(tmp_path)
+    release_dir = tmp_path / "release"
+    release_dp_path = release_dir / "datapackage.json"
+    release_sums_path = release_dir / "SHA256SUMS"
+    release_packaging.generate_metadata(
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        datapackage_path=release_dp_path,
+        sha256sums_path=release_sums_path,
+        repo="owner/repo",
+        base_url="https://github.com/owner/repo/releases/download/2026.12.5",
+    )
+
+    workspace_root = tmp_path / "workspace"
+    (workspace_root / "dist").mkdir(parents=True)
+    for asset in core_release_assets(dist_dir, manifest_path, snapshots_path):
+        relative = Path("dist") / asset.name if asset.parent == dist_dir else Path(asset.name)
+        shutil.copyfile(asset, workspace_root / relative)
+    shutil.copyfile(release_dp_path, workspace_root / "datapackage.json")
+    shutil.copyfile(release_sums_path, workspace_root / "dist" / "SHA256SUMS")
+    workspace = WorkspacePaths(workspace_root)
+
+    verify_pipeline.check_datapackage(workspace=workspace)
+    verify_pipeline.check_sha256sums(workspace=workspace)
+
+    release_dp_path.write_text(release_dp_path.read_text() + " ")
+    shutil.copyfile(release_dp_path, workspace_root / "datapackage.json")
+    with pytest.raises(AssertionError, match="SHA-256 mismatch"):
+        verify_pipeline.check_sha256sums(workspace=workspace)
+
+
+def test_publish_calver_release_attaches_pinned_datapackage_and_matching_checksums(tmp_path: Path):
+    from pipeline_common import core_release_assets
+
+    dist_dir, manifest_path, snapshots_path, root_dp_path, root_sums_path = setup_release_fixture(
+        tmp_path
+    )
+    root_dp_bytes = root_dp_path.read_bytes()
+    root_sums_bytes = root_sums_path.read_bytes()
+    root_package = json.loads(root_dp_bytes)
+    fake = FakeGitHubAdapter(release_url="https://github.com/owner/repo/releases/tag/2026.12.2")
+
+    release_packaging.publish_calver_release(
+        tag="2026.12.2",
+        repo="owner/repo",
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        datapackage_path=root_dp_path,
+        sha256sums_path=root_sums_path,
+        adapter=fake,
+    )
+
+    publish_calls = [kwargs for name, kwargs in fake.calls if name == "publish_latest_release"]
+    assert len(publish_calls) == 1
+    uploaded = {path.name: path for path in publish_calls[0]["assets"]}
+    assert "datapackage.json" in uploaded
+    assert "SHA256SUMS" in uploaded
+    assert root_dp_path.read_bytes() == root_dp_bytes
+    assert root_sums_path.read_bytes() == root_sums_bytes
+
+    release_dp_path = uploaded["datapackage.json"]
+    release_sums_path = uploaded["SHA256SUMS"]
+    assert release_dp_path != root_dp_path
+    assert release_sums_path != root_sums_path
+    assert release_dp_path.exists() and release_sums_path.exists()
+
+    pinned_base = "https://github.com/owner/repo/releases/download/2026.12.2/"
+    latest_base = "https://github.com/owner/repo/releases/latest/download/"
+    release_package = json.loads(release_dp_path.read_text())
+    root_resources = {r["name"]: r for r in root_package["resources"]}
+    release_resources = {r["name"]: r for r in release_package["resources"]}
+    assert set(release_resources) == set(root_resources)
+    for name, root_res in root_resources.items():
+        release_res = release_resources[name]
+        assert root_res["path"].startswith(latest_base)
+        assert release_res["path"].startswith(pinned_base)
+        assert {k: v for k, v in release_res.items() if k != "path"} == {
+            k: v for k, v in root_res.items() if k != "path"
+        }
+
+    release_sums = _parse_sums(release_sums_path)
+    core_assets = core_release_assets(dist_dir, manifest_path, snapshots_path)
+    assert set(release_sums) == {path.name for path in core_assets} | {"datapackage.json"}
+    assert "SHA256SUMS" not in release_sums
+    assert release_sums["datapackage.json"] == sha256_file(release_dp_path)
+    assert release_sums["datapackage.json"] != sha256_file(root_dp_path)
+    for asset in core_assets:
+        assert release_sums[asset.name] == sha256_file(asset)
+
+    notes = publish_calls[0]["notes"]
+    assert sha256_file(release_dp_path) in notes
+    assert sha256_file(release_sums_path) in notes
+    assert f"{pinned_base}datapackage.json" in notes
+
+
+def test_publish_calver_release_dry_run_creates_no_metadata_files(tmp_path: Path, monkeypatch):
+    dist_dir, manifest_path, snapshots_path, dp_path, sums_path = setup_release_fixture(tmp_path)
+    before = {
+        path.relative_to(tmp_path): path.read_bytes()
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    }
+    forbid_side_effects(monkeypatch)
+
+    preview = release_packaging.publish_calver_release(
+        tag="2026.12.2",
+        repo="owner/repo",
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        datapackage_path=dp_path,
+        sha256sums_path=sums_path,
+        dry_run=True,
+    )
+
+    after = {
+        path.relative_to(tmp_path): path.read_bytes()
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    }
+    assert before == after
+    assert not (dist_dir / "release").exists()
+    assert "https://github.com/owner/repo/releases/download/2026.12.2/datapackage.json" in preview

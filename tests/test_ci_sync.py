@@ -480,3 +480,45 @@ def test_cli_main_dispatches_sync_huggingface(tmp_path: Path, capsys, monkeypatc
     }
     assert json.loads(json_out.read_text())["tag"] == "2026.12.5"
     assert '"status": "synced"' in capsys.readouterr().out
+
+
+def test_cli_main_generate_metadata_supports_pinned_base_url(tmp_path: Path):
+    dist_dir, manifest_path, snapshots_path, root_dp, root_sums = setup_release_fixture(tmp_path)
+    root_dp_bytes = root_dp.read_bytes()
+    release_dp = tmp_path / "release" / "datapackage.json"
+    release_sums = tmp_path / "release" / "SHA256SUMS"
+    pinned_base = "https://github.com/owner/repo/releases/download/2026.12.5"
+
+    rc = ci_sync.main(
+        [
+            "generate-metadata",
+            "--dist-dir",
+            str(dist_dir),
+            "--manifest",
+            str(manifest_path),
+            "--snapshots",
+            str(snapshots_path),
+            "--datapackage-out",
+            str(release_dp),
+            "--sha256sums-out",
+            str(release_sums),
+            "--repo",
+            "owner/repo",
+            "--base-url",
+            pinned_base,
+        ]
+    )
+
+    assert rc == 0
+    assert root_dp.read_bytes() == root_dp_bytes
+    dp = json.loads(release_dp.read_text())
+    assert all(r["path"].startswith(f"{pinned_base}/") for r in dp["resources"])
+    sums = {
+        name: digest
+        for line in release_sums.read_text().splitlines()
+        if line.strip()
+        for digest, name in [line.split("  ", 1)]
+    }
+    assert sums["datapackage.json"] == sha256_file(release_dp)
+    assert sums["datapackage.json"] != sha256_file(root_dp)
+    assert root_sums.exists()

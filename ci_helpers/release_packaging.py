@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import tempfile
@@ -73,17 +74,24 @@ def _upstream_licences() -> list[str]:
     )
 
 
-def generate_datapackage(
+def _render_datapackage(package: dict[str, Any]) -> str:
+    return json.dumps(package, indent=2) + "\n"
+
+
+def _release_download_base_url(*, repo: str, tag: str) -> str:
+    return f"https://github.com/{repo}/releases/download/{tag}"
+
+
+def _build_datapackage(
     *,
     dist_dir: Path = Path("dist"),
     manifest_path: Path = Path(MANIFEST_ASSET_NAME),
     snapshots_path: Path = Path(ENRICHMENT_SNAPSHOTS_ASSET_NAME),
-    out_path: Path = Path("datapackage.json"),
     repo: str = DEFAULT_REPO,
     version: str | None = None,
     base_url: str | None = None,
 ) -> dict[str, Any]:
-    """Generate a Frictionless Data Package v2 descriptor from built outputs and manifests."""
+    """Build a Frictionless Data Package v2 descriptor from built outputs and manifests."""
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
     snapshots = json.loads(snapshots_path.read_text()) if snapshots_path.exists() else {}
     manifest_dl = str(manifest.get("download_url") or "")
@@ -160,25 +168,41 @@ def generate_datapackage(
         "sources": collect_upstream_sources(manifest, snapshots),
         "resources": resources,
     }
-    atomic_write_text(out_path, json.dumps(package, indent=2) + "\n")
     return package
+
+
+def generate_datapackage(
+    *,
+    dist_dir: Path = Path("dist"),
+    manifest_path: Path = Path(MANIFEST_ASSET_NAME),
+    snapshots_path: Path = Path(ENRICHMENT_SNAPSHOTS_ASSET_NAME),
+    out_path: Path = Path("datapackage.json"),
+    repo: str = DEFAULT_REPO,
+    version: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, Any]:
+    """Generate a Frictionless Data Package v2 descriptor from built outputs and manifests."""
+    package = _build_datapackage(
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        repo=repo,
+        version=version,
+        base_url=base_url,
+    )
+    atomic_write_text(out_path, _render_datapackage(package))
+    return package
+
+
+def _sha256sums_text(digests: dict[str, str]) -> str:
+    return "\n".join(f"{digests[name]}  {name}" for name in sorted(digests)) + "\n"
 
 
 def generate_sha256sums(paths: list[Path], out_path: Path) -> str:
     """Write a coreutils sha256sum-compatible checksum file covering paths (sorted by name)."""
-    lines = [f"{sha256_file(path)}  {path.name}" for path in sorted(paths, key=lambda p: p.name)]
-    text = "\n".join(lines) + "\n"
+    text = _sha256sums_text({path.name: sha256_file(path) for path in paths})
     atomic_write_text(out_path, text)
     return text
-
-
-def _read_sha256sums_map(sums_path: Path) -> dict[str, str]:
-    digests: dict[str, str] = {}
-    for line in sums_path.read_text().splitlines():
-        if line.strip():
-            digest, name = line.split("  ", 1)
-            digests[name] = digest
-    return digests
 
 
 def generate_metadata(
@@ -190,6 +214,7 @@ def generate_metadata(
     sha256sums_path: Path | None = None,
     repo: str = DEFAULT_REPO,
     version: str | None = None,
+    base_url: str | None = None,
 ) -> tuple[list[Path], Path]:
     """Generate datapackage.json and SHA256SUMS and return (all_assets, sha256sums_path)."""
     sums_out = sha256sums_path if sha256sums_path is not None else dist_dir / "SHA256SUMS"
@@ -200,6 +225,7 @@ def generate_metadata(
         out_path=datapackage_path,
         repo=repo,
         version=version,
+        base_url=base_url,
     )
     hashed_assets = [
         *core_release_assets(dist_dir, manifest_path, snapshots_path),
@@ -216,13 +242,14 @@ def render_release_notes(
     manifest: dict[str, Any],
     repo: str = DEFAULT_REPO,
     digests: dict[str, str] | None = None,
+    sizes: dict[str, int] | None = None,
     snapshots: dict[str, Any] | None = None,
     prev_manifest: dict[str, Any] | None = None,
     prev_snapshots: dict[str, Any] | None = None,
 ) -> str:
     """Render GitHub Release notes listing data changes, assets, digests, URLs, and licences."""
     outputs = manifest.get("outputs", {})
-    dl_base = f"https://github.com/{repo}/releases/download/{tag}"
+    dl_base = _release_download_base_url(repo=repo, tag=tag)
     lines = [
         f"## OSGB Grids Plus {tag}",
         "",
@@ -259,7 +286,10 @@ def render_release_notes(
     for asset in assets:
         row_key = _asset_row_key(asset.name)
         rows_label = _fmt_int(outputs.get(row_key, {}).get("rows")) if row_key else "—"
-        size_label = _fmt_bytes(asset.stat().st_size)
+        size_bytes = (
+            sizes[asset.name] if sizes is not None and asset.name in sizes else asset.stat().st_size
+        )
+        size_label = _fmt_bytes(size_bytes)
         digest = (
             digests[asset.name]
             if digests is not None and asset.name in digests
@@ -491,13 +521,11 @@ def publish_calver_release(
     if missing:
         raise FileNotFoundError(f"Missing release asset(s): {missing}")
 
-    if datapackage_path.exists() and sums_path.exists():
-        assets = [*core_assets, datapackage_path, sums_path]
-    elif dry_run:
-        missing_meta = [str(p) for p in (datapackage_path, sums_path) if not p.exists()]
-        raise FileNotFoundError(f"Missing pre-generated metadata file(s): {missing_meta}")
-    else:
-        assets, sums_path = generate_metadata(
+    if not (datapackage_path.exists() and sums_path.exists()):
+        if dry_run:
+            missing_meta = [str(p) for p in (datapackage_path, sums_path) if not p.exists()]
+            raise FileNotFoundError(f"Missing pre-generated metadata file(s): {missing_meta}")
+        generate_metadata(
             dist_dir=dist_dir,
             manifest_path=manifest_path,
             snapshots_path=snapshots_path,
@@ -506,8 +534,29 @@ def publish_calver_release(
             repo=repo,
         )
 
-    digests = _read_sha256sums_map(sums_path)
-    digests[sums_path.name] = sha256_file(sums_path)
+    pinned_package = _build_datapackage(
+        dist_dir=dist_dir,
+        manifest_path=manifest_path,
+        snapshots_path=snapshots_path,
+        repo=repo,
+        base_url=_release_download_base_url(repo=repo, tag=tag),
+    )
+    pinned_text = _render_datapackage(pinned_package)
+    pinned_bytes = pinned_text.encode("utf-8")
+    release_digests = {
+        **{path.name: sha256_file(path) for path in core_assets},
+        datapackage_path.name: hashlib.sha256(pinned_bytes).hexdigest(),
+    }
+    release_sums_text = _sha256sums_text(release_digests)
+    release_sums_bytes = release_sums_text.encode("utf-8")
+    digests = {
+        **release_digests,
+        sums_path.name: hashlib.sha256(release_sums_bytes).hexdigest(),
+    }
+    sizes = {
+        datapackage_path.name: len(pinned_bytes),
+        sums_path.name: len(release_sums_bytes),
+    }
     manifest = json.loads(manifest_path.read_text())
     snapshots = json.loads(snapshots_path.read_text()) if snapshots_path.exists() else None
     prev_manifest = (
@@ -522,10 +571,11 @@ def publish_calver_release(
     )
     notes = render_release_notes(
         tag=tag,
-        assets=assets,
+        assets=[*core_assets, datapackage_path, sums_path],
         manifest=manifest,
         repo=repo,
         digests=digests,
+        sizes=sizes,
         snapshots=snapshots,
         prev_manifest=prev_manifest,
         prev_snapshots=prev_snapshots,
@@ -533,5 +583,11 @@ def publish_calver_release(
     if dry_run:
         return notes
 
+    release_dir = dist_dir / "release" / tag
+    release_dp_path = release_dir / datapackage_path.name
+    release_sums_path = release_dir / sums_path.name
+    atomic_write_text(release_dp_path, pinned_text)
+    atomic_write_text(release_sums_path, release_sums_text)
+    assets = [*core_assets, release_dp_path, release_sums_path]
     github = adapter if adapter is not None else GitHubCLIAdapter(repo=repo)
     return github.publish_latest_release(tag=tag, notes=notes, assets=assets)
