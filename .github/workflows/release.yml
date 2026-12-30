@@ -27,8 +27,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-        with:
-          python-version-file: ".python-version"
       - run: uv sync
 
       - name: Read committed build timestamp and root metadata
@@ -191,8 +189,6 @@ jobs:
         if: steps.check-token.outputs.configured == 'true'
       - uses: astral-sh/setup-uv@v10.4.2
         if: steps.check-token.outputs.configured == 'true'
-        with:
-          python-version-file: ".python-version"
       - name: Install publish dependency group
         if: steps.check-token.outputs.configured == 'true'
         run: uv sync --group publish

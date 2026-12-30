@@ -40,8 +40,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-        with:
-          python-version-file: ".python-version"
       - run: uv sync
       - name: Run 100km-10km subdivision benchmark
         run: |
@@ -86,8 +84,6 @@ jobs:
         with:
           fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.4.2
-        with:
-          python-version-file: ".python-version"
       - run: uv sync
 
       - name: Probe upstream UK endpoints
@@ -474,8 +470,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-        with:
-          python-version-file: ".python-version"
       - run: uv sync
       - name: Delete Staging Release for closed unmerged sync pull request
         run: |

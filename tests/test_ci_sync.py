@@ -162,8 +162,9 @@ def test_workflows_contain_required_triggers_permissions_and_safeguards():
         ]
         assert uv_steps, wf_name
         for step in uv_steps:
-            assert step.get("with", {}).get("python-version-file") == ".python-version", wf_name
-            assert "python-version" not in step.get("with", {}), wf_name
+            step_with = step.get("with", {})
+            assert "python-version" not in step_with, wf_name
+            assert "python-version-file" not in step_with, wf_name
 
     dependabot = yaml.safe_load((repo_root / ".github" / "dependabot.yml").read_text())
     assert dependabot["version"] == 2
