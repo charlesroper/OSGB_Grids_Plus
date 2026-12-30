@@ -902,3 +902,33 @@ def test_mechanical_guardrail_svgo_version_pinned():
                     assert not ("--yes" in strs and "svgo" in strs), (
                         f"{path.name}:{getattr(node, 'lineno', '?')}: unpinned 'svgo' in npx args"
                     )
+
+
+def test_upstream_attribution_derives_year_from_build_timestamp():
+    from datetime import datetime, timezone
+
+    import pipeline_common as pc
+
+    assert (
+        pc.upstream_attribution(("Ordnance Survey",), built_at="2027-01-15T00:00:00Z")
+        == f"{pc.ATTRIBUTION_PREFIX} Contains Ordnance Survey data "
+        f"© Crown copyright and database right 2027, licensed under {pc.OGL_UK_LICENCE}."
+    )
+    # Offset crossing into 2027 UTC must derive 2027 from the UTC instant.
+    assert "2027" in pc.upstream_attribution(
+        ("Ordnance Survey", "Marine Scotland"),
+        built_at="2026-12-31T23:30:00-02:00",
+    )
+    current_year = datetime.now(timezone.utc).year
+    default_attr = pc.upstream_attribution(("Ordnance Survey",))
+    assert f"© Crown copyright and database right {current_year}," in default_attr
+
+
+def test_mechanical_guardrail_no_hardcoded_2026_attribution():
+    pattern = re.compile(r"Crown copyright[^\n]*2026")
+    for script in (*CLI_SCRIPTS, *SHARED_HELPERS):
+        matches = pattern.findall(script.read_text())
+        assert not matches, (
+            f"{script.name}: hardcoded 2026 copyright attribution found ({matches}); "
+            "derive the year from the build timestamp"
+        )

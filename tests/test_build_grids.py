@@ -113,6 +113,7 @@ def test_build_grids_default_filters_to_gb_12nm_extent(
             assert kv["licence"] == "CC-BY-4.0"
             assert "Ordnance Survey" in kv["attribution"]
             assert "OGL-UK-3.0" in kv["attribution"]
+            assert f"© Crown copyright and database right {before.year}," in kv["attribution"]
             assert kv["version"]
             # GEOPARQUET_VERSION 'BOTH' writes native Parquet GeometryType + geo_bbox stats
             lt_row = con.execute(
@@ -196,6 +197,33 @@ def test_build_grids_uses_explicit_timestamp_digest_and_is_deterministic(
     first_gpkg = workspace.gpkg_path.read_bytes()
     build_grids.main(["--built-at", built_at], workspace=workspace)
     assert workspace.manifest_path.read_bytes() == first_manifest
+    assert workspace.gpkg_path.read_bytes() == first_gpkg
+
+
+def test_build_grids_derives_attribution_year_from_built_at(
+    synthetic_grid_env: WorkspacePaths,
+) -> None:
+    workspace = synthetic_grid_env
+    built_at = "2027-03-15T12:00:00+00:00"
+
+    build_grids.main(["--built-at", built_at], workspace=workspace)
+    con = build_grids.open_duckdb()
+    try:
+        for layer in ("bng_grid_100km", "bng_grid_50km"):
+            kv = dict(_read_kv_metadata(con, workspace.dist_dir / f"{layer}.parquet"))
+            assert kv["version"] == "2027.03"
+            assert (
+                "© Crown copyright and database right 2027, licensed under OGL-UK-3.0."
+                in (kv["attribution"])
+            )
+            assert "2026" not in kv["attribution"]
+    finally:
+        con.close()
+
+    first_pq = (workspace.dist_dir / "bng_grid_100km.parquet").read_bytes()
+    first_gpkg = workspace.gpkg_path.read_bytes()
+    build_grids.main(["--built-at", built_at], workspace=workspace)
+    assert (workspace.dist_dir / "bng_grid_100km.parquet").read_bytes() == first_pq
     assert workspace.gpkg_path.read_bytes() == first_gpkg
 
 

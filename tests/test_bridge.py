@@ -613,6 +613,53 @@ attribution = "Watsonian Vice-County boundaries maintained by BRC (GPL-3.0)."
     assert gpkg_path.read_bytes() == first_gpkg
     assert vc_gpkg.read_bytes() == first_vc_gpkg
 
+    next_year_ts = "2027-03-15T12:00:00+00:00"
+    build_bridge.main(
+        [
+            "--registry",
+            str(registry_path),
+            "--snapshots-index",
+            str(snapshots_index_path),
+            "--built-at",
+            next_year_ts,
+        ],
+        workspace=workspace,
+    )
+    bridge_kv_2027 = verify_pipeline.check_parquet_kv_metadata(
+        con, workspace.bridge_parquet, expected_licence="CC-BY-4.0"
+    )
+    assert bridge_kv_2027["version"] == "2027.03"
+    assert (
+        "© Crown copyright and database right 2027, licensed under OGL-UK-3.0."
+        in (bridge_kv_2027["attribution"])
+    )
+    assert "2026" not in bridge_kv_2027["attribution"]
+
+    with contextlib.closing(sqlite3.connect(gpkg_path)) as gcon:
+        md_2027 = json.loads(gcon.execute("SELECT metadata FROM gpkg_metadata").fetchone()[0])
+    assert md_2027["version"] == "2027.03"
+    assert (
+        "© Crown copyright and database right 2027, licensed under OGL-UK-3.0."
+        in (md_2027["attribution"])
+    )
+    assert "2026" not in md_2027["attribution"]
+
+    first_2027_gpkg = gpkg_path.read_bytes()
+    first_2027_bridge = workspace.bridge_parquet.read_bytes()
+    build_bridge.main(
+        [
+            "--registry",
+            str(registry_path),
+            "--snapshots-index",
+            str(snapshots_index_path),
+            "--built-at",
+            next_year_ts,
+        ],
+        workspace=workspace,
+    )
+    assert gpkg_path.read_bytes() == first_2027_gpkg
+    assert workspace.bridge_parquet.read_bytes() == first_2027_bridge
+
 
 def test_benchmark_subdivide_verifies_parity_and_computes_speedup(con, tmp_path: Path):
     raw_pq = tmp_path / "raw.parquet"

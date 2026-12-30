@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Derive copyright attribution year from build timestamp (`#54`)
+
+- **What changed:** `pipeline_common.upstream_attribution()` now accepts `built_at` and derives the Crown copyright year from the UTC build timestamp instead of hardcoding `2026`. `build_grids.py` and `build_bridge.py` pass their build timestamp into Parquet and GeoPackage attribution metadata, and `build_cartography.py` accepts `--built-at` and uses the same year rule for all three SVG footer attributions. Added tests and a mechanical guardrail preventing hardcoded `2026` attribution strings.
+- **Why:** Ensures builds in future years publish the correct attribution year while keeping deterministic release rebuilds byte-identical across year boundaries.
+
 ### Pin `svgo@4.1.0` in cartography (`#50`)
 
 - **What changed:** `build_cartography.py` now invokes `npx --yes svgo@4.1.0` via `SVGO_PACKAGE` instead of an unpinned `svgo` package. Added unit and guardrail tests in `tests/test_cartography.py` and `tests/test_macros.py` asserting the exact version pin, SVG ID/class/description preservation, and 100 KB size budget.

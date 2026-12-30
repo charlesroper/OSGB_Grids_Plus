@@ -31,8 +31,8 @@ from pipeline_common import (
 )
 from pipeline_common import open_duckdb as _open_duckdb
 
-GRID_ATTRIBUTION = upstream_attribution(
-    tuple(UPSTREAM_PUBLISHERS[key] for key in ("os", "mmo", "wnmp", "marine_scotland"))
+GRID_ATTRIBUTION_PUBLISHERS = tuple(
+    UPSTREAM_PUBLISHERS[key] for key in ("os", "mmo", "wnmp", "marine_scotland")
 )
 
 LAYERS: list[tuple[str, int, str]] = [
@@ -205,6 +205,7 @@ def _run_build(
     outputs_meta: dict[str, dict] = {}
     bng_bounds = "ST_Extent(ST_MakeEnvelope(0, 0, 700000, 1300000))"
     version = dataset_version(built_at)
+    grid_attribution = upstream_attribution(GRID_ATTRIBUTION_PUBLISHERS, built_at=built_at)
 
     with GeoPackageBuilder(workspace.gpkg_path, built_at=built_at) as gpkg:
         for layer_name, size, macro_name in LAYERS:
@@ -282,7 +283,7 @@ def _run_build(
             kv_sql = parquet_kv_metadata_sql(
                 title=f"OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) {res_label} Grid Tiles",
                 licence="CC-BY-4.0",
-                attribution=GRID_ATTRIBUTION,
+                attribution=grid_attribution,
                 version=version,
             )
             # GEOPARQUET_VERSION 'BOTH' preserves GeoParquet 1.0 'geo' metadata and adds native Parquet GeometryType/geo_bbox stats.

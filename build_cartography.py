@@ -10,11 +10,12 @@ import shutil
 import subprocess
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 import duckdb
 
-from pipeline_common import open_duckdb
+from pipeline_common import open_duckdb, parse_utc_timestamp
 
 DIST_DIR = Path("dist")
 COUNTRY_PARQUET = Path("data/cache/enrichments/country.parquet")
@@ -51,6 +52,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_HECTAD,
         help=f"10km BNG hectad reference for the coastal inset (default: {DEFAULT_HECTAD}).",
     )
+    parser.add_argument(
+        "--built-at",
+        default=None,
+        help="Explicit UTC build timestamp in ISO 8601 (default: current UTC time).",
+    )
     return parser.parse_args(argv)
 
 
@@ -65,8 +71,11 @@ def generate_national_overview(
     dist_dir: Path,
     country_parquet: Path,
     output_path: Path,
+    *,
+    built_at: datetime | str | None = None,
 ) -> Path:
     """Render the National Overview SVG (<100 KB) of GB 12NM extent, coastlines, and 100km tiles."""
+    year = parse_utc_timestamp(built_at).year
     p100 = dist_dir / "bng_grid_100km.parquet"
     p10 = dist_dir / "bng_grid_10km.parquet"
     _require_inputs(p100, p10, country_parquet)
@@ -185,7 +194,7 @@ def generate_national_overview(
             '    <text x="324" y="22" class="legend-text">Scotland</text>',
             '    <rect x="400" y="14" width="16" height="16" fill="none" stroke="#334155" stroke-width="0.8" stroke-opacity="1" />',
             '    <text x="422" y="22" class="legend-text">100 km Grid Tile</text>',
-            '    <text x="0" y="46" class="attr">Contains OS, ONS &amp; devolved marine data © Crown copyright 2026 (OGL v3.0). Generated via DuckDB ST_AsSVG.</text>',
+            f'    <text x="0" y="46" class="attr">Contains OS, ONS &amp; devolved marine data © Crown copyright {year} (OGL v3.0). Generated via DuckDB ST_AsSVG.</text>',
             "  </g>",
             "</svg>",
         ]
@@ -206,8 +215,11 @@ def generate_coastal_hectad_inset(
     country_parquet: Path,
     output_path: Path,
     hectad: str = DEFAULT_HECTAD,
+    *,
+    built_at: datetime | str | None = None,
 ) -> Path:
     """Render a Coastal Hectad Inset SVG (<100 KB) showing 2km DINTY tetrads and 1km tiles."""
+    year = parse_utc_timestamp(built_at).year
     p10 = dist_dir / "bng_grid_10km.parquet"
     p2 = dist_dir / "bng_grid_2km.parquet"
     p1 = dist_dir / "bng_grid_1km.parquet"
@@ -380,7 +392,7 @@ def generate_coastal_hectad_inset(
             '    <text x="396" y="62" class="legend-text">Offshore 12NM 1 km Tile</text>',
             '    <rect x="615" y="53" width="18" height="18" fill="none" stroke="#1e293b" stroke-width="2.2" stroke-opacity="1" />',
             '    <text x="641" y="62" class="legend-text">2 km DINTY Tetrad</text>',
-            '    <text x="0" y="94" class="attr">Contains OS data © Crown copyright 2026 (OGL v3.0). Generated via DuckDB ST_AsSVG.</text>',
+            f'    <text x="0" y="94" class="attr">Contains OS data © Crown copyright {year} (OGL v3.0). Generated via DuckDB ST_AsSVG.</text>',
             "  </g>",
             "</svg>",
         ]
@@ -394,8 +406,11 @@ def generate_national_parks_bridge(
     dist_dir: Path,
     country_parquet: Path,
     output_path: Path,
+    *,
+    built_at: datetime | str | None = None,
 ) -> Path:
     """Render a National Parks 10km bridge example SVG (<100 KB), matching the GeoLibre project."""
+    year = parse_utc_timestamp(built_at).year
     p10 = dist_dir / "bng_grid_10km.parquet"
     p_bridge = dist_dir / "bng_admin_bridge.parquet"
     p100 = dist_dir / "bng_grid_100km.parquet"
@@ -499,7 +514,7 @@ def generate_national_parks_bridge(
             '    <text x="242" y="22" class="legend-text">Peak District (10km, ≥10%)</text>',
             '    <rect x="425" y="14" width="16" height="16" fill="#e2e8f0" stroke="#94a3b8" stroke-width="0.7" />',
             '    <text x="447" y="22" class="legend-text">Great Britain</text>',
-            '    <text x="0" y="46" class="attr">Contains OS, ONS &amp; national park data © Crown copyright 2026 (OGL v3.0). Generated via DuckDB ST_AsSVG.</text>',
+            f'    <text x="0" y="46" class="attr">Contains OS, ONS &amp; national park data © Crown copyright {year} (OGL v3.0). Generated via DuckDB ST_AsSVG.</text>',
             "  </g>",
             "</svg>",
         ]
@@ -531,16 +546,26 @@ def _optimise_svgs(paths: list[Path]) -> None:
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     t0 = time.perf_counter()
+    built_at = parse_utc_timestamp(args.built_at)
     overview_path = args.output_dir / "gb_overview.svg"
     inset_path = args.output_dir / "coastal_hectad_inset.svg"
     bridge_path = args.output_dir / "national_parks_bridge.svg"
 
     with contextlib.closing(open_duckdb()) as con:
-        generate_national_overview(con, args.dist_dir, args.country_parquet, overview_path)
-        generate_coastal_hectad_inset(
-            con, args.dist_dir, args.country_parquet, inset_path, hectad=args.hectad
+        generate_national_overview(
+            con, args.dist_dir, args.country_parquet, overview_path, built_at=built_at
         )
-        generate_national_parks_bridge(con, args.dist_dir, args.country_parquet, bridge_path)
+        generate_coastal_hectad_inset(
+            con,
+            args.dist_dir,
+            args.country_parquet,
+            inset_path,
+            hectad=args.hectad,
+            built_at=built_at,
+        )
+        generate_national_parks_bridge(
+            con, args.dist_dir, args.country_parquet, bridge_path, built_at=built_at
+        )
 
     paths = [overview_path, inset_path, bridge_path]
     _optimise_svgs(paths)

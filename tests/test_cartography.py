@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -148,6 +149,8 @@ def test_build_cartography_generates_valid_svgs_on_synthetic_data(tmp_path: Path
     overview_texts = {(el.text or "").strip() for el in overview_root.findall(f".//{SVG_NS}text")}
     assert "SS" in overview_texts
     assert any("1 × 100 km Grid Tiles · 1 hectads" in t for t in overview_texts)
+    current_year = datetime.now(timezone.utc).year
+    assert any(f"© Crown copyright {current_year}" in t for t in overview_texts)
 
     inset_root = _parse_valid_svg(out_dir / "coastal_hectad_inset.svg")
     assert inset_root.find(".//*[@id='tiles-1km']") is not None
@@ -203,6 +206,66 @@ def test_optimise_svgs_invokes_exact_pinned_svgo_version(
         "collapseGroups: false",
     ):
         assert override in config
+
+
+def test_build_cartography_derives_footer_year_from_built_at(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dist_dir, country_parquet = _write_synthetic_cartography_inputs(tmp_path)
+    out_dir = tmp_path / "assets"
+    monkeypatch.setattr(build_cartography.shutil, "which", lambda _name: None)
+
+    args_2027 = [
+        "--output-dir",
+        str(out_dir),
+        "--dist-dir",
+        str(dist_dir),
+        "--country-parquet",
+        str(country_parquet),
+        "--hectad",
+        "SS48",
+        "--built-at",
+        "2027-02-01T00:00:00Z",
+    ]
+    build_cartography.main(args_2027)
+
+    svg_names = ("gb_overview.svg", "coastal_hectad_inset.svg", "national_parks_bridge.svg")
+    first_bytes: dict[str, bytes] = {}
+    for name in svg_names:
+        svg_path = out_dir / name
+        root = _parse_valid_svg(svg_path)
+        attr_texts = [
+            (el.text or "").strip()
+            for el in root.findall(f".//{SVG_NS}text")
+            if el.attrib.get("class") == "attr"
+        ]
+        assert len(attr_texts) == 1
+        assert "© Crown copyright 2027 (OGL v3.0)." in attr_texts[0]
+        assert "2026" not in attr_texts[0]
+        first_bytes[name] = svg_path.read_bytes()
+
+    build_cartography.main(args_2027)
+    for name in svg_names:
+        assert (out_dir / name).read_bytes() == first_bytes[name]
+
+    # UTC offset crossing into 2028 must derive 2028.
+    build_cartography.main(
+        [
+            "--output-dir",
+            str(out_dir),
+            "--dist-dir",
+            str(dist_dir),
+            "--country-parquet",
+            str(country_parquet),
+            "--hectad",
+            "SS48",
+            "--built-at",
+            "2027-12-31T23:30:00-02:00",
+        ]
+    )
+    for name in svg_names:
+        text = (out_dir / name).read_text(encoding="utf-8")
+        assert "© Crown copyright 2028 (OGL v3.0)." in text
 
 
 def test_committed_cartography_assets_are_valid_and_under_100kb() -> None:

@@ -122,8 +122,13 @@ UPSTREAM_PUBLISHERS: dict[str, str] = {
 }
 
 
-def upstream_attribution(publishers: tuple[str, ...]) -> str:
+def upstream_attribution(
+    publishers: tuple[str, ...],
+    *,
+    built_at: datetime | str | None = None,
+) -> str:
     """Format the upstream attribution statement for the given publishers."""
+    year = parse_utc_timestamp(built_at).year
     names = (
         publishers[0]
         if len(publishers) == 1
@@ -131,7 +136,7 @@ def upstream_attribution(publishers: tuple[str, ...]) -> str:
     )
     return (
         f"{ATTRIBUTION_PREFIX} Contains {names} data "
-        f"© Crown copyright and database right 2026, licensed under {OGL_UK_LICENCE}."
+        f"© Crown copyright and database right {year}, licensed under {OGL_UK_LICENCE}."
     )
 
 

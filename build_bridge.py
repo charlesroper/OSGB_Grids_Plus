@@ -53,11 +53,11 @@ PRIMARY_BRIDGE_TITLE = (
     "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) "
     "Administrative Bridge (OGL-UK-3.0 Domains)"
 )
-PRIMARY_BRIDGE_ATTRIBUTION = upstream_attribution(
-    tuple(UPSTREAM_PUBLISHERS[key] for key in ("os", "ons", "natural_england", "nrw", "naturescot"))
+PRIMARY_BRIDGE_PUBLISHERS = tuple(
+    UPSTREAM_PUBLISHERS[key] for key in ("os", "ons", "natural_england", "nrw", "naturescot")
 )
 GRID_GPKG_TITLE = f"OSGB Grids Plus: British National Grid ({DATASET_CRS}, OSGB36) Grid Tiles & Administrative Bridge"
-GRID_GPKG_ATTRIBUTION = upstream_attribution(tuple(UPSTREAM_PUBLISHERS.values()))
+GRID_GPKG_PUBLISHERS = tuple(UPSTREAM_PUBLISHERS.values())
 VICE_COUNTY_BRIDGE_TITLE = (
     "OSGB Grids Plus: British National Grid (EPSG:27700, OSGB36) "
     "Watsonian Vice-Counties Administrative Bridge"
@@ -389,7 +389,7 @@ def build_bridge_parquet(
             kv_sql=parquet_kv_metadata_sql(
                 title=PRIMARY_BRIDGE_TITLE,
                 licence="CC-BY-4.0",
-                attribution=PRIMARY_BRIDGE_ATTRIBUTION,
+                attribution=upstream_attribution(PRIMARY_BRIDGE_PUBLISHERS, built_at=built_at),
                 version=version,
             ),
         )
@@ -442,7 +442,7 @@ def _grid_gpkg_metadata_payload(built_at: datetime) -> dict[str, str]:
         "crs": DATASET_CRS,
         "licence": asset.licence_label,
         "licence_url": LICENCE_DEFS[DEFAULT_DATA_LICENCE]["path"],
-        "attribution": GRID_GPKG_ATTRIBUTION,
+        "attribution": upstream_attribution(GRID_GPKG_PUBLISHERS, built_at=built_at),
         "version": dataset_version(built_at),
     }
 
