@@ -4,6 +4,11 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ## Unreleased
 
+### Bounded GeoPackage attribute imports (`#51`)
+
+- **What changed:** The SQLite fallback copies Parquet rows in batches of 8,192 in one transaction.
+- **Why:** Large Administrative Bridge tables no longer need to fit in memory as Python rows when Terrio cannot convert them.
+
 ### GeoPackage metadata declarations and `osgb_grids.gpkg` metadata (`#36`)
 
 - **What changed:** `geopackage.set_metadata()` now declares the `gpkg_metadata` extension with two `gpkg_extensions` rows for `gpkg_metadata` and `gpkg_metadata_reference`, so `osgb_vice_counties.gpkg` passes `terrio.validate_gpkg`. `build_bridge.py` now writes dataset metadata for `osgb_grids.gpkg` (`CC-BY-4.0 + OGL-UK-3.0` licence label, `CC-BY-4.0` licence URL, combined upstream attribution, version, and no `source`) and human-readable `gpkg_contents` identifiers and descriptions for `bng_admin_bridge`; `build_grids.py` adds layer identifiers and descriptions for the seven **Grid Tile** layers. `verify_pipeline.py` checks dataset metadata on both GeoPackages and runs `terrio.validate_gpkg`.

@@ -17,6 +17,8 @@ import terrio
 
 from pipeline_common import DEFAULT_REPO, open_duckdb
 
+_ATTRIBUTE_BATCH_SIZE = 8192
+
 
 def _quote_ident(name: str) -> str:
     return '"' + name.replace('"', '""') + '"'
@@ -54,24 +56,6 @@ def _sqlite_type(duckdb_type: str) -> str:
     if base == "BLOB":
         return "BLOB"
     return "TEXT"
-
-
-def _read_parquet_rows(
-    parquet_path: Path,
-) -> tuple[list[tuple[str, str]], list[tuple[Any, ...]]]:
-    with contextlib.closing(open_duckdb()) as con:
-        columns = [
-            (str(row[0]), str(row[1]))
-            for row in con.execute(
-                f"DESCRIBE SELECT * FROM read_parquet('{parquet_path}')"
-            ).fetchall()
-        ]
-        rows = con.execute(f"SELECT * FROM read_parquet('{parquet_path}')").fetchall()
-    normalized_rows = [
-        tuple(float(value) if isinstance(value, Decimal) else value for value in row)
-        for row in rows
-    ]
-    return columns, normalized_rows
 
 
 class GeoPackageBuilder:
@@ -152,23 +136,33 @@ class GeoPackageBuilder:
         except terrio.TerrioError, OSError:
             pass
 
-        columns, rows = _read_parquet_rows(parquet_path)
         now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
-        column_defs = ", ".join(
-            f"{_quote_ident(name)} {_sqlite_type(typ)}" for name, typ in columns
-        )
-        fid_def = "fid INTEGER PRIMARY KEY AUTOINCREMENT"
-        with contextlib.closing(sqlite3.connect(self._tmp_path)) as gcon:
+        with (
+            contextlib.closing(open_duckdb()) as con,
+            contextlib.closing(sqlite3.connect(self._tmp_path)) as gcon,
+        ):
+            cursor = con.execute("SELECT * FROM read_parquet(?)", [str(parquet_path)])
+            columns = [(col[0], _sqlite_type(str(col[1]))) for col in cursor.description]
+            column_defs = ", ".join(f"{_quote_ident(name)} {typ}" for name, typ in columns)
+            fid_def = "fid INTEGER PRIMARY KEY AUTOINCREMENT"
+            gcon.execute("BEGIN")
             gcon.execute(f"DROP TABLE IF EXISTS {_quote_ident(table_name)}")
             body = f"{fid_def}, {column_defs}" if column_defs else fid_def
             gcon.execute(f"CREATE TABLE {_quote_ident(table_name)} ({body})")
             if columns:
                 col_list = ", ".join(_quote_ident(name) for name, _ in columns)
                 placeholders = ", ".join("?" for _ in columns)
-                gcon.executemany(
-                    f"INSERT INTO {_quote_ident(table_name)} ({col_list}) VALUES ({placeholders})",
-                    rows,
+                insert = (
+                    f"INSERT INTO {_quote_ident(table_name)} ({col_list}) VALUES ({placeholders})"
                 )
+                while rows := cursor.fetchmany(_ATTRIBUTE_BATCH_SIZE):
+                    gcon.executemany(
+                        insert,
+                        (
+                            tuple(float(v) if isinstance(v, Decimal) else v for v in row)
+                            for row in rows
+                        ),
+                    )
             gcon.execute(
                 """
                 INSERT OR REPLACE INTO gpkg_contents (

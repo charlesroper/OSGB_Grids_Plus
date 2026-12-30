@@ -646,3 +646,27 @@ Rebuilt with `uv run build_grids.py`, `uv run build_bridge.py`, and `uv run ci_s
 2. **Stage 1 Registration Timing:** `build_grids.py` creates `osgb_grids.gpkg` with only the seven grid layers. Dataset metadata is written later by `build_bridge.py` in the same atomic `GeoPackageBuilder(preserve_existing=True)` pass that registers `bng_admin_bridge`, so metadata describes the final combined package and its combined `CC-BY-4.0 + OGL-UK-3.0` licence label.
 3. **Validation Cost:** Full `terrio.validate_gpkg` over the 294 MiB `osgb_grids.gpkg` takes about 56 s locally, so `verify_pipeline.py` now carries that validation cost for both GeoPackages; the smaller `osgb_vice_counties.gpkg` validates in about 5 s.
 4. **Optional `source` Field:** `osgb_grids.gpkg` combines multiple upstream sources, so its dataset metadata omits `source`; `osgb_vice_counties.gpkg` keeps the single source URL, and `docs/DATA_MODEL.md` marks `source` optional.
+
+---
+
+## Issue #51 — Streaming GeoPackage attributes into SQLite
+
+### 1. Engineering problem
+
+When Terrio cannot write an attributes table, the fallback must handle the Administrative Bridge without keeping every row in Python.
+
+### 2. Concept primer
+
+DuckDB exposes column names and types on the query cursor before the first fetch. SQLite accepts an iterable of parameter tuples for each `executemany` call.
+
+### 3. Implementation and tradeoffs
+
+The fallback reads up to 8,192 rows per fetch and converts each decimal to a float as SQLite consumes the row. One transaction covers table replacement, all inserts, registration and indexes. The DuckDB connection stays open until the copy finishes.
+
+### 4. Empirical telemetry
+
+On macOS with Python 3.14 and DuckDB 2.0.1, peak Python allocations measured by `tracemalloc` fell from 36.8 MiB at `c231ec4` to 4.4 MiB. Each run forced Terrio to raise `OSError`, imported the same Parquet file into SQLite and indexed `id`. The input was `SELECT i AS id, 'ref-' || i AS ref, (i%100/4)::DECIMAL(9,2) AS amount FROM range(100000) t(i)`. Both runs produced 100,000 distinct references, an ID sum of 4,999,950,000 and an amount sum of 1,237,500.
+
+### 5. Gotchas and edge cases
+
+This measurement excludes native allocations and uses synthetic rows. Actual memory depends on row width. The regression test forces a one-row batch and checks that SQLite inserts the first row before DuckDB fetches the second.
