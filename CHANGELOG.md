@@ -11,8 +11,8 @@ All notable changes to OSGB Grids Plus are recorded here using bare **CalVer** t
 
 ### Always download boundary cache in sync PR reviewer commands (`#48`)
 
-- **What changed:** `ci_helpers/ci_reporting.py` (`render_pr_body()`) now renders an unconditional `mkdir -p data/cache` and download of `gb_12nm_subdivided.parquet` and `boundary_sources.json` before `uv run build_grids.py`, pulling from the **Staging Release** when the boundary cache or its source metadata hash changed and from `boundaries-cache` otherwise. Added changed and unchanged boundary-cache tests in `tests/test_ci_reporting.py`.
-- **Why:** Prevents Option 2 local verification commands in Domain-only monthly sync pull requests from failing on clean clones where `data/` does not exist.
+- **What changed:** `ci_helpers/ci_reporting.py` (`render_pr_body()`) now renders an unconditional `mkdir -p` and download of `gb_12nm_subdivided.parquet` and `boundary_sources.json` before `uv run build_grids.py` (from the **Staging Release** when changed and `boundaries-cache` otherwise), downloads changed **Domain** **Boundary Snapshot** files from the **Staging Release**, hydrates unchanged **Domains** and intact snapshots from `boundaries-cache`, and runs `uv run ci_sync.py generate-metadata` before `uv run verify_pipeline.py`. Added changed and unchanged boundary-cache tests in `tests/test_ci_reporting.py`.
+- **Why:** Prevents Option 2 local verification commands in Domain-only monthly sync pull requests from failing on clean clones where `data/` and `dist/` do not exist.
 
 ### Detect GeoPackage Domain registry changes in upstream probe (`#47`)
 

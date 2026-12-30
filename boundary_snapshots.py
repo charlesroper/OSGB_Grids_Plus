@@ -12,8 +12,10 @@ from typing import TYPE_CHECKING, Any, Callable
 
 from pipeline_common import (
     DEFAULT_REPO,
+    OS_BDLINE_API,
     RELEASE_TAG,
     WorkspacePaths,
+    atomic_output_path,
     atomic_write_text,
     sha256_file,
 )
@@ -90,6 +92,35 @@ class Enrichment:
     @property
     def intact_parquet(self) -> Path:
         return self.cache_parquet.parent / f"{self.domain}.parquet"
+
+    @property
+    def is_os_boundary_line(self) -> bool:
+        return self.source_type == "gpkg" and Path(self.source).name == "bdline_gb.gpkg"
+
+    def describe_sources(self) -> list[dict[str, Any]]:
+        if self.source_type == "gpkg":
+            source_ref = OS_BDLINE_API if self.is_os_boundary_line else self.source
+            entry: dict[str, Any] = {
+                "source": source_ref,
+                "layers": list(self.gpkg_layers),
+            }
+            if self.where:
+                entry["where"] = self.where
+            return [entry]
+        if self.source_type == "composite":
+            sources_out: list[dict[str, Any]] = []
+            for sub in self.sources:
+                sub_entry: dict[str, Any] = {"source": sub.source}
+                if sub.where:
+                    sub_entry["where"] = sub.where
+                if sub.code_prefix:
+                    sub_entry["code_prefix"] = sub.code_prefix
+                sources_out.append(sub_entry)
+            return sources_out
+        entry = {"source": self.source}
+        if self.where:
+            entry["where"] = self.where
+        return [entry]
 
 
 def _resolve_local_path(workspace: WorkspacePaths, raw: str | Path) -> Path:
@@ -346,10 +377,8 @@ class BoundarySnapshotStore:
         if not path.exists():
             t0 = time.perf_counter()
             url = f"{self.release_base_url.rstrip('/')}/{filename}"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp_path = path.with_suffix(".tmp.parquet")
             print(f"  Hydrating {domain} snapshot ({filename}) from {url}...", flush=True)
-            try:
+            with atomic_output_path(path) as tmp_path:
                 self.downloader(url, tmp_path)
                 actual_sha = sha256_file(tmp_path)
                 if actual_sha != expected_sha:
@@ -357,10 +386,6 @@ class BoundarySnapshotStore:
                         f"SHA-256 mismatch for hydrated {domain} ({filename}): "
                         f"expected {expected_sha}, got {actual_sha}"
                     )
-                tmp_path.replace(path)
-            except Exception:
-                tmp_path.unlink(missing_ok=True)
-                raise
             hydrated = True
             hydrate_seconds = round(time.perf_counter() - t0, 3)
         else:

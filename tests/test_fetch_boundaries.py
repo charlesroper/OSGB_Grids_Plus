@@ -23,7 +23,7 @@ def _make_os_zip_bytes(gpkg_bytes: bytes = b"GPKG-DATA") -> bytes:
     return buf.getvalue()
 
 
-def _no_leftover_temps(directory: Path) -> list[Path]:
+def _leftover_temps(directory: Path) -> list[Path]:
     return [p for p in directory.rglob("*") if ".tmp" in p.name]
 
 
@@ -142,7 +142,7 @@ def test_fetch_os_boundary_line_verifies_md5_and_uses_temp_paths(
     assert country_pq.read_bytes() == b"NEW-PARQUET"
     assert len(seen_curl_dests) == 1
     assert len(seen_terrio_dests) == 1
-    assert _no_leftover_temps(raw_dir) == []
+    assert _leftover_temps(raw_dir) == []
 
 
 def test_fetch_os_boundary_line_md5_mismatch_preserves_prior_archive(
@@ -180,7 +180,7 @@ def test_fetch_os_boundary_line_md5_mismatch_preserves_prior_archive(
         fetch_boundaries.fetch_os_boundary_line(force=True)
 
     assert zip_path.read_bytes() == b"PRIOR-VALID-ZIP"
-    assert _no_leftover_temps(raw_dir) == []
+    assert _leftover_temps(raw_dir) == []
 
 
 def test_fetch_os_boundary_line_failures_preserve_prior_files(
@@ -221,7 +221,7 @@ def test_fetch_os_boundary_line_failures_preserve_prior_files(
     with pytest.raises(subprocess.CalledProcessError):
         fetch_boundaries.fetch_os_boundary_line(force=True)
     assert zip_path.read_bytes() == b"PRIOR-ZIP"
-    assert _no_leftover_temps(raw_dir) == []
+    assert _leftover_temps(raw_dir) == []
 
     # 2. Extraction failure (zip missing Data/bdline_gb.gpkg) leaves prior gpkg intact.
     bad_zip_buf = io.BytesIO()
@@ -239,7 +239,7 @@ def test_fetch_os_boundary_line_failures_preserve_prior_files(
     with pytest.raises(KeyError):
         fetch_boundaries.fetch_os_boundary_line(force=True)
     assert gpkg_path.read_bytes() == b"PRIOR-GPKG"
-    assert _no_leftover_temps(raw_dir) == []
+    assert _leftover_temps(raw_dir) == []
 
     # 3. Terrio conversion failure leaves prior country_region.parquet intact.
     good_zip = _make_os_zip_bytes(b"VALID-GPKG")
@@ -257,7 +257,7 @@ def test_fetch_os_boundary_line_failures_preserve_prior_files(
     with pytest.raises(subprocess.CalledProcessError):
         fetch_boundaries.fetch_os_boundary_line(force=True)
     assert country_pq.read_bytes() == b"PRIOR-PARQUET"
-    assert _no_leftover_temps(raw_dir) == []
+    assert _leftover_temps(raw_dir) == []
 
 
 def test_fetch_marine_sources_failures_preserve_prior_files(
@@ -291,7 +291,7 @@ def test_fetch_marine_sources_failures_preserve_prior_files(
     with pytest.raises(OSError, match="network dropped"):
         fetch_boundaries.fetch_marine_sources(force=True)
     assert gj_path.read_bytes() == b"PRIOR-GEOJSON"
-    assert _no_leftover_temps(marine_dir) == []
+    assert _leftover_temps(marine_dir) == []
 
     # Conversion failure preserves prior parquet.
     monkeypatch.setattr(
@@ -310,7 +310,7 @@ def test_fetch_marine_sources_failures_preserve_prior_files(
     with pytest.raises(subprocess.CalledProcessError):
         fetch_boundaries.fetch_marine_sources(force=True)
     assert pq_path.read_bytes() == b"PRIOR-PARQUET"
-    assert _no_leftover_temps(marine_dir) == []
+    assert _leftover_temps(marine_dir) == []
 
 
 def test_build_subdivided_cache_failure_preserves_prior_cache(
@@ -363,7 +363,7 @@ def test_build_subdivided_cache_failure_preserves_prior_cache(
         fetch_boundaries.build_subdivided_cache([])
 
     assert cache_pq.read_bytes() == b"PRIOR-CACHE"
-    assert _no_leftover_temps(cache_dir) == []
+    assert _leftover_temps(cache_dir) == []
 
 
 def test_main_metadata_write_failure_preserves_prior_meta_json(
@@ -385,4 +385,4 @@ def test_main_metadata_write_failure_preserves_prior_meta_json(
         fetch_boundaries.main([])
 
     assert meta_json.read_text() == '{"prior": true}\n'
-    assert _no_leftover_temps(tmp_path) == []
+    assert _leftover_temps(tmp_path) == []

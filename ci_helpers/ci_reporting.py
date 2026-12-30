@@ -170,6 +170,36 @@ def render_data_diff_markdown(
     return "\n".join(lines)
 
 
+def _staged_snapshot_downloads(
+    old_snapshots: dict[str, Any], new_snapshots: dict[str, Any]
+) -> list[tuple[str, str]]:
+    """Return (dest_path, filename) pairs for Domains whose Boundary Snapshot changed."""
+    old_domains = old_snapshots.get("domains", {})
+    new_domains = new_snapshots.get("domains", {})
+    downloads: list[tuple[str, str]] = []
+    for domain in sorted(new_domains):
+        old_dom = old_domains.get(domain, {})
+        new_dom = new_domains[domain]
+        intact_changed = domain not in old_domains or (
+            old_dom.get("intact", {}).get("sha256") != new_dom.get("intact", {}).get("sha256")
+        )
+        sub_changed = domain not in old_domains or (
+            old_dom.get("subdivided", {}).get("sha256")
+            != new_dom.get("subdivided", {}).get("sha256")
+        )
+        if not (intact_changed or sub_changed):
+            continue
+        for kind, default_name in (
+            ("intact", f"{domain}.parquet"),
+            ("subdivided", f"{domain}_subdivided.parquet"),
+        ):
+            meta = new_dom.get(kind) or {}
+            filename = meta.get("filename") or default_name
+            dest = meta.get("path") or f"data/cache/enrichments/{filename}"
+            downloads.append((dest, filename))
+    return downloads
+
+
 def render_pr_body(
     old_manifest: dict[str, Any],
     new_manifest: dict[str, Any],
@@ -184,16 +214,19 @@ def render_pr_body(
 ) -> str:
     """Render the STE-80 pull request body with data diff and copy-paste reviewer actions."""
     staging_base = f"https://github.com/{repo}/releases/download/{staging_tag}"
+    prod_base = f"https://github.com/{repo}/releases/download/{RELEASE_TAG}"
     old_bc = old_manifest.get("boundary_cache", {})
     new_bc = new_manifest.get("boundary_cache", {})
     boundary_cache_changed = old_bc.get("sha256") != new_bc.get("sha256") or old_bc.get(
         "boundary_sources_sha256"
     ) != new_bc.get("boundary_sources_sha256")
     cache_tag = staging_tag if boundary_cache_changed else RELEASE_TAG
-    cache_base = f"https://github.com/{repo}/releases/download/{cache_tag}"
+    cache_base = staging_base if boundary_cache_changed else prod_base
+    staged_snapshots = _staged_snapshot_downloads(old_snapshots, new_snapshots)
+    mkdir_dirs = "data/cache data/cache/enrichments" if staged_snapshots else "data/cache"
     cache_step_label = (
-        f"2. Download the staged boundary cache and metadata from `{cache_tag}`:"
-        if boundary_cache_changed
+        f"2. Download the boundary cache (`{cache_tag}`) and updated **Boundary Snapshot** files (`{staging_tag}`):"
+        if staged_snapshots
         else f"2. Download the boundary cache and metadata from `{cache_tag}`:"
     )
     lines = [
@@ -262,14 +295,20 @@ def render_pr_body(
             "   ```",
             cache_step_label,
             "   ```bash",
-            "   mkdir -p data/cache",
+            f"   mkdir -p {mkdir_dirs}",
             f"   curl -fsSL -o data/cache/gb_12nm_subdivided.parquet {cache_base}/gb_12nm_subdivided.parquet",
             f"   curl -fsSL -o data/cache/boundary_sources.json {cache_base}/boundary_sources.json",
+            *(
+                f"   curl -fsSL -o {dest} {staging_base}/{filename}"
+                for dest, filename in staged_snapshots
+            ),
             "   ```",
-            "3. Rebuild grid layers, build the **Administrative Bridge** from the staged release, and verify:",
+            f"3. Rebuild grid layers, hydrate unchanged **Boundary Snapshot** files from `{RELEASE_TAG}`, rebuild the **Administrative Bridge**, regenerate metadata, and verify:",
             "   ```bash",
             "   uv run build_grids.py",
-            f"   uv run build_bridge.py --release-base-url {staging_base}",
+            f"   uv run build_bridge.py --release-base-url {prod_base}",
+            f"   uv run python -c 'from boundary_snapshots import BoundarySnapshotStore; BoundarySnapshotStore(release_base_url=\"{prod_base}\").hydrate_intact_snapshots()'",
+            f"   uv run ci_sync.py generate-metadata --repo {repo}",
             "   uv run verify_pipeline.py",
             "   ```",
             "",

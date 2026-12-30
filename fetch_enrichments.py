@@ -21,9 +21,10 @@ from boundary_snapshots import BoundarySnapshotStore, Enrichment
 from github_adapter import GitHubAdapter, GitHubCLIAdapter
 from pipeline_common import (
     DEFAULT_REPO,
-    OS_BDLINE_API,
     RELEASE_TAG,
     WorkspacePaths,
+    atomic_output_path,
+    copy_parquet_atomic,
     open_duckdb,
     sha256_file,
 )
@@ -40,17 +41,9 @@ def _atomic_replace(src: Path, dst: Path) -> None:
     if src.parent.resolve() == dst.parent.resolve():
         src.replace(dst)
         return
-    tmp_dst = dst.with_suffix(".tmp.parquet")
-    shutil.copy2(src, tmp_dst)
-    tmp_dst.replace(dst)
+    with atomic_output_path(dst) as tmp_dst:
+        shutil.copy2(src, tmp_dst)
     src.unlink()
-
-
-def _write_parquet(con: duckdb.DuckDBPyConnection, select_sql: str, output_path: Path) -> None:
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = output_path.with_suffix(".tmp.parquet")
-    con.execute(f"COPY ({select_sql}) TO '{tmp_path}' (FORMAT PARQUET, COMPRESSION ZSTD)")
-    tmp_path.replace(output_path)
 
 
 def _union_parquets(
@@ -63,7 +56,7 @@ def _union_parquets(
         active_con = (
             con if con is not None else stack.enter_context(contextlib.closing(open_duckdb()))
         )
-        _write_parquet(
+        copy_parquet_atomic(
             active_con,
             f"""
             SELECT * REPLACE (ST_SetCRS(geometry, 'EPSG:27700') AS geometry)
@@ -76,14 +69,8 @@ def _union_parquets(
 def _atomic_terrio_convert(src_path: Path, output_path: Path, **convert_kwargs: Any) -> None:
     import terrio
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_raw = output_path.with_suffix(".tmp.parquet")
-    try:
+    with atomic_output_path(output_path) as tmp_raw:
         terrio.convert(str(src_path), str(tmp_raw), **convert_kwargs)
-        tmp_raw.replace(output_path)
-    except Exception:
-        tmp_raw.unlink(missing_ok=True)
-        raise
 
 
 def _fetch_featureserver_chunks(
@@ -257,34 +244,6 @@ def ensure_raw_parquet(
     return enrichment.raw_parquet
 
 
-def _describe_sources(enrichment: Enrichment) -> list[dict[str, Any]]:
-    if enrichment.source_type == "gpkg":
-        source_ref = (
-            OS_BDLINE_API if Path(enrichment.source).name == "bdline_gb.gpkg" else enrichment.source
-        )
-        entry: dict[str, Any] = {
-            "source": source_ref,
-            "layers": list(enrichment.gpkg_layers),
-        }
-        if enrichment.where:
-            entry["where"] = enrichment.where
-        return [entry]
-    if enrichment.source_type == "composite":
-        sources_out: list[dict[str, Any]] = []
-        for sub in enrichment.sources:
-            sub_entry: dict[str, Any] = {"source": sub.source}
-            if sub.where:
-                sub_entry["where"] = sub.where
-            if sub.code_prefix:
-                sub_entry["code_prefix"] = sub.code_prefix
-            sources_out.append(sub_entry)
-        return sources_out
-    entry = {"source": enrichment.source}
-    if enrichment.where:
-        entry["where"] = enrichment.where
-    return [entry]
-
-
 @contextlib.contextmanager
 def _domain_stage_dir(enrichment: Enrichment) -> Generator[Path]:
     cache_pq = enrichment.cache_parquet
@@ -335,7 +294,7 @@ def _stage_domain_snapshots(
             if enrichment.where and enrichment.source_type not in ("featureserver", "composite")
             else ""
         )
-        _write_parquet(
+        copy_parquet_atomic(
             con,
             f"""
             WITH src AS (
@@ -373,7 +332,7 @@ def _stage_domain_snapshots(
 
     if needs_sub:
         print(f"  Subdividing {enrichment.domain}...", flush=True)
-        _write_parquet(
+        copy_parquet_atomic(
             con,
             f"""
             WITH dumped AS (
@@ -417,7 +376,7 @@ def _stage_domain_snapshots(
         "name": enrichment.name,
         "source_type": enrichment.source_type,
         "fetched_at": fetched_at,
-        "sources": _describe_sources(enrichment),
+        "sources": enrichment.describe_sources(),
         "licence": enrichment.licence,
         "attribution": enrichment.attribution,
         "entity_count": entity_count,

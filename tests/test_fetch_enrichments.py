@@ -1424,7 +1424,7 @@ def test_describe_sources_uses_authoritative_os_url(tmp_path: Path):
         name_column="Name",
         layer="country_region",
     )
-    described = fetch_enrichments._describe_sources(enrichment)
+    described = enrichment.describe_sources()
     assert described == [
         {
             "source": "https://api.os.uk/downloads/v1/products/BoundaryLine/downloads?area=GB&format=GeoPackage",

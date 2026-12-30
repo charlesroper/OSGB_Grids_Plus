@@ -60,7 +60,11 @@ def test_render_data_diff_and_pr_body_ste80_clarity():
     assert "GLOSSARY.md" in body
     assert "docs/RUNBOOK.md" in body
     assert (
-        "--release-base-url https://github.com/charlesroper/OSGB_Grids_Plus/releases/download/boundaries-cache-staging"
+        "--release-base-url https://github.com/charlesroper/OSGB_Grids_Plus/releases/download/boundaries-cache"
+        in body
+    )
+    assert (
+        "https://github.com/charlesroper/OSGB_Grids_Plus/releases/download/boundaries-cache-staging/national_park_subdivided.parquet"
         in body
     )
     assert "itl1" in body
@@ -159,12 +163,14 @@ def test_render_pr_body_reviewer_commands_unconditional_boundary_cache_download(
     old_s = make_snapshots(park_sha="aaaa00001111")
     new_s = make_snapshots(park_sha="bbbb99998888")
 
-    # Domain-only sync: boundary cache unchanged -> unconditional download from boundaries-cache.
+    # Domain-only sync: boundary cache unchanged -> unconditional download from boundaries-cache,
+    # changed Domain snapshots from staging, and unchanged Domains hydrated from boundaries-cache.
     old_m = make_manifest(boundary_sha="11111111aaaa")
     new_m_same = make_manifest(boundary_sha="11111111aaaa")
     body_unchanged = ci_reporting.render_pr_body(old_m, new_m_same, old_s, new_s, repo=repo)
-    assert "If `gb_12nm_subdivided.parquet` changed" not in body_unchanged
-    mkdir_cmd = "mkdir -p data/cache"
+    option2_unchanged = body_unchanged.split("### Option 2:", 1)[1].split("### Option 3:", 1)[0]
+    assert "If `gb_12nm_subdivided.parquet` changed" not in option2_unchanged
+    mkdir_with_enrich_cmd = "mkdir -p data/cache data/cache/enrichments"
     prod_pq_cmd = (
         f"curl -fsSL -o data/cache/gb_12nm_subdivided.parquet "
         f"{prod_base}/gb_12nm_subdivided.parquet"
@@ -172,22 +178,51 @@ def test_render_pr_body_reviewer_commands_unconditional_boundary_cache_download(
     prod_meta_cmd = (
         f"curl -fsSL -o data/cache/boundary_sources.json {prod_base}/boundary_sources.json"
     )
+    staged_park_intact_cmd = (
+        f"curl -fsSL -o data/cache/enrichments/national_park.parquet "
+        f"{staging_base}/national_park.parquet"
+    )
+    staged_park_sub_cmd = (
+        f"curl -fsSL -o data/cache/enrichments/national_park_subdivided.parquet "
+        f"{staging_base}/national_park_subdivided.parquet"
+    )
     build_grids_cmd = "uv run build_grids.py"
-    assert mkdir_cmd in body_unchanged
-    assert prod_pq_cmd in body_unchanged
-    assert prod_meta_cmd in body_unchanged
-    assert f"{staging_base}/gb_12nm_subdivided.parquet" not in body_unchanged
+    build_bridge_cmd = f"uv run build_bridge.py --release-base-url {prod_base}"
+    hydrate_intact_cmd = (
+        f'BoundarySnapshotStore(release_base_url="{prod_base}").hydrate_intact_snapshots()'
+    )
+    gen_meta_cmd = f"uv run ci_sync.py generate-metadata --repo {repo}"
+    verify_cmd = "uv run verify_pipeline.py"
+
+    assert mkdir_with_enrich_cmd in option2_unchanged
+    assert prod_pq_cmd in option2_unchanged
+    assert prod_meta_cmd in option2_unchanged
+    assert staged_park_intact_cmd in option2_unchanged
+    assert staged_park_sub_cmd in option2_unchanged
+    assert f"{staging_base}/gb_12nm_subdivided.parquet" not in option2_unchanged
+    assert f"{staging_base}/country_subdivided.parquet" not in option2_unchanged
+    assert f"--release-base-url {staging_base}" not in option2_unchanged
+    assert build_bridge_cmd in option2_unchanged
+    assert hydrate_intact_cmd in option2_unchanged
+    assert gen_meta_cmd in option2_unchanged
     assert (
-        body_unchanged.index(mkdir_cmd)
-        < body_unchanged.index(prod_pq_cmd)
-        < body_unchanged.index(prod_meta_cmd)
-        < body_unchanged.index(build_grids_cmd)
+        option2_unchanged.index(mkdir_with_enrich_cmd)
+        < option2_unchanged.index(prod_pq_cmd)
+        < option2_unchanged.index(prod_meta_cmd)
+        < option2_unchanged.index(staged_park_intact_cmd)
+        < option2_unchanged.index(staged_park_sub_cmd)
+        < option2_unchanged.index(build_grids_cmd)
+        < option2_unchanged.index(build_bridge_cmd)
+        < option2_unchanged.index(hydrate_intact_cmd)
+        < option2_unchanged.index(gen_meta_cmd)
+        < option2_unchanged.index(verify_cmd)
     )
 
-    # Boundary cache changed -> unconditional download from boundaries-cache-staging.
+    # Boundary-only sync: boundary cache changed, no Domain snapshots changed.
     new_m_changed = make_manifest(boundary_sha="99999999zzzz")
-    body_changed = ci_reporting.render_pr_body(old_m, new_m_changed, old_s, new_s, repo=repo)
+    body_changed = ci_reporting.render_pr_body(old_m, new_m_changed, old_s, old_s, repo=repo)
     assert "If `gb_12nm_subdivided.parquet` changed" not in body_changed
+    mkdir_cache_cmd = "mkdir -p data/cache\n"
     staging_pq_cmd = (
         f"curl -fsSL -o data/cache/gb_12nm_subdivided.parquet "
         f"{staging_base}/gb_12nm_subdivided.parquet"
@@ -195,18 +230,19 @@ def test_render_pr_body_reviewer_commands_unconditional_boundary_cache_download(
     staging_meta_cmd = (
         f"curl -fsSL -o data/cache/boundary_sources.json {staging_base}/boundary_sources.json"
     )
-    assert mkdir_cmd in body_changed
+    assert mkdir_cache_cmd in body_changed
     assert staging_pq_cmd in body_changed
     assert staging_meta_cmd in body_changed
     assert f"{prod_base}/gb_12nm_subdivided.parquet" not in body_changed
+    assert staged_park_sub_cmd not in body_changed
     assert (
-        body_changed.index(mkdir_cmd)
+        body_changed.index(mkdir_cache_cmd)
         < body_changed.index(staging_pq_cmd)
         < body_changed.index(staging_meta_cmd)
         < body_changed.index(build_grids_cmd)
     )
 
-    # Boundary source metadata changed -> also downloads from boundaries-cache-staging.
+    # Boundary source metadata changed -> also downloads boundary cache from staging.
     new_m_meta_changed = make_manifest(boundary_sha="11111111aaaa")
     new_m_meta_changed["boundary_cache"]["boundary_sources_sha256"] = "eeee99990000"
     body_meta_changed = ci_reporting.render_pr_body(
@@ -214,3 +250,4 @@ def test_render_pr_body_reviewer_commands_unconditional_boundary_cache_download(
     )
     assert staging_pq_cmd in body_meta_changed
     assert staging_meta_cmd in body_meta_changed
+    assert staged_park_sub_cmd in body_meta_changed

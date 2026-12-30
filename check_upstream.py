@@ -136,11 +136,10 @@ def _probe_os_boundary_line(
 
 
 def _gpkg_config_diffs(enrichment: Enrichment, snap: dict[str, Any]) -> list[str]:
-    expected_source = (
-        OS_BDLINE_API if Path(enrichment.source).name == "bdline_gb.gpkg" else enrichment.source
-    )
-    expected_layers = list(enrichment.gpkg_layers)
-    expected_where = enrichment.where or None
+    expected_entry = enrichment.describe_sources()[0]
+    expected_source = expected_entry["source"]
+    expected_layers = expected_entry["layers"]
+    expected_where = expected_entry.get("where") or None
 
     recorded_sources = snap.get("sources")
     if (
@@ -148,9 +147,6 @@ def _gpkg_config_diffs(enrichment: Enrichment, snap: dict[str, Any]) -> list[str
         or len(recorded_sources) != 1
         or not isinstance(recorded_sources[0], dict)
     ):
-        expected_entry: dict[str, Any] = {"source": expected_source, "layers": expected_layers}
-        if expected_where is not None:
-            expected_entry["where"] = expected_where
         return [f"sources: recorded {recorded_sources!r} != expected {[expected_entry]!r}"]
 
     rec = recorded_sources[0]
@@ -176,8 +172,7 @@ def _probe_enrichment_domain(
     snap = snapshot_domains.get(domain)
 
     if enrichment.source_type == "gpkg":
-        is_os_bdline = Path(enrichment.source).name == "bdline_gb.gpkg"
-        if is_os_bdline and os_changed:
+        if enrichment.is_os_boundary_line and os_changed:
             return ProbeResult(
                 domain, "domain_gpkg", True, "os_md5_changed", "OS Boundary-Line changed"
             )
@@ -190,7 +185,11 @@ def _probe_enrichment_domain(
             return ProbeResult(
                 domain, "domain_gpkg", True, "config_changed", "; ".join(config_diffs)
             )
-        detail = "follows OS Boundary-Line md5" if is_os_bdline else "local gpkg config unchanged"
+        detail = (
+            "follows OS Boundary-Line md5"
+            if enrichment.is_os_boundary_line
+            else "local gpkg config unchanged"
+        )
         return ProbeResult(domain, "domain_gpkg", False, "unchanged", detail)
 
     if snap is None:
