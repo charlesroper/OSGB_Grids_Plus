@@ -297,6 +297,17 @@ def _domain_stage_dir(enrichment: Enrichment) -> Generator[Path]:
         yield Path(stage_dir)
 
 
+@dataclass(frozen=True)
+class StagedDomain:
+    meta: dict[str, Any]
+    intact_candidate: Path
+    sub_candidate: Path
+    intact_target: Path
+    sub_target: Path
+    needs_intact: bool
+    needs_sub: bool
+
+
 def _stage_domain_snapshots(
     con: duckdb.DuckDBPyConnection,
     enrichment: Enrichment,
@@ -306,7 +317,7 @@ def _stage_domain_snapshots(
     stage_root: Path,
     intact_path: Path | None = None,
     existing_fetched_at: str | None = None,
-) -> tuple[dict[str, Any], bool, bool]:
+) -> StagedDomain:
     raw_pq = ensure_raw_parquet(enrichment, force=force, con=con)
     intact_pq = intact_path if intact_path is not None else enrichment.intact_parquet
     cache_pq = enrichment.cache_parquet
@@ -425,7 +436,92 @@ def _stage_domain_snapshots(
             "sha256": sha256_file(candidate_sub),
         },
     }
-    return meta, needs_intact, needs_sub
+    return StagedDomain(
+        meta=meta,
+        intact_candidate=candidate_intact,
+        sub_candidate=candidate_sub,
+        intact_target=intact_pq,
+        sub_target=cache_pq,
+        needs_intact=needs_intact,
+        needs_sub=needs_sub,
+    )
+
+
+def _commit_staged_domain(
+    staged: StagedDomain,
+    *,
+    store: BoundarySnapshotStore,
+    index_path: Path | None = None,
+    index: dict[str, Any] | None = None,
+) -> None:
+    replacements: list[tuple[Path, Path]] = []
+    if staged.needs_intact:
+        replacements.append((staged.intact_candidate, staged.intact_target))
+    if staged.needs_sub:
+        replacements.append((staged.sub_candidate, staged.sub_target))
+    targets = [dst for _, dst in replacements]
+    if index is not None:
+        if index_path is None:
+            raise ValueError("index_path is required when saving the snapshot index")
+        targets.append(index_path)
+    with tempfile.TemporaryDirectory(prefix="domain_commit_backup_") as backup_root:
+        backup_dir = Path(backup_root)
+        backups: list[tuple[Path, Path | None]] = []
+        for backup_idx, target in enumerate(targets):
+            if target.exists():
+                backup = backup_dir / f"{backup_idx}_{target.name}"
+                shutil.copy2(target, backup)
+                backups.append((target, backup))
+            else:
+                backups.append((target, None))
+        try:
+            for src, dst in replacements:
+                _atomic_replace(src, dst)
+            if index is not None and index_path is not None:
+                store.save_index(index, index_path)
+        except Exception as exc:
+            restore_errors: list[str] = []
+            for target, backup in reversed(backups):
+                try:
+                    if backup is not None:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        restore_tmp = target.with_name(f".{target.name}.restore.tmp")
+                        shutil.copy2(backup, restore_tmp)
+                        restore_tmp.replace(target)
+                    else:
+                        target.unlink(missing_ok=True)
+                except Exception as restore_exc:
+                    restore_errors.append(f"{target}: {type(restore_exc).__name__}: {restore_exc}")
+            if restore_errors:
+                raise RuntimeError(
+                    f"{type(exc).__name__}: {exc}; local rollback failed: "
+                    + "; ".join(restore_errors)
+                ) from exc
+            raise
+
+
+def _index_with_domain(
+    index: dict[str, Any], domain: str, meta: dict[str, Any], updated_at: str
+) -> dict[str, Any]:
+    return {
+        **index,
+        "schema_version": "1.0",
+        "updated_at": updated_at,
+        "domains": {**index.get("domains", {}), domain: meta},
+    }
+
+
+def _rollback_uploaded_release_assets(
+    github: GitHubAdapter, release_tag: str, uploaded: list[str]
+) -> None:
+    errors: list[str] = []
+    for name in reversed(uploaded):
+        try:
+            github.delete_release_asset(release_tag, name)
+        except Exception as exc:
+            errors.append(f"{name}: {type(exc).__name__}: {exc}")
+    if errors:
+        raise RuntimeError("remote rollback failed: " + "; ".join(errors))
 
 
 def build_domain_snapshots(
@@ -437,10 +533,8 @@ def build_domain_snapshots(
     intact_path: Path | None = None,
     existing_fetched_at: str | None = None,
 ) -> dict[str, Any]:
-    intact_pq = intact_path if intact_path is not None else enrichment.intact_parquet
-    cache_pq = enrichment.cache_parquet
     with _domain_stage_dir(enrichment) as stage_root:
-        meta, needs_intact, needs_sub = _stage_domain_snapshots(
+        staged = _stage_domain_snapshots(
             con,
             enrichment,
             force,
@@ -449,11 +543,8 @@ def build_domain_snapshots(
             intact_path=intact_path,
             existing_fetched_at=existing_fetched_at,
         )
-        if needs_intact:
-            _atomic_replace(stage_root / intact_pq.name, intact_pq)
-        if needs_sub:
-            _atomic_replace(stage_root / cache_pq.name, cache_pq)
-    return meta
+        _commit_staged_domain(staged, store=store)
+    return staged.meta
 
 
 def select_enrichments(
@@ -516,7 +607,7 @@ def run_ingestion(
                 existing_fetched_at = domains_map.get(enrichment.domain, {}).get("fetched_at")
                 if publish:
                     with _domain_stage_dir(enrichment) as stage_root:
-                        meta, needs_intact, needs_sub = _stage_domain_snapshots(
+                        staged = _stage_domain_snapshots(
                             con,
                             enrichment,
                             force,
@@ -524,41 +615,42 @@ def run_ingestion(
                             stage_root=stage_root,
                             existing_fetched_at=existing_fetched_at,
                         )
-                        intact_pq = enrichment.intact_parquet
-                        cache_pq = enrichment.cache_parquet
-                        candidate_intact = (
-                            stage_root / intact_pq.name if needs_intact else intact_pq
-                        )
-                        candidate_sub = stage_root / cache_pq.name if needs_sub else cache_pq
                         updated_at = datetime.now(timezone.utc).isoformat()
+                        updated_index = _index_with_domain(
+                            index, enrichment.domain, staged.meta, updated_at
+                        )
                         staged_index = stage_root / index_path.name
-                        staged_index.write_text(
-                            json.dumps(
-                                {
-                                    **index,
-                                    "schema_version": "1.0",
-                                    "updated_at": updated_at,
-                                    "domains": {**domains_map, enrichment.domain: meta},
-                                },
-                                indent=2,
-                            )
-                            + "\n"
-                        )
+                        store.save_index(updated_index, staged_index)
+                        uploaded: list[str] = []
                         stage = "publish"
-                        github.upload_release_assets(
-                            [candidate_intact, candidate_sub, staged_index],
-                            release_tag=release_tag,
-                            large_asset_threshold=large_asset_threshold,
-                            create_if_missing=(release_tag != RELEASE_TAG),
-                        )
-                        if needs_intact:
-                            _atomic_replace(candidate_intact, intact_pq)
-                        if needs_sub:
-                            _atomic_replace(candidate_sub, cache_pq)
-                        domains_map[enrichment.domain] = meta
-                        index["schema_version"] = "1.0"
-                        index["updated_at"] = updated_at
-                        store.save_index(index, index_path)
+                        try:
+                            github.upload_release_assets(
+                                [
+                                    staged.intact_candidate,
+                                    staged.sub_candidate,
+                                    staged_index,
+                                ],
+                                release_tag=release_tag,
+                                large_asset_threshold=large_asset_threshold,
+                                create_if_missing=(release_tag != RELEASE_TAG),
+                                on_uploaded=uploaded.append,
+                            )
+                            _commit_staged_domain(
+                                staged,
+                                store=store,
+                                index_path=index_path,
+                                index=updated_index,
+                            )
+                        except Exception as exc:
+                            try:
+                                _rollback_uploaded_release_assets(github, release_tag, uploaded)
+                            except Exception as rollback_exc:
+                                raise RuntimeError(
+                                    f"{type(exc).__name__}: {exc}; {rollback_exc}"
+                                ) from exc
+                            raise
+                        index = updated_index
+                        domains_map = index["domains"]
                 else:
                     meta = build_domain_snapshots(
                         con,

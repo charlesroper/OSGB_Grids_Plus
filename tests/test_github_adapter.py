@@ -438,6 +438,82 @@ def test_delete_release_deletes_existing_with_cleanup_tag_and_skips_missing():
     assert recorded_cmds == [["gh", "release", "view", "missing", "--repo", "owner/repo"]]
 
 
+@pytest.mark.parametrize(
+    "stderr",
+    ["HTTP 500: Internal Server Error", ""],
+)
+def test_delete_release_raises_on_unexpected_view_failure(stderr: str):
+    def _fake_run(cmd: list[str], **kwargs):
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=stderr)
+
+    adapter = github_adapter.GitHubCLIAdapter(repo="owner/repo", runner=_fake_run)
+    with pytest.raises(RuntimeError, match="boundaries-cache-staging") as exc_info:
+        adapter.delete_release("boundaries-cache-staging")
+    assert "exit 1" in str(exc_info.value)
+    if stderr:
+        assert "Internal Server Error" in str(exc_info.value)
+
+
+def test_delete_release_asset_looks_up_id_and_deletes_through_api():
+    recorded_cmds: list[list[str]] = []
+
+    def _fake_run(cmd: list[str], **kwargs):
+        recorded_cmds.append(list(cmd))
+        if cmd[:3] == ["gh", "api", "repos/owner/repo/releases/tags/boundaries-cache-staging"]:
+            payload = {
+                "assets": [
+                    {"id": 123, "name": "dom_a.parquet"},
+                    {"id": 456, "name": "enrichment_snapshots.json"},
+                ]
+            }
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    adapter = github_adapter.GitHubCLIAdapter(repo="owner/repo", runner=_fake_run)
+    assert adapter.delete_release_asset("boundaries-cache-staging", "dom_a.parquet") is True
+    assert [
+        "gh",
+        "api",
+        "-X",
+        "DELETE",
+        "repos/owner/repo/releases/assets/123",
+    ] in recorded_cmds
+    delete_cmds = [cmd for cmd in recorded_cmds if "-X" in cmd]
+    assert len(delete_cmds) == 1
+
+    assert adapter.delete_release_asset("boundaries-cache-staging", "missing.parquet") is False
+    assert len([cmd for cmd in recorded_cmds if "-X" in cmd]) == 1
+
+
+def test_publish_latest_release_cleanup_failure_reports_upload_and_cleanup_errors(
+    tmp_path: Path,
+):
+    asset = tmp_path / "small.json"
+    asset.write_text("{}\n")
+
+    def _fake_run(cmd: list[str], **kwargs):
+        if cmd[:3] == ["gh", "release", "create"]:
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                stdout="https://github.com/owner/repo/releases/tag/2026.12.2\n",
+                stderr="",
+            )
+        if cmd[:3] == ["gh", "release", "upload"]:
+            raise subprocess.CalledProcessError(1, cmd, stderr="upload boom")
+        if cmd[:3] == ["gh", "release", "delete"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="delete boom")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    adapter = github_adapter.GitHubCLIAdapter(repo="owner/repo", runner=_fake_run)
+    with pytest.raises(RuntimeError) as exc_info:
+        adapter.publish_latest_release(tag="2026.12.2", notes="Release notes", assets=[asset])
+    message = str(exc_info.value)
+    assert "upload boom" in message
+    assert "delete boom" in message
+    assert "2026.12.2" in message
+
+
 def test_upsert_pipeline_alert_creates_once_and_comments_on_repeat():
     cmds: list[list[str]] = []
     existing_issues: list[dict[str, object]] = []

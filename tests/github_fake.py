@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+
+from pipeline_common import RELEASE_TAG
 
 
 class FakeGitHubAdapter:
@@ -59,6 +63,7 @@ class FakeGitHubAdapter:
         release_tag: str | None = None,
         large_asset_threshold: int | None = None,
         create_if_missing: bool = False,
+        on_uploaded: Callable[[str], None] | None = None,
     ) -> None:
         self.calls.append(
             (
@@ -71,6 +76,13 @@ class FakeGitHubAdapter:
                 },
             )
         )
+        target_tag = release_tag or RELEASE_TAG
+        for path in paths:
+            content = path.read_bytes()
+            digest = f"sha256:{hashlib.sha256(content).hexdigest()}"
+            self.add_release_asset(target_tag, path.name, content=content, digest=digest)
+            if on_uploaded is not None:
+                on_uploaded(path.name)
 
     def list_release_assets(self, release_tag: str) -> list[dict[str, Any]] | None:
         self.calls.append(("list_release_assets", {"release_tag": release_tag}))
@@ -86,6 +98,17 @@ class FakeGitHubAdapter:
     def delete_release(self, release_tag: str) -> bool:
         self.calls.append(("delete_release", {"release_tag": release_tag}))
         return self.release_assets.pop(release_tag, None) is not None
+
+    def delete_release_asset(self, release_tag: str, name: str) -> bool:
+        self.calls.append(("delete_release_asset", {"release_tag": release_tag, "name": name}))
+        assets = self.release_assets.get(release_tag)
+        if not assets or name not in assets:
+            return False
+        asset = assets.pop(name)
+        url = asset.get("browser_download_url")
+        if isinstance(url, str):
+            self.download_contents.pop(url, None)
+        return True
 
     def publish_latest_release(
         self,

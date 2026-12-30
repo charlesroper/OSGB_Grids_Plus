@@ -20,6 +20,19 @@ CommandRunner = Callable[..., subprocess.CompletedProcess[str]]
 LARGE_ASSET_THRESHOLD_BYTES = 25 * 1024 * 1024
 
 
+def _is_not_found(details: str) -> bool:
+    lowered = details.lower()
+    return "not found" in lowered or "missing" in lowered
+
+
+def _exception_detail(exc: Exception) -> str:
+    if isinstance(exc, subprocess.CalledProcessError):
+        details = (exc.stderr or exc.stdout or "").strip()
+        if details:
+            return f"{type(exc).__name__}: {details}"
+    return f"{type(exc).__name__}: {exc}"
+
+
 class GitHubAdapter(Protocol):
     """Domain-level interface for GitHub Release and Issue operations."""
 
@@ -34,6 +47,7 @@ class GitHubAdapter(Protocol):
         release_tag: str = RELEASE_TAG,
         large_asset_threshold: int | None = None,
         create_if_missing: bool = False,
+        on_uploaded: Callable[[str], None] | None = None,
     ) -> None: ...
 
     def list_release_assets(self, release_tag: str) -> list[dict[str, Any]] | None: ...
@@ -41,6 +55,8 @@ class GitHubAdapter(Protocol):
     def download_release_asset(self, url: str, destination: Path) -> None: ...
 
     def delete_release(self, release_tag: str) -> bool: ...
+
+    def delete_release_asset(self, release_tag: str, name: str) -> bool: ...
 
     def publish_latest_release(
         self,
@@ -99,6 +115,7 @@ class GitHubCLIAdapter:
         release_tag: str = RELEASE_TAG,
         large_asset_threshold: int | None = None,
         create_if_missing: bool = False,
+        on_uploaded: Callable[[str], None] | None = None,
     ) -> None:
         if not paths:
             return
@@ -179,6 +196,8 @@ class GitHubCLIAdapter:
                     ],
                     check=True,
                 )
+                if on_uploaded is not None:
+                    on_uploaded(path.name)
                 continue
 
             assert release_id is not None and token is not None
@@ -249,6 +268,8 @@ class GitHubCLIAdapter:
                     f"HTTP/1.1 upload failed for {path.name} (exit {exc.returncode}): {stderr}"
                 ) from None
             print(f"  Uploaded {path.name} in {time.perf_counter() - t0:.1f}s", flush=True)
+            if on_uploaded is not None:
+                on_uploaded(path.name)
 
     def list_release_tags(self) -> list[str]:
         # shortcut: caps release tag lookup at 100 most recent releases; paginate via gh api if >100 releases exist in history
@@ -283,7 +304,13 @@ class GitHubCLIAdapter:
             text=True,
         )
         if view_res.returncode != 0:
-            return False
+            details = (view_res.stderr or view_res.stdout or "").strip()
+            if _is_not_found(details):
+                return False
+            raise RuntimeError(
+                f"Failed to inspect release {release_tag} "
+                f"(exit {view_res.returncode}): {details or 'no error output'}"
+            )
         self.runner(
             [
                 "gh",
@@ -300,6 +327,27 @@ class GitHubCLIAdapter:
             text=True,
         )
         return True
+
+    def delete_release_asset(self, release_tag: str, name: str) -> bool:
+        assets = self.list_release_assets(release_tag)
+        if assets is None:
+            return False
+        for asset in assets:
+            if str(asset.get("name")) == name:
+                self.runner(
+                    [
+                        "gh",
+                        "api",
+                        "-X",
+                        "DELETE",
+                        f"repos/{self.repo}/releases/assets/{asset['id']}",
+                    ],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                return True
+        return False
 
     def publish_latest_release(
         self,
@@ -329,23 +377,34 @@ class GitHubCLIAdapter:
         release_url = create_res.stdout.strip()
         try:
             self.upload_release_assets(assets, release_tag=tag)
-        except Exception:
-            # Draft tags may not exist yet, so --cleanup-tag can exit non-zero after deleting.
-            self.runner(
-                [
-                    "gh",
-                    "release",
-                    "delete",
-                    tag,
-                    "--repo",
-                    self.repo,
-                    "--yes",
-                    "--cleanup-tag",
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
+        except Exception as upload_exc:
+            cleanup_error: str | None = None
+            try:
+                cleanup_res = self.runner(
+                    [
+                        "gh",
+                        "release",
+                        "delete",
+                        tag,
+                        "--repo",
+                        self.repo,
+                        "--yes",
+                        "--cleanup-tag",
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                if cleanup_res.returncode != 0:
+                    details = (cleanup_res.stderr or cleanup_res.stdout or "").strip()
+                    cleanup_error = f"exit {cleanup_res.returncode}: {details or 'no error output'}"
+            except Exception as cleanup_exc:
+                cleanup_error = _exception_detail(cleanup_exc)
+            if cleanup_error is not None:
+                raise RuntimeError(
+                    f"Release upload failed for {tag}: {_exception_detail(upload_exc)}; "
+                    f"draft cleanup failed ({cleanup_error})"
+                ) from upload_exc
             raise
         self.runner(
             [

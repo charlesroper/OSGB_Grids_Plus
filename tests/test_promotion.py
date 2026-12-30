@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 import ci_sync
+from github_adapter import GitHubCLIAdapter
 from tests.ci_fixtures import setup_promotion_metadata
 from tests.github_fake import FakeGitHubAdapter
 
@@ -268,3 +270,110 @@ def test_cleanup_staging_deletes_release_through_adapter(tmp_path: Path, capsys)
         "status": "no_staging_release",
         "staging_tag": "boundaries-cache-staging",
     }
+
+
+def test_cleanup_staging_supports_custom_staging_tag_and_json_out(tmp_path: Path, capsys):
+    fake = FakeGitHubAdapter()
+    fake.add_release_asset("custom-staging", "stale.parquet", content=b"stale")
+    json_out = tmp_path / "cleanup.json"
+
+    assert (
+        ci_sync.main(
+            [
+                "cleanup-staging",
+                "--repo",
+                "owner/repo",
+                "--staging-tag",
+                "custom-staging",
+                "--json-out",
+                str(json_out),
+            ],
+            adapter=fake,
+        )
+        == 0
+    )
+    expected = {"status": "deleted", "staging_tag": "custom-staging"}
+    assert json.loads(json_out.read_text()) == expected
+    assert json.loads(capsys.readouterr().out) == expected
+    assert _call_names(fake, "delete_release") == [{"release_tag": "custom-staging"}]
+
+    assert (
+        ci_sync.main(
+            [
+                "cleanup-staging",
+                "--repo",
+                "owner/repo",
+                "--staging-tag",
+                "custom-staging",
+                "--json-out",
+                str(json_out),
+            ],
+            adapter=fake,
+        )
+        == 0
+    )
+    assert json.loads(json_out.read_text()) == {
+        "status": "no_staging_release",
+        "staging_tag": "custom-staging",
+    }
+
+
+def test_cleanup_staging_distinguishes_missing_release_from_view_error(tmp_path: Path):
+    def _missing_run(cmd: list[str], **kwargs):
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="release not found")
+
+    missing_adapter = GitHubCLIAdapter(repo="owner/repo", runner=_missing_run)
+    json_out = tmp_path / "cleanup.json"
+    assert (
+        ci_sync.main(
+            [
+                "cleanup-staging",
+                "--repo",
+                "owner/repo",
+                "--staging-tag",
+                "custom-staging",
+                "--json-out",
+                str(json_out),
+            ],
+            adapter=missing_adapter,
+        )
+        == 0
+    )
+    assert json.loads(json_out.read_text()) == {
+        "status": "no_staging_release",
+        "staging_tag": "custom-staging",
+    }
+
+    def _error_run(cmd: list[str], **kwargs):
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="HTTP 500: server error")
+
+    error_adapter = GitHubCLIAdapter(repo="owner/repo", runner=_error_run)
+    with pytest.raises(RuntimeError, match="Failed to inspect release custom-staging"):
+        ci_sync.main(
+            ["cleanup-staging", "--repo", "owner/repo", "--staging-tag", "custom-staging"],
+            adapter=error_adapter,
+        )
+
+
+@pytest.mark.parametrize("fail_mode", ["false", "raise"])
+def test_promotion_fails_loudly_when_staging_cleanup_fails(tmp_path: Path, fail_mode: str):
+    manifest_path, snapshots_path, contents = setup_promotion_metadata(tmp_path)
+
+    class _CleanupFailingFake(FakeGitHubAdapter):
+        def delete_release(self, release_tag: str) -> bool:
+            self.calls.append(("delete_release", {"release_tag": release_tag}))
+            if fail_mode == "raise":
+                raise RuntimeError("delete transport failure")
+            return False
+
+    fake = _CleanupFailingFake()
+    _seed_assets(fake, "boundaries-cache", contents)
+    _seed_assets(fake, "boundaries-cache-staging", contents)
+    json_out = tmp_path / "promote.json"
+
+    with pytest.raises(RuntimeError, match="boundaries-cache-staging") as exc_info:
+        _promote(fake, manifest_path, snapshots_path, json_out)
+    if fail_mode == "raise":
+        assert "delete transport failure" in str(exc_info.value)
+    else:
+        assert "not deleted" in str(exc_info.value)

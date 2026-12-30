@@ -39,21 +39,24 @@ class _PublishFake(FakeGitHubAdapter):
         release_tag: str | None = None,
         large_asset_threshold: int | None = None,
         create_if_missing: bool = False,
+        on_uploaded: Callable[[str], None] | None = None,
     ) -> None:
         if self.probe is not None:
             self.probe()
         names = [p.name for p in paths]
         contents = {p.name: p.read_bytes() for p in paths}
         self.uploads.append((names, contents))
-        super().upload_release_assets(
-            paths,
-            release_tag=release_tag,
-            large_asset_threshold=large_asset_threshold,
-            create_if_missing=create_if_missing,
-        )
         failed = self.fail_on & set(names)
-        if failed:
-            raise RuntimeError(f"simulated upload failure for {sorted(failed)}")
+        for path in paths:
+            if path.name in self.fail_on:
+                raise RuntimeError(f"simulated upload failure for {sorted(failed)}")
+            super().upload_release_assets(
+                [path],
+                release_tag=release_tag,
+                large_asset_threshold=large_asset_threshold,
+                create_if_missing=create_if_missing,
+                on_uploaded=on_uploaded,
+            )
 
 
 def _write_parquet_domain(con, path: Path, code: str, name: str, x0: int) -> None:
@@ -1250,6 +1253,163 @@ def test_publish_partial_success_preserves_failed_domain_and_uploads_per_domain_
     assert _sha256(snapshots_dir / "dom_b_subdivided.parquet") == prior_sub_sha_b
     assert hashlib.sha256(fake.uploads[0][1]["dom_a.parquet"]).hexdigest() == new_a_sha
     assert hashlib.sha256(fake.uploads[2][1]["dom_c.parquet"]).hexdigest() == new_c_sha
+
+    staging_assets = fake.release_assets["boundaries-cache-staging"]
+    assert "dom_b.parquet" not in staging_assets
+    assert "dom_b_subdivided.parquet" not in staging_assets
+    assert "dom_a.parquet" in staging_assets
+    assert "dom_c.parquet" in staging_assets
+    expected_index_digest = (
+        "sha256:" + hashlib.sha256(fake.uploads[2][1]["enrichment_snapshots.json"]).hexdigest()
+    )
+    assert staging_assets["enrichment_snapshots.json"]["digest"] == expected_index_digest
+
+
+def test_publish_partial_upload_failure_rolls_back_remote_assets_and_retry_succeeds(
+    con, tmp_path: Path, monkeypatch, capsys
+):
+    snapshots_dir = tmp_path / "snapshots"
+    index_path = tmp_path / "enrichment_snapshots.json"
+    toml_path = tmp_path / "enrichments.toml"
+    raw_a = tmp_path / "a.parquet"
+    _write_parquet_domain(con, raw_a, "A1", "Alpha", 0)
+    _domain_registry(toml_path, snapshots_dir, {"dom_a": raw_a})
+    assert (
+        fetch_enrichments.main(["--registry", str(toml_path), "--snapshots-index", str(index_path)])
+        == 0
+    )
+    capsys.readouterr()
+    intact_pq = snapshots_dir / "dom_a.parquet"
+    sub_pq = snapshots_dir / "dom_a_subdivided.parquet"
+    prior_intact_sha = _sha256(intact_pq)
+    prior_sub_sha = _sha256(sub_pq)
+    prior_index = json.loads(index_path.read_text())
+
+    _write_parquet_domain(con, raw_a, "A2", "Alpha Updated", 0)
+    fake = _PublishFake(fail_on={"dom_a_subdivided.parquet"})
+    monkeypatch.setattr(fetch_enrichments, "GitHubCLIAdapter", lambda **_kw: fake)
+    rc = fetch_enrichments.main(
+        [
+            "--registry",
+            str(toml_path),
+            "--snapshots-index",
+            str(index_path),
+            "--publish",
+            "--release-tag",
+            "boundaries-cache-staging",
+            "--force",
+        ]
+    )
+    assert rc == 1
+    assert _sha256(intact_pq) == prior_intact_sha
+    assert _sha256(sub_pq) == prior_sub_sha
+    assert json.loads(index_path.read_text()) == prior_index
+    staging_assets = fake.release_assets.get("boundaries-cache-staging", {})
+    assert "dom_a.parquet" not in staging_assets
+    assert "dom_a_subdivided.parquet" not in staging_assets
+    assert "enrichment_snapshots.json" not in staging_assets
+    delete_calls = [payload for name, payload in fake.calls if name == "delete_release_asset"]
+    assert delete_calls == [{"release_tag": "boundaries-cache-staging", "name": "dom_a.parquet"}]
+
+    retry_fake = _PublishFake()
+    monkeypatch.setattr(fetch_enrichments, "GitHubCLIAdapter", lambda **_kw: retry_fake)
+    rc_retry = fetch_enrichments.main(
+        [
+            "--registry",
+            str(toml_path),
+            "--snapshots-index",
+            str(index_path),
+            "--publish",
+            "--release-tag",
+            "boundaries-cache-staging",
+            "--force",
+        ]
+    )
+    assert rc_retry == 0
+    retry_assets = retry_fake.release_assets["boundaries-cache-staging"]
+    assert set(retry_assets) == {
+        "dom_a.parquet",
+        "dom_a_subdivided.parquet",
+        "enrichment_snapshots.json",
+    }
+    final_index = json.loads(index_path.read_text())
+    assert json.loads(retry_fake.uploads[0][1]["enrichment_snapshots.json"]) == final_index
+    assert _sha256(intact_pq) == _sha256(snapshots_dir / "dom_a.parquet")
+    assert _sha256(intact_pq) != prior_intact_sha
+
+
+def test_publish_local_commit_failure_restores_local_state_and_rolls_back_remote_uploads(
+    con, tmp_path: Path, monkeypatch, capsys
+):
+    snapshots_dir = tmp_path / "snapshots"
+    index_path = tmp_path / "enrichment_snapshots.json"
+    toml_path = tmp_path / "enrichments.toml"
+    raw_a = tmp_path / "a.parquet"
+    _write_parquet_domain(con, raw_a, "A1", "Alpha", 0)
+    _domain_registry(toml_path, snapshots_dir, {"dom_a": raw_a})
+    assert (
+        fetch_enrichments.main(["--registry", str(toml_path), "--snapshots-index", str(index_path)])
+        == 0
+    )
+    capsys.readouterr()
+    intact_pq = snapshots_dir / "dom_a.parquet"
+    sub_pq = snapshots_dir / "dom_a_subdivided.parquet"
+    prior_intact_sha = _sha256(intact_pq)
+    prior_sub_sha = _sha256(sub_pq)
+    prior_index = json.loads(index_path.read_text())
+
+    _write_parquet_domain(con, raw_a, "A2", "Alpha Updated", 0)
+    real_save_index = BoundarySnapshotStore.save_index
+    save_calls: list[Path] = []
+
+    def _failing_save_index(
+        self: BoundarySnapshotStore, index: dict, path: Path | None = None
+    ) -> None:
+        resolved = (
+            self.workspace.resolve_path(path)
+            if path is not None
+            else self.workspace.snapshots_index_path
+        )
+        save_calls.append(resolved)
+        if resolved.resolve() == index_path.resolve():
+            raise RuntimeError("simulated local index save failure")
+        real_save_index(self, index, path)
+
+    monkeypatch.setattr(BoundarySnapshotStore, "save_index", _failing_save_index)
+    fake = _PublishFake()
+    monkeypatch.setattr(fetch_enrichments, "GitHubCLIAdapter", lambda **_kw: fake)
+    rc = fetch_enrichments.main(
+        [
+            "--registry",
+            str(toml_path),
+            "--snapshots-index",
+            str(index_path),
+            "--publish",
+            "--release-tag",
+            "boundaries-cache-staging",
+            "--force",
+        ]
+    )
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert "simulated local index save failure" in captured.err
+    assert _sha256(intact_pq) == prior_intact_sha
+    assert _sha256(sub_pq) == prior_sub_sha
+    assert json.loads(index_path.read_text()) == prior_index
+    assert len(save_calls) == 2
+    assert save_calls[0].name == index_path.name
+    assert save_calls[0].resolve() != index_path.resolve()
+    assert save_calls[1].resolve() == index_path.resolve()
+    staging_assets = fake.release_assets.get("boundaries-cache-staging", {})
+    assert staging_assets == {}
+    delete_calls = {
+        payload["name"] for name, payload in fake.calls if name == "delete_release_asset"
+    }
+    assert delete_calls == {
+        "dom_a.parquet",
+        "dom_a_subdivided.parquet",
+        "enrichment_snapshots.json",
+    }
 
 
 def test_describe_sources_uses_authoritative_os_url(tmp_path: Path):
