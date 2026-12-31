@@ -793,7 +793,9 @@ def test_mechanical_guardrail_single_release_catalogue():
         "upsert_pipeline_alert",
     }
     asset_filenames = {a.filename for a in pc.RELEASE_ASSETS}
+    resolution_labels = {spec.label for spec in pc.GRID_RESOLUTIONS}
     catalogue_consumers = (
+        "benchmark_subdivide.py",
         "build_grids.py",
         "build_bridge.py",
         "verify_pipeline.py",
@@ -832,16 +834,32 @@ def test_mechanical_guardrail_single_release_catalogue():
 
         for node in ast.walk(tree):
             if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
-                hits = {
+                str_elts = {
                     elt.value
                     for elt in node.elts
-                    if isinstance(elt, ast.Constant)
-                    and isinstance(elt.value, str)
-                    and elt.value in asset_filenames
+                    if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
                 }
-                assert len(hits) < 3, (
+                asset_hits = str_elts & asset_filenames
+                assert len(asset_hits) < 3, (
                     f"{script.name}:{getattr(node, 'lineno', '?')}: hardcoded multi-asset "
-                    f"literal {sorted(hits)}; derive from pipeline_common.RELEASE_ASSETS"
+                    f"literal {sorted(asset_hits)}; derive from pipeline_common.RELEASE_ASSETS"
+                )
+                res_hits = str_elts & resolution_labels
+                assert len(res_hits) < 3, (
+                    f"{script.name}:{getattr(node, 'lineno', '?')}: hardcoded multi-resolution "
+                    f"literal {sorted(res_hits)}; derive from pipeline_common.GRID_RESOLUTIONS"
+                )
+            elif isinstance(node, ast.Dict):
+                res_key_hits = {
+                    key.value
+                    for key in node.keys
+                    if isinstance(key, ast.Constant)
+                    and isinstance(key.value, str)
+                    and key.value in resolution_labels
+                }
+                assert len(res_key_hits) < 3, (
+                    f"{script.name}:{getattr(node, 'lineno', '?')}: hardcoded multi-resolution "
+                    f"dict {sorted(res_key_hits)}; derive from pipeline_common.GRID_RESOLUTIONS"
                 )
 
     catalogue_literals = {

@@ -56,7 +56,7 @@ Check off each `- [ ]` acceptance criterion in the issue body and latest `## Age
 
 ### Issue tracker
 
-Issues, specs, and external PR review/merge procedures are tracked in `charlesroper/OSGB_Grids_Plus` via `gh`. See `docs/agents/issue-tracker.md`.
+Issues, specs, and external PR review/merge procedures are tracked in `charlesroper/OSGB_Grids_Plus` via `gh`; read issues with `gh issue view <n> --json number,title,body,labels,comments` or REST. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
