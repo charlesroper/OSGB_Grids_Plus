@@ -11,20 +11,16 @@ from pathlib import Path
 
 import duckdb
 
-from pipeline_common import open_duckdb
+from pipeline_common import GRID_RESOLUTIONS, open_duckdb
 
 DIST_DIR = Path("dist")
 DEFAULT_RAW = Path("data/raw/country_region.parquet")
 DEFAULT_SUBDIVIDED = Path("data/cache/enrichments/country_subdivided.parquet")
-RESOLUTION_SIZES: dict[str, int] = {
-    "100km": 100_000,
-    "50km": 50_000,
-    "20km": 20_000,
-    "10km": 10_000,
-    "5km": 5_000,
-    "2km": 2_000,
-    "1km": 1_000,
-}
+RESOLUTION_SIZES: dict[str, int] = {spec.label: spec.size_m for spec in GRID_RESOLUTIONS}
+
+
+def _resolution_sizes() -> dict[str, int]:
+    return {spec.label: spec.size_m for spec in GRID_RESOLUTIONS}
 
 
 @dataclass(frozen=True)
@@ -144,7 +140,8 @@ def run_benchmark(
     )
 
 
-def main() -> None:
+def build_parser() -> argparse.ArgumentParser:
+    resolutions = list(_resolution_sizes())
     parser = argparse.ArgumentParser(
         description="Benchmark raw vs. ST_Subdivide(256) spatial join throughput."
     )
@@ -168,11 +165,16 @@ def main() -> None:
     parser.add_argument(
         "--resolutions",
         nargs="+",
-        default=["100km", "50km", "20km", "10km", "5km", "2km", "1km"],
-        choices=list(RESOLUTION_SIZES),
-        help="Grid resolutions to benchmark (default: all 7 resolutions).",
+        default=resolutions,
+        choices=resolutions,
+        help=f"Grid resolutions to benchmark (default: all {len(resolutions)} resolutions).",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def main() -> None:
+    resolution_sizes = _resolution_sizes()
+    args = build_parser().parse_args()
 
     for p in (args.raw, args.subdivided):
         if not p.exists():
@@ -206,7 +208,7 @@ def main() -> None:
 
         raw_oom_seen = False
         for res in args.resolutions:
-            size = RESOLUTION_SIZES[res]
+            size = resolution_sizes[res]
             grid_pq = DIST_DIR / f"bng_grid_{res}.parquet"
             tiles_row = con.execute(f"SELECT COUNT(*) FROM read_parquet('{grid_pq}')").fetchone()
             assert tiles_row is not None

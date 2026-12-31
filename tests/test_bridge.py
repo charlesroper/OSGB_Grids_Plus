@@ -7,12 +7,14 @@ import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import terrio
 
 import benchmark_subdivide
 import build_bridge
+import pipeline_common
 import verify_pipeline
 from boundary_snapshots import BoundarySnapshotStore, Enrichment
 from pipeline_common import WorkspacePaths
@@ -706,6 +708,28 @@ def test_benchmark_subdivide_verifies_parity_and_computes_speedup(con, tmp_path:
     assert result.raw_seconds is not None and result.raw_seconds > 0
     assert result.subdivided_seconds > 0
     assert result.speedup is not None and result.speedup > 0
+
+
+def test_benchmark_subdivide_derives_resolutions_from_grid_catalogue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    expected = {spec.label: spec.size_m for spec in pipeline_common.GRID_RESOLUTIONS}
+    assert benchmark_subdivide.RESOLUTION_SIZES == expected
+
+    parser = benchmark_subdivide.build_parser()
+    args = parser.parse_args([])
+    assert args.resolutions == ["100km", "50km", "20km", "10km", "5km", "2km", "1km"]
+
+    synthetic = (
+        SimpleNamespace(label="40km", size_m=40_000),
+        SimpleNamespace(label="4km", size_m=4_000),
+    )
+    monkeypatch.setattr(benchmark_subdivide, "GRID_RESOLUTIONS", synthetic)
+    synth_parser = benchmark_subdivide.build_parser()
+    assert synth_parser.parse_args([]).resolutions == ["40km", "4km"]
+    assert synth_parser.parse_args(["--resolutions", "4km"]).resolutions == ["4km"]
+    with pytest.raises(SystemExit):
+        synth_parser.parse_args(["--resolutions", "100km"])
 
 
 def _setup_grid_1km(con, tmp_path: Path) -> WorkspacePaths:
