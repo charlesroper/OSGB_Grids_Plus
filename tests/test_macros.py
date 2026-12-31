@@ -428,6 +428,28 @@ def test_mechanical_guardrail_workflow_inline_python_uses_current_modules():
             assert not violations, f"{wf.name}: inline Python violations: {violations}"
     assert found_blocks, "Expected inline Python snippets in workflow files"
 
+    from ci_helpers import ci_reporting
+    from tests.ci_fixtures import make_manifest, make_snapshots
+
+    pr_body = ci_reporting.render_pr_body(
+        make_manifest(), make_manifest(), make_snapshots(), make_snapshots(park_sha="bbbb")
+    )
+    pr_blocks = _workflow_inline_python_blocks(pr_body)
+    assert pr_blocks, "Expected inline Python snippet in render_pr_body() Option 2"
+    for block in pr_blocks:
+        violations = _workflow_inline_python_violations(block)
+        assert not violations, f"render_pr_body(): inline Python violations: {violations}"
+
+
+def test_mechanical_guardrail_no_hand_rolled_tmp_parquet():
+    for script in (*CLI_SCRIPTS, *SHARED_HELPERS):
+        if script.name == "pipeline_common.py":
+            continue
+        assert ".tmp.parquet" not in script.read_text(), (
+            f"{script.name}: do not hand-roll '.tmp.parquet' paths; "
+            "use pipeline_common.atomic_output_path() or copy_parquet_atomic()"
+        )
+
 
 def test_mechanical_guardrail_commit_msg_hook(tmp_path: Path):
     import subprocess
