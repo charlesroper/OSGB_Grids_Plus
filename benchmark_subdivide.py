@@ -16,11 +16,13 @@ from pipeline_common import GRID_RESOLUTIONS, open_duckdb
 DIST_DIR = Path("dist")
 DEFAULT_RAW = Path("data/raw/country_region.parquet")
 DEFAULT_SUBDIVIDED = Path("data/cache/enrichments/country_subdivided.parquet")
-RESOLUTION_SIZES: dict[str, int] = {spec.label: spec.size_m for spec in GRID_RESOLUTIONS}
 
 
 def _resolution_sizes() -> dict[str, int]:
     return {spec.label: spec.size_m for spec in GRID_RESOLUTIONS}
+
+
+RESOLUTION_SIZES: dict[str, int] = _resolution_sizes()
 
 
 @dataclass(frozen=True)
@@ -172,9 +174,9 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     resolution_sizes = _resolution_sizes()
-    args = build_parser().parse_args()
+    args = build_parser().parse_args(argv)
 
     for p in (args.raw, args.subdivided):
         if not p.exists():

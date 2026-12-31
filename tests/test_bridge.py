@@ -711,7 +711,7 @@ def test_benchmark_subdivide_verifies_parity_and_computes_speedup(con, tmp_path:
 
 
 def test_benchmark_subdivide_derives_resolutions_from_grid_catalogue(
-    monkeypatch: pytest.MonkeyPatch,
+    con, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     expected = {spec.label: spec.size_m for spec in pipeline_common.GRID_RESOLUTIONS}
     assert benchmark_subdivide.RESOLUTION_SIZES == expected
@@ -730,6 +730,37 @@ def test_benchmark_subdivide_derives_resolutions_from_grid_catalogue(
     assert synth_parser.parse_args(["--resolutions", "4km"]).resolutions == ["4km"]
     with pytest.raises(SystemExit):
         synth_parser.parse_args(["--resolutions", "100km"])
+
+    raw_pq = tmp_path / "raw.parquet"
+    sub_pq = tmp_path / "sub.parquet"
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir()
+    grid_pq = dist_dir / "bng_grid_4km.parquet"
+    con.execute(f"""
+        COPY (
+            SELECT 'E92000001' AS Census_Code, 'England' AS Name,
+                   ST_SetCRS(ST_MakeEnvelope(0, 0, 4000, 4000), 'EPSG:27700') AS geometry
+        ) TO '{raw_pq}' (FORMAT PARQUET)
+    """)
+    con.execute(f"""
+        COPY (
+            SELECT 'E92000001' AS entity_code, 'England' AS entity_name,
+                   ST_SetCRS(ST_MakeEnvelope(0, 0, 4000, 4000), 'EPSG:27700') AS geom
+        ) TO '{sub_pq}' (FORMAT PARQUET)
+    """)
+    con.execute(f"""
+        COPY (
+            SELECT 'T1' AS bng_ref,
+                   ST_SetCRS(ST_MakeEnvelope(0, 0, 4000, 4000), 'EPSG:27700') AS geometry
+        ) TO '{grid_pq}' (FORMAT PARQUET)
+    """)
+    monkeypatch.setattr(benchmark_subdivide, "DIST_DIR", dist_dir)
+
+    benchmark_subdivide.main(
+        ["--raw", str(raw_pq), "--subdivided", str(sub_pq), "--resolutions", "4km"]
+    )
+    out = capsys.readouterr().out
+    assert "| `4km` | 1 | 1 |" in out
 
 
 def _setup_grid_1km(con, tmp_path: Path) -> WorkspacePaths:
